@@ -1,0 +1,62 @@
+-- Canonical BSS collectible token icons for AutoFarm & Loot priority routing
+export type PriorityTokenEntry = {
+	read Name: string,
+	read Icon: string,
+	read DefaultAutoFarm: boolean?,
+	read DefaultLoot: boolean?,
+}
+
+const tokens: { PriorityTokenEntry } = {
+	-- High-value loot & currency tokens
+	{ Name = "Ticket", Icon = "1674871631", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Royal Jelly", Icon = "1471882621", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Star Jelly", Icon = "2319943273", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Star Treat", Icon = "2028603146", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Atomic Treat", Icon = "4520736128", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Mythic Egg", Icon = "4520739302", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Diamond Egg", Icon = "1471850677", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Gold Egg", Icon = "1471849394", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Silver Egg", Icon = "1471848094", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Micro-Converter", Icon = "2863122826", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Magic Bean", Icon = "2529092020", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Glitter", Icon = "2542899798", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Glue", Icon = "2504978518", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Oil", Icon = "2545746569", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Enzymes", Icon = "2584584968", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Tropical Drink", Icon = "3835877932", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Stinger", Icon = "2314214749", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Cloud Vial", Icon = "3030569073", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Field Dice", Icon = "2863468407", DefaultAutoFarm = false, DefaultLoot = true },
+	{ Name = "Smooth Dice", Icon = "8054996680", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Loaded Dice", Icon = "8055428094", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Super Smoothie", Icon = "5144657109", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Turpentine", Icon = "8277901755", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Swirled Wax", Icon = "8277781688", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Caustic Wax", Icon = "8277780065", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Hard Wax", Icon = "8277778300", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Soft Wax", Icon = "8277783113", DefaultAutoFarm = false, DefaultLoot = true },
+	{ Name = "Neonberry", Icon = "4483236276", DefaultAutoFarm = false, DefaultLoot = true },
+	{ Name = "Bitterberry", Icon = "4483267595", DefaultAutoFarm = false, DefaultLoot = true },
+	{ Name = "Moon Charm", Icon = "2306224708", DefaultAutoFarm = false, DefaultLoot = true },
+	{ Name = "Gingerbread Bear", Icon = "6087969886", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Snowflake", Icon = "6087969886", DefaultAutoFarm = false, DefaultLoot = true },
+	{ Name = "Gumdrops", Icon = "1838129169", DefaultAutoFarm = false, DefaultLoot = true },
+	{ Name = "Blue Extract", Icon = "2495936060", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Red Extract", Icon = "2495935291", DefaultAutoFarm = true, DefaultLoot = true },
+
+	-- High-priority ability tokens
+	{ Name = "Inspire", Icon = "2000457501", DefaultAutoFarm = true, DefaultLoot = false },
+	{ Name = "Baby Love", Icon = "1472256444", DefaultAutoFarm = true, DefaultLoot = false },
+	{ Name = "Melody", Icon = "253828517", DefaultAutoFarm = true, DefaultLoot = false },
+	{ Name = "Focus", Icon = "1629649299", DefaultAutoFarm = false, DefaultLoot = false },
+	{ Name = "Festive Gift", Icon = "1874564120", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Haste", Icon = "65867881", DefaultAutoFarm = false, DefaultLoot = false },
+	{ Name = "Rage", Icon = "1442725244", DefaultAutoFarm = false, DefaultLoot = false },
+	{ Name = "Target Practice", Icon = "8173559749", DefaultAutoFarm = true, DefaultLoot = false },
+	{ Name = "Fuzz Bombs", Icon = "4889322534", DefaultAutoFarm = false, DefaultLoot = false },
+	{ Name = "Inflate Balloon", Icon = "8083436978", DefaultAutoFarm = false, DefaultLoot = false },
+	{ Name = "Surprise Party", Icon = "8083943936", DefaultAutoFarm = true, DefaultLoot = false },
+	{ Name = "Tornado", Icon = "3582519526", DefaultAutoFarm = false, DefaultLoot = false },
+}
+
+return tokens

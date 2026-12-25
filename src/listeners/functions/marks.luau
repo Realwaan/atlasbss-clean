@@ -12,7 +12,15 @@ const PreciseMarks = StateHooks.Items.PreciseMark
 const PRECISE_MARK_TEXTURE = "http://www.roblox.com/asset/?id=8173559749"
 const Events = require("@s/remotes").Events
 
-const func = getconnections(Events.StationEvent.OnClientEvent)[1].Function
+const function first_conn_fn(signal: any): any
+	if type(getconnections) ~= "function" or not signal then
+		return nil
+	end
+	const ok, conns = pcall(getconnections, signal)
+	return if ok and type(conns) == "table" and conns[1] then conns[1].Function else nil
+end
+
+const func = first_conn_fn(if Events and Events.StationEvent then Events.StationEvent.OnClientEvent else nil)
 local original: (...unknown) -> ...unknown
 
 const function on_event(t: unknown, name: string, ...: unknown): ...unknown

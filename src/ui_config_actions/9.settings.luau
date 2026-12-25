@@ -10,6 +10,24 @@ const Websocket = require("@s/integrations/websocket")
 const Diagnostics = require("@s/remotes/diagnostics")
 const State = require("@s/state")
 const TweenTo = require("@s/movement/tween").TweenTo
+const DupedToggle = require("@s/listeners/functions/duped")
+const MarksToggle = require("@s/listeners/functions/marks")
+const RbcMobsToggle = require("@s/listeners/functions/rbc_mobs")
+
+const function sync_hide_duped()
+	const s = Config.Values
+	pcall(DupedToggle, s["hide_duped_tokens"] == true or s["duped_tokens"] == true or s["quest_duped_tokens"] == true)
+end
+
+const function sync_hide_marks()
+	const s = Config.Values
+	pcall(MarksToggle, s["hide_marks"] == true or s["marks"] == true or s["precise_mark"] == true or s["precise_mark_stand"] == true)
+end
+
+const function sync_hide_bees()
+	const s = Config.Values
+	pcall(RbcMobsToggle, s["hide_bees"] == true or s["roboparty"] == true or s["rbc_enabled"] == true)
+end
 
 const function apply_color(value: Config.ConfigValue?)
 	if type(value) ~= "string" then
@@ -292,6 +310,9 @@ OnChange("hide_bssui", apply_bss_ui)
 OnChange("hide_other_players", apply_hide_other_players)
 OnChange("hide_flowers", apply_hide_flowers)
 OnChange("hide_textures", apply_hide_textures)
+OnChange("hide_duped_tokens", sync_hide_duped)
+OnChange("hide_marks", sync_hide_marks)
+OnChange("hide_bees", sync_hide_bees)
 
 return {
 	ApplyInitial = function()
@@ -302,6 +323,9 @@ return {
 		apply_hide_other_players(s.hide_other_players)
 		apply_hide_flowers(s.hide_flowers)
 		apply_hide_textures(s.hide_textures)
+		sync_hide_duped()
+		sync_hide_marks()
+		sync_hide_bees()
 		apply_walkspeed(Config.Values["walkspeed_enabled"])
 		if s.enable_websocket == true then
 			Websocket(true)

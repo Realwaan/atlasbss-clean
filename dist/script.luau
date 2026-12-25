@@ -33,7 +33,7 @@ end
 if _G.dev == nil then _G.dev = false end
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.4.3"
+return "Atlas Clean v1.5.0"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -7026,6 +7026,71 @@ return {
 }
 end
 
+__ATLAS_MODS["@s/listeners/events/alerts"] = function()
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Listeners = __ATLAS_REQUIRE("@s/core/listeners")
+
+local Alerts = __ATLAS_REQUIRE("@s/services").LocalPlayer.PlayerGui.ScreenGui.Alerts
+local FieldNames = __ATLAS_REQUIRE("@s/movement/field").FieldNames
+
+local corrupted_end = 0
+
+local function is_science_bear_corruption(text)
+	if not string.find(text, "Science Bear", 1, true) then
+		return false
+	end
+
+	return string.find(text, "I've managed to corrupt", 1, true) ~= nil
+		or string.find(text, "It seems I was able to corrupt", 1, true) ~= nil
+		or string.find(text, "Ah ha! My device is glitching out", 1, true) ~= nil
+end
+
+local function added(instance)
+	if not instance:IsA("TextLabel") then
+		return
+	end
+
+	task.defer(function()
+		if not instance.Parent then
+			return
+		end
+
+		-- stylua: ignore start
+		local text = instance.Text
+		if not is_science_bear_corruption(text) then return end
+		-- stylua: ignore end
+
+		local field
+		for field_name in FieldNames do
+			if string.find(text, field_name, 1, true) then
+				field = field_name
+				break
+			end
+		end
+
+		if field then
+			Items.CorruptedField = field
+			local expires_at = os.clock() + 240
+			corrupted_end = expires_at
+
+			task.delay(240, function()
+				if corrupted_end == expires_at and Items.CorruptedField == field then
+					Items.CorruptedField = nil
+				end
+			end)
+		end
+	end)
+end
+
+return function(enabled)
+	if enabled and not Listeners.Get("alerts") then
+		Listeners.Add("alerts", Alerts.ChildAdded:Connect(added))
+	elseif not enabled then
+		Listeners.Disconnect("alerts")
+	end
+end
+end
+
 __ATLAS_MODS["@s/listeners/events/balloons"] = function()
 local Types = __ATLAS_REQUIRE("@s/types")
 local State = __ATLAS_REQUIRE("@s/state")
@@ -7481,6 +7546,62 @@ Listeners.Add("particles2", particles.ChildRemoved:Connect(removed))
 return true
 end
 
+__ATLAS_MODS["@s/listeners/events/passives"] = function()
+local Types = __ATLAS_REQUIRE("@s/types")
+local Events = __ATLAS_REQUIRE("@s/remotes").Events
+
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Listeners = __ATLAS_REQUIRE("@s/core/listeners")
+
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local CancelTask2 = Manager.CancelTask2
+
+local function on_event(passives)
+	for passive, data in passives do
+		if passive == "X-Flame" then
+			local action = data.Action
+
+			if action == "Use" then
+				Items.XFlame = nil
+				Items.XFlameActive = os.clock() + 12
+				CancelTask2("xflame")
+			elseif action == "Update" then
+				Items.XFlame = data.Values[1]
+				CancelTask2("xflamelineup")
+			elseif action == "Remove" then
+				Items.XFlame = nil
+			end
+		elseif passive == "Scorching Star" then
+			local action = data.Action
+
+			if action == "Update" then
+				Items.Scorching = data.Values[1]
+				CancelTask2("xflamelineup")
+			elseif action == "Remove" or action == "Use" then
+				Items.Scorching = nil
+			end
+		end
+	end
+end
+
+return function(enabled)
+	if enabled and not Listeners.Get("passives") then
+		local event = Events.PlayerAbilityEvent.OnClientEvent
+		Listeners.Add("passives", event:Connect(on_event))
+	else
+		Items.XFlame = nil
+		Items.XFlameActive = nil
+
+		Items.Scorching = nil
+		Items.ScorchingActive = nil
+
+		Manager.EnabledTasks.xflame = nil
+		Manager.EnabledTasks.xflamelineup = nil
+		Listeners.Disconnect("passives")
+	end
+end
+end
+
 __ATLAS_MODS["@s/listeners/events/sprouts"] = function()
 local State = __ATLAS_REQUIRE("@s/state")
 local Context = State.Context
@@ -7705,6 +7826,282 @@ return function(enabled)
 
 			orig_remove = hookfunction(func_remove, newcclosure(on_remove))
 			Hooks[func_remove] = true
+		end
+	end
+end
+end
+
+__ATLAS_MODS["@s/listeners/functions/duped"] = function()
+local Types = __ATLAS_REQUIRE("@s/types")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local BearMorphIcons = __ATLAS_REQUIRE("@s/utils/constants/bear_morph")
+
+local StateHooks = __ATLAS_REQUIRE("@s/listeners/state")
+local Hooks = StateHooks.List
+local Items = StateHooks.Items
+
+local Events = __ATLAS_REQUIRE("@s/remotes").Events
+local function first_conn_fn(signal)
+	if type(getconnections) ~= "function" or not signal then
+		return nil
+	end
+	local ok, conns = pcall(getconnections, signal)
+	return if ok and type(conns) == "table" and conns[1] then conns[1].Function else nil
+end
+
+local func_create = first_conn_fn(if Events and Events.DupedTokenCreate then Events.DupedTokenCreate.OnClientEvent else nil)
+local func_destroy = first_conn_fn(if Events and Events.DupedTokenDestroy then Events.DupedTokenDestroy.OnClientEvent else nil)
+local func_charge = first_conn_fn(if Events and Events.DupedTokenCharge then Events.DupedTokenCharge.OnClientEvent else nil)
+local func_uncharge = first_conn_fn(if Events and Events.DupedTokenUncharge then Events.DupedTokenUncharge.OnClientEvent else nil)
+
+local orig_create
+local orig_destroy
+local orig_charge
+local orig_uncharge
+
+local DupedIdMap = Items.DupedIdMap
+local DupedTokens = Items.DupedTokens
+local DupedBear = Items.DupedBear
+local DupedSmiley = Items.DupedSmiley
+
+local bear_bucket = {
+	Bucket = DupedBear,
+	Task = "dupedbear",
+}
+
+local smiley_bucket = {
+	Bucket = DupedSmiley,
+	Task = "dupedsmiley",
+}
+
+local default_bucket = {
+	Bucket = DupedTokens,
+	Task = "dupedtokens",
+}
+
+local icon_to_bucket = {
+	["rbxassetid://5877939956"] = smiley_bucket,
+}
+
+for _, icon in BearMorphIcons do
+	icon_to_bucket[icon] = bear_bucket
+end
+
+local function on_create(data)
+	if StateConfig.duped_tokens or StateConfig.quest_duped_tokens then
+		local route = icon_to_bucket[data.Icon] or default_bucket
+		local bucket = route.Bucket
+
+		local task_name = route.Task
+		local id = data.ID
+
+		local now = os.clock()
+		local end_time = now + (data.EndTime - workspace.ServerTime.Value)
+		local icon_id = if route == default_bucket then string.match(data.Icon, "%d+") else nil
+
+		local token = {
+			Position = data.Pos,
+			Icon = data.Icon,
+			IconId = icon_id,
+			Start = now,
+			End = end_time,
+			Bucket = bucket,
+		}
+
+		bucket[id] = token
+		DupedIdMap[id] = token
+		Manager.EnabledTasks[task_name] = true
+
+		if route ~= default_bucket then
+			task.delay(end_time - now - 4, function()
+				Manager.CancelTask2(task_name)
+			end)
+		else
+			Manager.CancelTask2(task_name)
+		end
+	end
+
+	if not StateConfig.hide_duped_tokens then
+		return orig_create(data)
+	end
+end
+
+local function on_destroy(id, collected)
+	local token = DupedIdMap[id]
+
+	if token then
+		DupedIdMap[id] = nil
+		local bucket = token.Bucket
+		bucket[id] = nil
+	end
+
+	return orig_destroy(id, collected)
+end
+
+local function on_charge(id)
+	local token = DupedIdMap[id]
+
+	if token and not token.ChargeStart then
+		token.ChargeStart = os.clock()
+	end
+
+	if not StateConfig.hide_duped_tokens then
+		return orig_charge(id)
+	end
+end
+
+local function on_uncharge(id)
+	local token = DupedIdMap[id]
+
+	if token then
+		token.ChargeStart = nil
+	end
+
+	if not StateConfig.hide_duped_tokens then
+		return orig_uncharge(id)
+	end
+end
+
+return function(enabled)
+	if func_create and func_destroy and func_charge and func_uncharge then
+		local hooked = isfunctionhooked(func_create)
+
+		if not StateConfig.duped_tokens and not StateConfig.quest_duped_tokens then
+			Manager.EnabledTasks.dupedsmiley = nil
+			Manager.EnabledTasks.dupedbear = nil
+			Manager.EnabledTasks.dupedtokens = nil
+		end
+
+		if not enabled then
+			if hooked then
+				for _, func in { func_create, func_destroy, func_charge, func_uncharge } do
+					restorefunction(func)
+					Hooks[func] = nil
+				end
+			end
+
+			table.clear(DupedIdMap)
+			table.clear(DupedTokens)
+			table.clear(DupedBear)
+			table.clear(DupedSmiley)
+		elseif not hooked then
+			orig_create = hookfunction(func_create, newcclosure(on_create))
+			Hooks[func_create] = true
+
+			orig_destroy = hookfunction(func_destroy, newcclosure(on_destroy))
+			Hooks[func_destroy] = true
+
+			orig_charge = hookfunction(func_charge, newcclosure(on_charge))
+			Hooks[func_charge] = true
+
+			orig_uncharge = hookfunction(func_uncharge, newcclosure(on_uncharge))
+			Hooks[func_uncharge] = true
+		end
+	end
+end
+end
+
+__ATLAS_MODS["@s/listeners/functions/marks"] = function()
+local Types = __ATLAS_REQUIRE("@s/types")
+local State = __ATLAS_REQUIRE("@s/state")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Player = __ATLAS_REQUIRE("@s/services").LocalPlayer
+
+local StateHooks = __ATLAS_REQUIRE("@s/listeners/state")
+local Hooks = StateHooks.List
+
+local Marks = StateHooks.Items.Mark
+local PreciseMarks = StateHooks.Items.PreciseMark
+
+local PRECISE_MARK_TEXTURE = "http://www.roblox.com/asset/?id=8173559749"
+local Events = __ATLAS_REQUIRE("@s/remotes").Events
+
+local function first_conn_fn(signal)
+	if type(getconnections) ~= "function" or not signal then
+		return nil
+	end
+	local ok, conns = pcall(getconnections, signal)
+	return if ok and type(conns) == "table" and conns[1] then conns[1].Function else nil
+end
+
+local func = first_conn_fn(if Events and Events.StationEvent then Events.StationEvent.OnClientEvent else nil)
+local original
+
+local function on_event(t, name, ...)
+	if name == "Spawn" then
+		if not StateConfig.hide_marks then
+			original(t, name, ...)
+		end
+
+		local data = t
+		local model = data.Model
+		local id = data.Id
+
+		if data.Targets then
+			local mine = false
+			for _, target in data.Targets do
+				if target == Player then
+					mine = true
+					break
+				end
+			end
+
+			if not mine then
+				return
+			end
+		end
+
+		local base = model:WaitForChild("Base", 1)
+		if not base or not base:IsA("Part") or not State.Active then
+			return
+		end
+
+		Marks[id] = {
+			Position = base.Position,
+			Radius = data.Radius,
+		}
+
+		local sign = model:WaitForChild("Sign", 1)
+		local decal = if sign then sign:WaitForChild("FrontDecal", 1) else nil
+
+		if not decal or not decal:IsA("Decal") or not State.Active then
+			return
+		end
+
+		if decal.Texture == PRECISE_MARK_TEXTURE then
+			PreciseMarks[id] = true
+		end
+	else
+		if name == "AnimDestroy" then
+			local data = t
+			local id = data.Id
+
+			Marks[id] = nil
+			PreciseMarks[id] = nil
+		end
+
+		if name == "AnimDestroy" or not StateConfig.hide_marks then
+			return original(t, name, ...)
+		end
+	end
+end
+
+return function(enabled)
+	if func then
+		local hooked = isfunctionhooked(func)
+
+		if not enabled then
+			if hooked then
+				restorefunction(func)
+				Hooks[func] = nil
+			end
+
+			table.clear(Marks)
+			table.clear(PreciseMarks)
+		elseif not hooked then
+			original = hookfunction(func, newcclosure(on_event))
+			Hooks[func] = true
 		end
 	end
 end
@@ -8159,6 +8556,206 @@ end
 return true
 end
 
+__ATLAS_MODS["@s/listeners/functions/rbc_mobs"] = function()
+local Types = __ATLAS_REQUIRE("@s/types")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
+
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local LocalAnimation = Remotes.LocalAnimation
+local Events = Remotes.Events
+
+local StateHooks = __ATLAS_REQUIRE("@s/listeners/state")
+local Hooks = StateHooks.List
+local Items = StateHooks.Items
+
+local function first_conn_fn(signal)
+	if type(getconnections) ~= "function" or not signal then
+		return nil
+	end
+	local ok, conns = pcall(getconnections, signal)
+	return if ok and type(conns) == "table" and conns[1] then conns[1].Function else nil
+end
+
+local func_move = first_conn_fn(if Events and Events.FlyingEntityMove then Events.FlyingEntityMove.OnClientEvent else nil)
+local func_move_to_part = first_conn_fn(if Events and Events.FlyingEntityMoveToPart then Events.FlyingEntityMoveToPart.OnClientEvent else nil)
+local func_create = first_conn_fn(if Events and Events.FlyingEntityCreate then Events.FlyingEntityCreate.OnClientEvent else nil)
+local func_destroy = first_conn_fn(if Events and Events.FlyingEntityDestroy then Events.FlyingEntityDestroy.OnClientEvent else nil)
+
+local RbcMobsIdToBucket = Items.RbcMobsIdToBucket
+local GoldCog = Items.GoldCog
+
+local Cog = Items.Cog
+local CogTurret = Items.CogTurret
+local Mech = Items.Mech
+local MegaMech = Items.MegaMech
+local PartyCog = Items.PartyCog
+local PartyCogTurret = Items.PartyCogTurret
+local PartyMech = Items.PartyMech
+local PartyMegaMech = Items.PartyMegaMech
+
+local function on_move(id, ...)
+	local entity = Remotes.FlyingEntitiesByID[id]
+	if entity then
+		local type_name = entity.TypeName
+		if type_name ~= "Bee" or not StateConfig.hide_bees then
+			--original function
+			(entity):MoveTo(...)
+		end
+
+		if (type_name == "Cogmower" or type_name == "Cogturret") and State.Status == "farm" then
+			local task1 = State.Task1
+			if task1 and task1.Name == "rbc" then
+				Context.Cancelled2 = true
+			end
+		end
+	end
+end
+
+local function on_move_to_part(id, ...)
+	local entity = Remotes.FlyingEntitiesByID[id]
+	if entity then
+		local type_name = entity.TypeName
+		if type_name ~= "Bee" or not StateConfig.hide_bees then
+			--original function
+			(entity):MoveToPart(...)
+		end
+
+		if (type_name == "Cogmower" or type_name == "Cogturret") and State.Status == "farm" then
+			local task1 = State.Task1
+			if task1 and task1.Name == "rbc" then
+				Context.Cancelled2 = true
+			end
+		end
+	end
+end
+
+local function on_create(id, pos, facing, data)
+	--original function
+	local instance = Remotes.CreateLocalFlyingEntity(id, pos, facing, data)
+	local type_name = data.TypeName
+
+	if type_name ~= "Bee" then
+		local params = data.ClientParams
+		-- stylua: ignore
+		local bucket = (
+			type_name == "Cogmower" and (params and (params.Gold and GoldCog or (params.Party and PartyCog)) or Cog)
+			or type_name == "Cogturret" and (params and (params.Party and PartyCogTurret) or CogTurret)
+			or type_name == "Mechsquito" and (params and (params.Party and PartyMech or Mech) or Mech)
+			or type_name == "Mega Mechsquito" and (params and (params.Party and PartyMegaMech or MegaMech) or MegaMech)
+		)
+
+		if bucket then
+			bucket[id] = instance
+			RbcMobsIdToBucket[id] = bucket
+		end
+	end
+end
+
+local function on_destroy(id)
+	local entity = Remotes.FlyingEntitiesByID[id]
+	if entity then
+		if entity.TypeName ~= "Bee" then
+			local bucket = RbcMobsIdToBucket[id]
+			if bucket then
+				bucket[id] = nil
+				RbcMobsIdToBucket[id] = nil
+			end
+		end
+
+		--original function
+		(entity):Destroy()
+	end
+end
+
+-- stylua: ignore
+local instances_map, modules = {}, {
+	"LocalCogmowers",
+	"LocalCogturrets",
+	"LocalMechsquitos",
+	"LocalMegaMechsquitos",
+}
+
+if LocalAnimation and type(debug) == "table" and type(debug.getupvalue) == "function" then
+	for _, module in modules do
+		local ok, m = pcall(require, (LocalAnimation)[module])
+		if ok and type(m) == "table" and type(m.Init) == "function" then
+			local uok, uval = pcall(debug.getupvalue, m.Init, 1)
+			if uok and type(uval) == "table" then
+				instances_map[module] = uval
+			end
+		end
+	end
+end
+
+local function get_existing()
+	for _, map in instances_map do
+		for _, instance in map do
+			local name = instance.Model.Name
+			local party = string.find(name, "Party")
+			local gold = string.find(name, "Gold")
+
+			local bucket = (
+				string.find(name, "Cogmower") and (gold and GoldCog or (party and PartyCog) or Cog)
+				or string.find(name, "Cogturret") and (party and PartyCogTurret or CogTurret)
+				or string.find(name, "Mechsquito") and (party and PartyMech or Mech)
+				or string.find(name, "Mega Mechsquito") and (party and PartyMegaMech or MegaMech)
+			)
+
+			if bucket then
+				local id = instance.Entity.ID
+				bucket[id] = instance
+				RbcMobsIdToBucket[id] = bucket
+			end
+		end
+	end
+end
+
+return function(enabled)
+	if func_move and func_move_to_part and func_create and func_destroy then
+		local hooked = isfunctionhooked(func_move)
+
+		if not enabled then
+			if hooked then
+				for _, func in { func_move, func_move_to_part, func_create, func_destroy } do
+					restorefunction(func)
+					Hooks[func] = nil
+				end
+			end
+
+			table.clear(RbcMobsIdToBucket)
+			table.clear(GoldCog)
+
+			table.clear(Cog)
+			table.clear(CogTurret)
+			table.clear(Mech)
+			table.clear(MegaMech)
+
+			table.clear(PartyCog)
+			table.clear(PartyCogTurret)
+			table.clear(PartyMech)
+			table.clear(PartyMegaMech)
+		elseif not hooked then
+			get_existing()
+
+			hookfunction(func_move, newcclosure(on_move))
+			Hooks[func_move] = true
+
+			hookfunction(func_move_to_part, newcclosure(on_move_to_part))
+			Hooks[func_move_to_part] = true
+
+			hookfunction(func_create, newcclosure(on_create))
+			Hooks[func_create] = true
+
+			hookfunction(func_destroy, newcclosure(on_destroy))
+			Hooks[func_destroy] = true
+		end
+	end
+end
+end
+
 __ATLAS_MODS["@s/listeners/functions/tokens"] = function()
 local Types = __ATLAS_REQUIRE("@s/types")
 local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
@@ -8175,8 +8772,26 @@ local TokensIdMap = Items.TokensIdMap
 local clock = os.clock
 local strmatch = string.match
 
---todo const autofarm_prio = StateConfig.priority
---const loot_prio = StateConfig.priority_loot
+local PriorityTokenCatalog = __ATLAS_REQUIRE("@s/utils/constants/priority_tokens")
+
+local ICON_TO_TOKEN_NAME = {}
+for _, entry in PriorityTokenCatalog do
+	local num = tonumber(entry.Icon)
+	if num then
+		ICON_TO_TOKEN_NAME[num] = entry.Name
+	end
+end
+
+local function matches_priority(tbl, asset_id)
+	if type(tbl) ~= "table" or not asset_id then
+		return false
+	end
+	if tbl[asset_id] == true or tbl[tostring(asset_id)] == true then
+		return true
+	end
+	local name = ICON_TO_TOKEN_NAME[asset_id]
+	return name ~= nil and tbl[name] == true
+end
 
 local icon_id_cache
 
@@ -8243,14 +8858,19 @@ local function on_event(name, t)
 						loot_bucket[id] = pos
 						bucket1 = prio_bucket
 						bucket2 = loot_bucket
-					--[[ elseif asset_id and autofarm_prio[asset_id] then
-						const prio_bucket = field_bucket.PriorityToken
+					elseif matches_priority(StateConfig.priority_autofarm_tokens, asset_id) then
+						local prio_bucket = field_bucket.PriorityToken
 						prio_bucket[id] = pos
 						bucket1 = prio_bucket
-					elseif asset_id and loot_prio[asset_id] then
-						const loot_bucket = field_bucket.PriorityTokenLoot
+						if matches_priority(StateConfig.priority_loot_tokens, asset_id) then
+							local loot_bucket = field_bucket.PriorityTokenLoot
+							loot_bucket[id] = pos
+							bucket2 = loot_bucket
+						end
+					elseif matches_priority(StateConfig.priority_loot_tokens, asset_id) then
+						local loot_bucket = field_bucket.PriorityTokenLoot
 						loot_bucket[id] = pos
-						bucket1 = loot_bucket ]]
+						bucket1 = loot_bucket
 					else
 						local token_bucket = field_bucket.Token
 						token_bucket[id] = pos
@@ -8504,6 +9124,7 @@ local list = {
 	__ATLAS_REQUIRE("@s/listeners/state/marks"),
 	__ATLAS_REQUIRE("@s/listeners/state/monsters"),
 	__ATLAS_REQUIRE("@s/listeners/state/particles"),
+	__ATLAS_REQUIRE("@s/listeners/state/passives"),
 	__ATLAS_REQUIRE("@s/listeners/state/rbc_mobs"),
 	__ATLAS_REQUIRE("@s/listeners/state/sprouts"),
 	__ATLAS_REQUIRE("@s/listeners/state/tokens"),
@@ -8894,6 +9515,23 @@ return function(items)
 	items.Guiding = {}
 	items.Fuzzbomb = {}
 end
+end
+
+__ATLAS_MODS["@s/listeners/state/passives"] = function()
+
+
+
+
+
+
+
+
+
+
+
+
+
+return nil
 end
 
 __ATLAS_MODS["@s/listeners/state/rbc_mobs"] = function()
@@ -20810,6 +21448,79 @@ local function prepare_balloon(instant, character, times)
 	return "balloon"
 end
 
+local function try_instant_convert(times, now, character)
+	local allowed = StateConfig.convert_allowed_instants
+	if type(allowed) ~= "table" then
+		return false
+	end
+
+	-- 1. Honey Wreath (Beesmas toy, optional Honey Mask swap)
+	if allowed["Honey Wreath"] == true and Remotes.IsBeesmas then
+		local toys = if workspace then workspace:FindFirstChild("Toys") else nil
+		local wreath = if toys then toys:FindFirstChild("Honey Wreath") else nil
+		local platform = if wreath then wreath:FindFirstChild("Platform") else nil
+		if wreath and platform and platform:IsA("BasePart") then
+			local ok_txt, text, color, disabled = pcall(Remotes.Button, "Toys", true, Player, wreath)
+			local ready = ok_txt and color ~= "Red" and disabled ~= true
+				and (type(text) ~= "string" or not text:lower():find("cooldown", 1, true))
+			if ready then
+				local swapped = StateConfig.convert_honey_mask_wreath == true
+					and not character:FindFirstChild("Honey Mask")
+					and Equip("Honey Mask")
+				if Move(platform.Position + Vector3.new(0, 3, 0), "Honey Wreath") then
+					task.wait(0.2)
+					pcall(Remotes.Button, "Toys", false, Player, wreath)
+					task.wait(0.6)
+				end
+				if swapped and type(StateConfig.convert_default_mask) == "string" then
+					Equip(StateConfig.convert_default_mask)
+				end
+				return true
+			end
+		end
+	end
+
+	-- 2. Micro-Converter
+	if allowed["Micro Converter"] == true then
+		local cache = Cache()
+		local count = if cache and type(cache.Eggs) == "table" then (cache.Eggs["Micro-Converter"] or 0) else 0
+		if count > 0 and (not times["Micro-Converter"] or now - times["Micro-Converter"] > 5) then
+			pcall(Remotes.Event.PlayerActivesCommand, { Name = "Micro-Converter" })
+			task.wait(0.35)
+			return true
+		end
+	end
+
+	-- 3. Ticket Converters (Instant Converter / B / C)
+	if allowed["Ticket Converters"] == true then
+		local toys = if workspace then workspace:FindFirstChild("Toys") else nil
+		if toys then
+			for _, cname in { "Instant Converter", "Instant Converter B", "Instant Converter C" } do
+				local conv = toys:FindFirstChild(cname)
+				local platform = if conv then conv:FindFirstChild("Platform") else nil
+				if conv and platform and platform:IsA("BasePart") then
+					local ok_txt, text, color, disabled = pcall(Remotes.Button, "Toys", true, Player, conv)
+					if
+						ok_txt
+						and color ~= "Red"
+						and disabled ~= true
+						and (type(text) ~= "string" or not text:lower():find("cooldown", 1, true))
+					then
+						if Move(platform.Position + Vector3.new(0, 3, 0), cname) then
+							task.wait(0.2)
+							pcall(Remotes.Button, "Toys", false, Player, conv)
+							task.wait(0.5)
+							return true
+						end
+					end
+				end
+			end
+		end
+	end
+
+	return false
+end
+
 local function should_convert(instant, converting)
 	if Context.Cancelled or Context.Cancelled2 then
 		return nil
@@ -20847,15 +21558,16 @@ local function should_convert(instant, converting)
 		return nil
 	end
 
-	--[[ if instant and config.honey and config.instant and config.instants and
-		not boosts.FestiveBlessing and bag_percentage >= config.honeyat and
-		(not timers.Materials.coconut or now - timers.Materials.coconut > 10) and
-		(not timers.Materials.microconverter or now - timers.Materials.microconverter > 5)
+	if
+		instant
+		and times
+		and StateConfig.convert_honey
+		and StateConfig.convert_instant
+		and bag_percentage >= StateConfig.convert_honey_at
+		and try_instant_convert(times, now, character)
 	then
-		local instantconvert = instantConvert()
-		if instantconvert then return shouldConvert(true)
-		elseif instantconvert == "continue" then return end
-	end ]]
+		return nil
+	end
 
 	if converting and bag_percentage > 0 then
 		return "honey"
@@ -22077,6 +22789,24 @@ local State = __ATLAS_REQUIRE("@s/state")
 
 local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.DupedTokens
 local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local DupedCatalog = __ATLAS_REQUIRE("@s/utils/constants/duped_tokens")
+
+local ICON_TO_NAME = {}
+for _, entry in DupedCatalog do
+	ICON_TO_NAME[entry.Icon] = entry.Name
+end
+
+local function is_duped_allowed(icon_id)
+	local wl = StateConfig.duped_tokens_wl
+	if not icon_id or type(wl) ~= "table" then
+		return false
+	end
+	if wl[icon_id] == true then
+		return true
+	end
+	local name = ICON_TO_NAME[icon_id]
+	return name ~= nil and wl[name] == true
+end
 
 local GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
 local CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
@@ -22103,7 +22833,7 @@ Manager.Add("dupedtokens", function(context)
 	local nearest, nearestd
 
 	for i, data in Bucket do
-		if not data.IconId or not StateConfig.duped_tokens_wl[data.IconId] then
+		if not is_duped_allowed(data.IconId) then
 			Bucket[i] = nil
 			continue
 		end
@@ -23388,6 +24118,8 @@ local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 local Bucket = Items.Precise
 local Collected = Items.PreciseCollected
+local Marks = Items.Mark
+local PreciseMarks = Items.PreciseMark
 
 local GetMesh = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_cache")
 local GetPath = __ATLAS_REQUIRE("@s/movement/pathfinding").GetPath
@@ -23444,7 +24176,11 @@ Manager.Add("precise", function(context)
 
 			Collected[id] = true
 
-			if convert or StateConfig.convert_precise_stand and not GetBuffInfo("Scorching Star Aura") then
+			if
+				convert
+				or (StateConfig.convert_precise_stand or StateConfig.precise_mark_stand)
+					and not GetBuffInfo("Scorching Star Aura")
+			then
 				context.Priority = Manager.Priorities.preciseavoid
 				local end_time = os.clock() + 4
 
@@ -23453,6 +24189,30 @@ Manager.Add("precise", function(context)
 				end
 			end
 
+			return true
+		end
+	elseif StateConfig.precise_mark_stand and not GetBuffInfo("Scorching Star Aura") and next(PreciseMarks) then
+		local root = State.Root
+		local nearest_mark_pos = nil
+		local best_dist = math.huge
+		for mark_id in PreciseMarks do
+			local mark = Marks[mark_id]
+			if mark and mark.Position then
+				local d = (mark.Position - root.Position).Magnitude
+				if d < best_dist then
+					best_dist = d
+					nearest_mark_pos = mark.Position
+				end
+			end
+		end
+		if nearest_mark_pos and FarmParticle(nearest_mark_pos, 4, Bucket, id, nil, true) then
+			context.Priority = Manager.Priorities.preciseavoid
+			WaitWhile(function()
+				return not context.Cancelled
+					and not context.Cancelled2
+					and next(PreciseMarks) ~= nil
+					and not GetBuffInfo("Scorching Star Aura")
+			end, 3)
 			return true
 		end
 	elseif convert then
@@ -24285,6 +25045,266 @@ end)
 return nil
 end
 
+__ATLAS_MODS["@s/tasks/main/14.puffshrooms"] = function()
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
+
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local Field = __ATLAS_REQUIRE("@s/movement/field")
+local FindField = Field.Find
+local Move = __ATLAS_REQUIRE("@s/movement").Move
+local Quests = __ATLAS_REQUIRE("@s/features/quests")
+
+local RARITY_RANK = {
+	Common = 1,
+	Rare = 2,
+	Epic = 3,
+	Legendary = 4,
+	Mythic = 5,
+}
+
+
+
+
+
+
+
+
+
+
+
+local function parse_rarity(name)
+	if string.find(name, "Mythic", 1, true) then
+		return "Mythic", 5
+	elseif string.find(name, "Legendary", 1, true) then
+		return "Legendary", 4
+	elseif string.find(name, "Epic", 1, true) then
+		return "Epic", 3
+	elseif string.find(name, "Rare", 1, true) then
+		return "Rare", 2
+	end
+	return "Common", 1
+end
+
+local function parse_puff_model(model)
+	local stem = model:FindFirstChild("Puffball Stem")
+	local pos = nil
+	if stem and stem:IsA("BasePart") then
+		pos = stem.Position
+	elseif model:IsA("Model") and model.PrimaryPart then
+		pos = model.PrimaryPart.Position
+	else
+		for _, desc in model:GetDescendants() do
+			if desc:IsA("BasePart") then
+				pos = desc.Position
+				break
+			end
+		end
+	end
+	if not pos then
+		return nil
+	end
+
+	local field = FindField(pos)
+	if not field then
+		return nil
+	end
+
+	local level = 1
+	local time_left = 120
+	for _, desc in model:GetDescendants() do
+		if desc:IsA("TextLabel") then
+			local txt = desc.Text
+			local lvl_match = string.match(txt, "[Ll]vl%.?%s*(%d+)") or string.match(txt, "[Ll]evel%s*(%d+)")
+			if lvl_match then
+				level = tonumber(lvl_match) or level
+			end
+			local mm, ss = string.match(txt, "(%d+):(%d+)")
+			if mm and ss then
+				time_left = (tonumber(mm) or 0) * 60 + (tonumber(ss) or 0)
+			end
+		end
+	end
+
+	local rarity, rank = parse_rarity(model.Name)
+	return {
+		Model = model,
+		Position = pos,
+		Field = field,
+		Rarity = rarity,
+		RarityRank = rank,
+		Level = level,
+		TimeLeft = time_left,
+	}
+end
+
+local function needs_blessing_maintain()
+	if StateConfig["puffs_maintain"] ~= true then
+		return false
+	end
+	local ok, tile = pcall(Remotes.GetBuffTile, "Puffshroom Blessing")
+	if not ok or type(tile) ~= "table" then
+		return true
+	end
+	local combo = if type(tile.Combo) == "number" then tile.Combo else 0
+	if combo < 100 then
+		return true
+	end
+	if type(tile.TimerStart) == "number" and type(tile.TimerDur) == "number" then
+		local now = if workspace and type(workspace.GetServerTimeNow) == "function"
+			then workspace:GetServerTimeNow()
+			else os.time()
+		return ((tile.TimerStart + tile.TimerDur) - now) < 120
+	end
+	return false
+end
+
+local function get_quest_puff_fields()
+	if StateConfig["quest_enabled"] ~= true or StateConfig["quest_puffs"] ~= true then
+		return nil
+	end
+	local list = Quests.State.Puffshrooms
+	if type(list) ~= "table" or #list == 0 then
+		return nil
+	end
+	local wanted = {}
+	for _, q in list do
+		if type(q.Field) == "string" and q.Field ~= "" then
+			wanted[q.Field] = true
+		else
+			wanted["*"] = true
+		end
+	end
+	return wanted
+end
+
+local function select_best_puffshroom(puffs)
+	local enabled = StateConfig["puffs_enabled"] == true
+	local quest_fields = get_quest_puff_fields()
+	if not enabled and not quest_fields then
+		return nil
+	end
+
+	local maintain = enabled and needs_blessing_maintain()
+	local min_lvl = if type(StateConfig["puffs_min_lvl"]) == "number" then StateConfig["puffs_min_lvl"] else 1
+	local max_lvl = if type(StateConfig["puffs_max_lvl"]) == "number" then StateConfig["puffs_max_lvl"] else 15
+	local min_time = if type(StateConfig["puffs_min_time"]) == "number" then StateConfig["puffs_min_time"] else 30
+	local min_rarity_name = if type(StateConfig["puffs_min_rarity"]) == "string"
+		then StateConfig["puffs_min_rarity"]
+		else "Common"
+	local min_rank = if maintain then 1 else (RARITY_RANK[min_rarity_name] or 1)
+	local bl = StateConfig["puffs_fields_bl"]
+	local prio_fields = StateConfig["puffs_priority_fields"]
+	local high_lvl = StateConfig["puffs_high_lvl_priority"] == true
+
+	local best = nil
+	local best_score = -math.huge
+
+	for _, puff in puffs do
+		if puff.TimeLeft < min_time then
+			continue
+		end
+
+		local matches_quest = quest_fields ~= nil and (quest_fields["*"] == true or quest_fields[puff.Field] == true)
+		if not matches_quest then
+			if not enabled then
+				continue
+			end
+			if type(bl) == "table" and bl[puff.Field] == true then
+				continue
+			end
+			if not maintain then
+				if puff.Level < min_lvl or puff.Level > max_lvl then
+					continue
+				end
+				if puff.RarityRank < min_rank then
+					continue
+				end
+			end
+		end
+
+		local score = puff.RarityRank * 1000
+		if matches_quest then
+			score += 5000
+		end
+		if type(prio_fields) == "table" and prio_fields[puff.Field] == true then
+			score += 2500
+		end
+		if high_lvl then
+			score += puff.Level * 40
+		else
+			score -= puff.Level * 20
+		end
+		score += math.min(puff.TimeLeft, 300) * 0.1
+
+		if score > best_score then
+			best_score = score
+			best = puff
+		end
+	end
+
+	return best
+end
+
+local function scan_puffshrooms()
+	local out = {}
+	local happenings = if workspace then workspace:FindFirstChild("Happenings") else nil
+	local folder = if happenings then happenings:FindFirstChild("Puffshrooms") else nil
+	if not folder then
+		return out
+	end
+	for _, child in folder:GetChildren() do
+		local info = parse_puff_model(child)
+		if info then
+			table.insert(out, info)
+		end
+	end
+	return out
+end
+
+Manager.Add("puffshrooms", function()
+	local enabled = StateConfig["puffs_enabled"] == true
+	local quest_fields = get_quest_puff_fields()
+	if not enabled and not quest_fields then
+		Manager.EnabledTasks.puffshrooms = nil
+		return true
+	end
+
+	local puffs = scan_puffshrooms()
+	local target = select_best_puffshroom(puffs)
+	if not target then
+		return true
+	end
+
+	if target.Field ~= State.FieldName then
+		Field.Set(target.Field, true, true)
+	end
+	if State.Console then
+		State.Console.Status(true, `Puffshroom: {target.Rarity} Lvl {target.Level} ({target.Field})`)
+	end
+	if not Move(target.Position + Vector3.new(0, 3, 0), `Puffshroom ({target.Field})`) then
+		return false
+	end
+	if Context.Cancelled or not State.Active then
+		return false
+	end
+	return "farm"
+end)
+
+if StateConfig["puffs_enabled"] == true then
+	Manager.EnabledTasks.puffshrooms = true
+end
+
+return {
+	ParsePuffModel = parse_puff_model,
+	SelectBestPuffshroom = select_best_puffshroom,
+	ScanPuffshrooms = scan_puffshrooms,
+	RarityRank = RARITY_RANK,
+}
+end
+
 __ATLAS_MODS["@s/tasks/main/15.passives"] = function()
 local Manager = __ATLAS_REQUIRE("@s/core/manager")
 local State = __ATLAS_REQUIRE("@s/state")
@@ -24851,6 +25871,8 @@ local Quests = __ATLAS_REQUIRE("@s/features/quests")
 local StateQuests = Quests.State
 local Field = __ATLAS_REQUIRE("@s/movement/field")
 local Move = __ATLAS_REQUIRE("@s/movement").Move
+local Shops = __ATLAS_REQUIRE("@s/movement/shops")
+local Equip = __ATLAS_REQUIRE("@s/features/equipment").Equip
 local Menus = __ATLAS_REQUIRE("@s/tasks/main/2.menus")
 local Webhook = __ATLAS_REQUIRE("@s/integrations/webhook")
 
@@ -24860,9 +25882,34 @@ local DEFAULT_COLOR_FIELDS = {
 	White = "Spider Field",
 }
 
+local BEAR_KEY_BY_NPC = {
+	["Bee Bear"] = "beebear",
+	["Spirit Bear"] = "spiritbear",
+	["Gummy Bear"] = "gummybear",
+	["Onett"] = "onett",
+	["Dapper Bear"] = "dapperbear",
+	["Science Bear"] = "sciencebear",
+	["Black Bear"] = "blackbear",
+	["Mother Bear"] = "motherbear",
+	["Panda Bear"] = "pandabear",
+	["Brown Bear"] = "brownbear",
+	["Polar Bear"] = "polarbear",
+	["Bucko Bee"] = "buckobee",
+	["Riley Bee"] = "rileybee",
+	["Honey Bee"] = "honeybee",
+}
+
+-- Rare/Mythic/Event bees are never overwritten by automatic quest Royal Jelly
+local PROTECTED_BEES = {
+	Fuzzy = true, Buoyant = true, Precise = true, Spicy = true, Tadpole = true, Vector = true,
+	Bear = true, Cobalt = true, Crimson = true, Digital = true, Festive = true, Gummy = true,
+	Photon = true, Puppy = true, Tabby = true, Vicious = true, Windy = true,
+}
+
 local REFRESH_INTERVAL = 5
 local last_refresh = 0
 local last_gumdrop_use = 0
+local last_priority_step = 0
 
 local function resolve_quest_field(quest)
 	if type(quest.Field) == "string" and Field.FieldNames[quest.Field] then
@@ -24990,18 +26037,169 @@ local function try_claim_completed_quests()
 	return false
 end
 
+local function get_bear_rank(npc)
+	if StateConfig.quest_bear_priority ~= true or type(npc) ~= "string" then
+		return 100
+	end
+	local key = BEAR_KEY_BY_NPC[npc]
+	if not key then
+		return 100
+	end
+	local val = ConfigValues[`quest_bear_prio_{key}`]
+	return if type(val) == "number" then val else 100
+end
+
+local function find_hive_cell(cache, filter_fn)
+	if type(cache) ~= "table" or type(cache.Honeycomb) ~= "table" then
+		return nil, nil, nil
+	end
+	for col_idx, col in cache.Honeycomb do
+		local c = tonumber(col_idx)
+		if not c or type(col) ~= "table" then
+			continue
+		end
+		for row_idx, cell in col do
+			local r = tonumber(row_idx)
+			if r and type(cell) == "table" and type(cell.EL) == "string" and filter_fn(c, r, cell) then
+				return c, r, cell
+			end
+		end
+	end
+	return nil, nil, nil
+end
+
+local function is_bee_rj_allowed(cell)
+	if type(cell) ~= "table" or type(cell.EL) ~= "string" then
+		return false
+	end
+	if cell.G == true or cell.Gifted == true then
+		return false
+	end
+	if PROTECTED_BEES[cell.EL] then
+		return false
+	end
+	local bl = ConfigValues["quest_rj_bee_bl"]
+	local full_name = cell.EL .. "Bee"
+	if type(bl) == "table" and (bl[full_name] == true or bl[cell.EL] == true) then
+		return false
+	end
+	return true
+end
+
+local function try_priority_quests()
+	local now = os.clock()
+	if now - last_priority_step < 3 then
+		return false
+	end
+	if #StateQuests.Priority == 0 then
+		return false
+	end
+
+	local ok, cache = pcall(Remotes.Cache)
+	if not ok or type(cache) ~= "table" then
+		return false
+	end
+
+	local spawn_pos = if Player and Player.SpawnPos and Player.SpawnPos.Value
+		then Player.SpawnPos.Value.Position
+		else nil
+
+	for _, q in StateQuests.Priority do
+		if Context.Cancelled or not State.Active then
+			return false
+		end
+
+		if q.Type == "Feed" and StateConfig.quest_feed_bees == true then
+			local item_name = if type(q.Item) == "string" then q.Item else "Treat"
+			local have = if type(cache.Eggs) == "table" then (cache.Eggs[item_name] or 0) else 0
+			if have > 0 and spawn_pos then
+				local col, row = find_hive_cell(cache, function()
+					return true
+				end)
+				if col and row and Move(spawn_pos, "Hive (Quest Feed)") then
+					last_priority_step = now
+					local feed_qty = math.min(have, 50)
+					pcall(Remotes.Event.ConstructHiveCellFromEgg, col, row, item_name, feed_qty)
+					task.wait(0.4)
+					return true
+				end
+			end
+		elseif q.Type == "Level" and StateConfig.quest_level_bees == true then
+			-- Find lowest-level bee in hive
+			local best_c, best_r, best_lvl = nil, nil, math.huge
+			find_hive_cell(cache, function(c, r, cell)
+				local lvl = if type(cell.Lvl) == "number" then cell.Lvl else 1
+				if lvl < best_lvl then
+					best_lvl = lvl
+					best_c = c
+					best_r = r
+				end
+				return false
+			end)
+			if best_c and best_r and spawn_pos then
+				local treats = if type(cache.Eggs) == "table" then (cache.Eggs.Treat or 0) else 0
+				if treats < 50 and StateConfig.quest_treats == true then
+					if Move(Shops.TreatShop, "Treat Shop (Quest Level)") then
+						last_priority_step = now
+						pcall(Remotes.Event.ItemPackageEvent, "Purchase", { Category = "Eggs", Type = "Treat", Amount = 100 })
+						task.wait(0.4)
+						return true
+					end
+				elseif treats > 0 and Move(spawn_pos, "Hive (Quest Level)") then
+					last_priority_step = now
+					local ok_b, need = pcall(Remotes.Event.GetBondToLevel, best_c, best_r, "Treat")
+					local qty = if ok_b and type(need) == "number" and need > 0
+						then math.min(treats, math.ceil(need / 10))
+						else math.min(treats, 50)
+					pcall(Remotes.Event.ConstructHiveCellFromEgg, best_c, best_r, "Treat", qty)
+					task.wait(0.4)
+					return true
+				end
+			end
+		elseif q.Type == "RJ" and StateConfig.quest_rj == true then
+			local rj_count = if type(cache.Eggs) == "table" then (cache.Eggs.RoyalJelly or 0) else 0
+			if rj_count > 0 and spawn_pos then
+				local col, row = find_hive_cell(cache, function(_, _, cell)
+					return is_bee_rj_allowed(cell)
+				end)
+				if col and row and Move(spawn_pos, "Hive (Quest RJ)") then
+					last_priority_step = now
+					pcall(Remotes.Event.ConstructHiveCellFromEgg, col, row, "RoyalJelly", 1)
+					task.wait(0.5)
+					return true
+				end
+			end
+		elseif q.Type == "Tool" and type(q.Tool) == "string" and StateConfig.quest_tools == true then
+			last_priority_step = now
+			pcall(Equip, q.Tool)
+		elseif q.Type == "Share" and StateConfig.quest_share_beans == true then
+			local beans = if type(cache.Eggs) == "table" then (cache.Eggs.JellyBeans or 0) else 0
+			if beans > 0 and State.FieldName and Field.Find(State.Root.Position) == State.FieldName then
+				last_priority_step = now
+				pcall(Remotes.Event.PlayerActivesCommand, { Name = "Jelly Beans" })
+				return true
+			end
+		end
+	end
+
+	return false
+end
+
 local function pick_farm_quest()
 	local best = nil
+	local best_rank = math.huge
 	local prio_xmas = StateConfig.quest_xmas_prio == true
 
 	for _, q in StateQuests.List do
 		if q.Type == "Farm" or q.Type == "Goo" or q.Type == "Blooms" or q.Type == "Duped" then
 			if resolve_quest_field(q) then
+				local rank = get_bear_rank(q.NPC)
 				if prio_xmas and q.Theme == "Xmas" then
-					return q
+					rank -= 1000
 				end
-				if not best then
+				if not best or rank < best_rank then
 					best = q
+					best_rank = rank
 				end
 			end
 		end
@@ -25032,6 +26230,11 @@ Manager.Add("quests", function()
 	if now - last_refresh >= REFRESH_INTERVAL then
 		last_refresh = now
 		pcall(Quests.Refresh)
+	end
+
+	-- 2b. Handle non-pollen priority objectives (Feed / Level / RJ / Tool / Share)
+	if try_priority_quests() then
+		return true
 	end
 
 	-- 3. Override farming field for active Farm/Goo/Blooms/Duped quest objective
@@ -25073,6 +26276,8 @@ return {
 	ResolveQuestField = resolve_quest_field,
 	IsQuestComplete = is_quest_complete,
 	PickFarmQuest = pick_farm_quest,
+	IsBeeRJAllowed = is_bee_rj_allowed,
+	GetBearRank = get_bear_rank,
 }
 end
 
@@ -25083,12 +26288,18 @@ local Context = State.Context
 local StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
 
 local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local Services = __ATLAS_REQUIRE("@s/services")
+local HttpService = Services.HttpService
 local Field = __ATLAS_REQUIRE("@s/movement/field")
 local FindField = Field.Find
 local Move = __ATLAS_REQUIRE("@s/movement").Move
+local Quests = __ATLAS_REQUIRE("@s/features/quests")
 
 local MAX_ACTIVE_PLANTERS = 3
 local NECTAR_MAX_DUR = 86400
+local REWARD_COOLDOWN_SEC = 36 * 86400
+local REWARD_LOG_PATH = "atlas/_planter_rewards.json"
+local DEGRADATION_WINDOW_SEC = 24 * 3600
 
 -- Verified against BSS ReplicatedStorage/PlanterTypes.luau & EggTypes/init.luau
 local PLANTER_DISPLAY_TO_KEY = {
@@ -25131,9 +26342,232 @@ local NECTAR_BUFF_NAMES = {
 	invigorating = "Invigorating Nectar",
 }
 
+
+
+
+
+
+
+
+local MONTHLY_REWARDS = {
+	{ Id = "Swirled Wax (Red Clay - Rose)", Wax = "Swirled", Planter = "Red Clay Planter", Field = "Rose Field" },
+	{ Id = "Swirled Wax (Blue Clay - Pine Tree)", Wax = "Swirled", Planter = "Blue Clay Planter", Field = "Pine Tree Forest" },
+	{ Id = "Swirled Wax (Candy - Strawberry)", Wax = "Swirled", Planter = "Candy Planter", Field = "Strawberry Field" },
+	{ Id = "Swirled Wax (Pesticide - Spider)", Wax = "Swirled", Planter = "Pesticide Planter", Field = "Spider Field" },
+	{ Id = "Swirled Wax (Tacky - Sunflower)", Wax = "Swirled", Planter = "Tacky Planter", Field = "Sunflower Field" },
+	{ Id = "Swirled Wax (Petal - Pumpkin)", Wax = "Swirled", Planter = "Petal Planter", Field = "Pumpkin Patch" },
+	{ Id = "Swirled Wax (Heat-Treated - Pepper)", Wax = "Swirled", Planter = "Heat-Treated Planter", Field = "Pepper Patch" },
+	{ Id = "Swirled Wax (Hydroponic - Pine Tree)", Wax = "Swirled", Planter = "Hydroponic Planter", Field = "Pine Tree Forest" },
+	{ Id = "Swirled Wax (Plastic - Mountain Top)", Wax = "Swirled", Planter = "Plastic Planter", Field = "Mountain Top Field" },
+	{ Id = "Caustic Wax (Red Clay - Pepper)", Wax = "Caustic", Planter = "Red Clay Planter", Field = "Pepper Patch" },
+	{ Id = "Caustic Wax (Blue Clay - Blue Flower)", Wax = "Caustic", Planter = "Blue Clay Planter", Field = "Blue Flower Field" },
+	{ Id = "Caustic Wax (Candy - Coconut)", Wax = "Caustic", Planter = "Candy Planter", Field = "Coconut Field" },
+	{ Id = "Caustic Wax (Pesticide - Bamboo)", Wax = "Caustic", Planter = "Pesticide Planter", Field = "Bamboo Field" },
+	{ Id = "Caustic Wax (Tacky - Dandelion)", Wax = "Caustic", Planter = "Tacky Planter", Field = "Dandelion Field" },
+	{ Id = "Caustic Wax (Petal - Pineapple)", Wax = "Caustic", Planter = "Petal Planter", Field = "Pineapple Patch" },
+	{ Id = "Caustic Wax (Heat-Treated - Rose)", Wax = "Caustic", Planter = "Heat-Treated Planter", Field = "Rose Field" },
+	{ Id = "Caustic Wax (Hydroponic - Stump)", Wax = "Caustic", Planter = "Hydroponic Planter", Field = "Stump Field" },
+	{ Id = "Caustic Wax (Plastic - Clover)", Wax = "Caustic", Planter = "Plastic Planter", Field = "Clover Field" },
+}
+
 local planted_seen_at = {}
+local field_harvest_times = {}
+local reward_timestamps = {}
+local rewards_loaded = false
 local active_cycle_idx = 1
 local finishing_cycle = false
+
+local function load_reward_timestamps()
+	if rewards_loaded then
+		return
+	end
+	rewards_loaded = true
+	if type(isfile) == "function" and type(readfile) == "function" and isfile(REWARD_LOG_PATH) then
+		local ok, raw = pcall(readfile, REWARD_LOG_PATH)
+		if ok and type(raw) == "string" then
+			local dok, parsed = pcall(HttpService.JSONDecode, HttpService, raw)
+			if dok and type(parsed) == "table" then
+				reward_timestamps = parsed
+			end
+		end
+	end
+end
+
+local function save_reward_timestamps()
+	if type(writefile) ~= "function" then
+		return
+	end
+	local ok, encoded = pcall(HttpService.JSONEncode, HttpService, reward_timestamps)
+	if ok and type(encoded) == "string" then
+		pcall(writefile, REWARD_LOG_PATH, encoded)
+	end
+end
+
+local function is_field_degraded(cache, field_name)
+	if StateConfig["planters_nectar_ignore_field_degradation"] == true then
+		return false
+	end
+	if type(cache) == "table" and type(cache.PlanterDegradation) == "table" then
+		local deg = cache.PlanterDegradation[field_name]
+		if type(deg) == "number" and deg >= 2 then
+			return true
+		end
+	end
+	local log = field_harvest_times[field_name]
+	if type(log) ~= "table" then
+		return false
+	end
+	local cutoff = os.time() - DEGRADATION_WINDOW_SEC
+	local recent = 0
+	for _, ts in log do
+		if ts >= cutoff then
+			recent += 1
+		end
+	end
+	return recent >= 3
+end
+
+local function record_harvest_telemetry(planter)
+	local field_name = if planter.Pos then FindField(planter.Pos) else nil
+	local now = os.time()
+	if field_name then
+		local log = field_harvest_times[field_name] or {}
+		table.insert(log, now)
+		field_harvest_times[field_name] = log
+	end
+
+	local disp = KEY_TO_DISPLAY[tostring(planter.Type)]
+	if disp and field_name and type(planter.GrowthPercent) == "number" and planter.GrowthPercent >= 0.99 then
+		load_reward_timestamps()
+		for _, spec in MONTHLY_REWARDS do
+			if spec.Planter == disp and spec.Field == field_name then
+				reward_timestamps[spec.Id] = now
+				save_reward_timestamps()
+			end
+		end
+	end
+end
+
+local function has_planter_in_inventory(cache, planter_key)
+	if type(cache) ~= "table" or type(cache.Eggs) ~= "table" then
+		return false
+	end
+	local egg_key = planter_key .. "Planter"
+	local count = cache.Eggs[egg_key]
+	return type(count) == "number" and count > 0
+end
+
+local function pick_monthly_reward_plan(cache, deployed, occupied_fields)
+	if StateConfig["planters_rewards_enabled"] ~= true then
+		return nil, nil
+	end
+	load_reward_timestamps()
+	local now = os.time()
+	local targets = StateConfig["planters_rewards_targets"]
+	local do_swirled = StateConfig["planters_rewards_swirled"] == true
+	local do_caustic = StateConfig["planters_rewards_caustic"] == true
+	local swirled_p = StateConfig["planters_rewards_swirled_p"]
+	local caustic_p = StateConfig["planters_rewards_caustic_p"]
+
+	for _, spec in MONTHLY_REWARDS do
+		if type(targets) == "table" and next(targets) and targets[spec.Id] ~= true then
+			continue
+		end
+		if spec.Wax == "Swirled" then
+			if not do_swirled then
+				continue
+			end
+			if type(swirled_p) == "table" and next(swirled_p) and swirled_p[spec.Planter] ~= true then
+				continue
+			end
+		else
+			if not do_caustic then
+				continue
+			end
+			if type(caustic_p) == "table" and next(caustic_p) and caustic_p[spec.Planter] ~= true then
+				continue
+			end
+		end
+
+		local last = reward_timestamps[spec.Id]
+		if type(last) == "number" and (now - last) < REWARD_COOLDOWN_SEC then
+			continue
+		end
+
+		local pkey = PLANTER_DISPLAY_TO_KEY[spec.Planter]
+		if
+			pkey
+			and not deployed[pkey]
+			and not occupied_fields[spec.Field]
+			and Field.FieldNames[spec.Field]
+			and has_planter_in_inventory(cache, pkey)
+		then
+			return spec.Planter, spec.Field
+		end
+	end
+	return nil, nil
+end
+
+local function pick_quest_planter_plan(cache, deployed, occupied_fields)
+	if StateConfig["quest_enabled"] ~= true or StateConfig["quest_planters"] ~= true then
+		return nil, nil
+	end
+	local qlist = Quests.State.Planters
+	if type(qlist) ~= "table" or #qlist == 0 then
+		return nil, nil
+	end
+
+	local allowed = StateConfig["quest_allowed_planters"]
+	local function pick_allowed_planter(specific)
+		if type(specific) == "string" and PLANTER_DISPLAY_TO_KEY[specific] then
+			local pk = PLANTER_DISPLAY_TO_KEY[specific]
+			if not deployed[pk] and has_planter_in_inventory(cache, pk) then
+				return specific
+			end
+			return nil
+		end
+		for disp, pk in PLANTER_DISPLAY_TO_KEY do
+			if deployed[pk] or not has_planter_in_inventory(cache, pk) then
+				continue
+			end
+			if type(allowed) == "table" and next(allowed) and allowed[disp] ~= true then
+				continue
+			end
+			return disp
+		end
+		return nil
+	end
+
+	for _, q in qlist do
+		if type(q.Field) == "string" and not occupied_fields[q.Field] and Field.FieldNames[q.Field] then
+			local disp = pick_allowed_planter(q.Planter)
+			if disp then
+				return disp, q.Field
+			end
+		elseif type(q.NectarType) == "string" then
+			local nkey = string.lower(q.NectarType)
+			local fields = NECTAR_FIELDS[nkey]
+			local disp = pick_allowed_planter(q.Planter)
+			if fields and disp then
+				for _, fname in fields do
+					if not occupied_fields[fname] and Field.FieldNames[fname] then
+						return disp, fname
+					end
+				end
+			end
+		elseif type(q.Planter) == "string" then
+			local disp = pick_allowed_planter(q.Planter)
+			if disp then
+				for _, fname in Field.AllFields do
+					if not occupied_fields[fname] and Field.FieldNames[fname] then
+						return disp, fname
+					end
+				end
+			end
+		end
+	end
+	return nil, nil
+end
 
 local function get_active_planters()
 	local out = {}
@@ -25172,15 +26606,6 @@ local function is_smoking(planter)
 		return false
 	end)
 	return ok and found == true
-end
-
-local function has_planter_in_inventory(cache, planter_key)
-	if type(cache) ~= "table" or type(cache.Eggs) ~= "table" then
-		return false
-	end
-	local egg_key = planter_key .. "Planter"
-	local count = cache.Eggs[egg_key]
-	return type(count) == "number" and count > 0
 end
 
 local function find_field_part(field_name)
@@ -25311,6 +26736,7 @@ local function harvest_planter(planter)
 	task.wait(0.25)
 	local ok = pcall(Remotes.Event.PlanterModelCollect, planter.ActorID)
 	if ok then
+		record_harvest_telemetry(planter)
 		planted_seen_at[planter.ActorID] = nil
 		task.wait(0.8)
 	end
@@ -25437,6 +26863,17 @@ local function pick_nectar_plan(cache, deployed, occupied_fields)
 	for _, c in candidates do
 		local field_list = NECTAR_FIELDS[c.Key]
 		if field_list then
+			-- Prefer non-degraded fields first
+			for _, fname in field_list do
+				if
+					not occupied_fields[fname]
+					and not (type(fields_bl) == "table" and fields_bl[fname] == true)
+					and not is_field_degraded(cache, fname)
+				then
+					return chosen_disp, fname
+				end
+			end
+			-- Fallback if every valid field is degraded
 			for _, fname in field_list do
 				if not occupied_fields[fname] and not (type(fields_bl) == "table" and fields_bl[fname] == true) then
 					return chosen_disp, fname
@@ -25513,16 +26950,42 @@ Manager.Add("planters", function(_context)
 	if #refreshed < MAX_ACTIVE_PLANTERS then
 		local deployed, occupied_fields = build_occupied(refreshed)
 		local disp, fname
-		if method == "Manual" then
-			disp, fname = pick_manual_plan(cache, deployed, occupied_fields)
-		elseif method == "Nectar" then
-			disp, fname = pick_nectar_plan(cache, deployed, occupied_fields)
-		elseif method == "Cycles" then
-			disp, fname = pick_cycle_plan(cache, deployed, occupied_fields)
+		disp, fname = pick_quest_planter_plan(cache, deployed, occupied_fields)
+		if not disp or not fname then
+			disp, fname = pick_monthly_reward_plan(cache, deployed, occupied_fields)
+		end
+		if not disp or not fname then
+			if method == "Manual" then
+				disp, fname = pick_manual_plan(cache, deployed, occupied_fields)
+			elseif method == "Nectar" then
+				disp, fname = pick_nectar_plan(cache, deployed, occupied_fields)
+			elseif method == "Cycles" then
+				disp, fname = pick_cycle_plan(cache, deployed, occupied_fields)
+			end
 		end
 
 		if disp and fname then
 			plant_in_field(disp, fname)
+		end
+	end
+
+	-- Optional: actively farm inside a growing planter's field to speed up growth
+	local want_farm_field = (method == "Manual" and StateConfig["planters_manual_farm_field"] == true)
+		or (method == "Nectar" and StateConfig["planters_nectar_farm_field"] == true)
+	if want_farm_field then
+		for _, planter in refreshed do
+			if planter.Pos and (type(planter.GrowthPercent) ~= "number" or planter.GrowthPercent < 1) then
+				local fname = FindField(planter.Pos)
+				if fname and Field.FieldNames[fname] then
+					if fname ~= State.FieldName then
+						Field.Set(fname, true, true)
+					end
+					if State.Console then
+						State.Console.Status(true, `Growing {tostring(planter.Type)} Planter ({fname})`)
+					end
+					return "farm"
+				end
+			end
 		end
 	end
 
@@ -25538,6 +27001,8 @@ return {
 	ShouldHarvest = should_harvest,
 	PickManualPlan = pick_manual_plan,
 	PickNectarPlan = pick_nectar_plan,
+	PickMonthlyRewardPlan = pick_monthly_reward_plan,
+	PickQuestPlanterPlan = pick_quest_planter_plan,
 }
 end
 
@@ -25752,6 +27217,224 @@ return {
 }
 end
 
+__ATLAS_MODS["@s/tasks/main/27.badges"] = function()
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
+
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local Services = __ATLAS_REQUIRE("@s/services")
+local Field = __ATLAS_REQUIRE("@s/movement/field")
+
+-- Canonical BSS field-to-badge names verified against ReplicatedStorage/Badges/init.luau
+local FIELD_TO_BADGE = {
+	["Sunflower Field"] = "Sunflower",
+	["Dandelion Field"] = "Dandelion",
+	["Mushroom Field"] = "Mushroom",
+	["Blue Flower Field"] = "Blue Flower",
+	["Clover Field"] = "Clover",
+	["Strawberry Field"] = "Strawberry",
+	["Spider Field"] = "Spider",
+	["Bamboo Field"] = "Bamboo",
+	["Pineapple Patch"] = "Pineapple",
+	["Stump Field"] = "Stump",
+	["Cactus Field"] = "Cactus",
+	["Pumpkin Patch"] = "Pumpkin",
+	["Pine Tree Forest"] = "Pine Tree",
+	["Rose Field"] = "Rose",
+	["Mountain Top Field"] = "Mountain Top",
+	["Coconut Field"] = "Coconut",
+	["Pepper Patch"] = "Pepper",
+}
+
+-- Standard field badge pollen thresholds (Cadet -> Hotshot -> Ace -> Master -> Grandmaster)
+local DEFAULT_TIER_GOALS = {
+	[0] = 10_000,
+	[1] = 100_000,
+	[2] = 1_000_000,
+	[3] = 25_000_000,
+	[4] = 250_000_000,
+}
+
+local GLOBAL_BADGES = {
+	"Honey",
+	"Quest",
+	"Battle",
+	"Ability",
+	"Goo",
+	"Playtime",
+	"Ticket",
+	"Sticker Stack",
+	"Hive Hub",
+}
+
+local last_claim_check = 0
+
+local function get_badges_module()
+	local rs = Services.ReplicatedStorage
+	local mod = if rs and type(rs.FindFirstChild) == "function" then rs:FindFirstChild("Badges") else nil
+	if mod then
+		local ok, res = pcall(require, mod)
+		if ok and type(res) == "table" then
+			return res
+		end
+	end
+	return nil
+end
+
+local function claim_collectible_badges(cache)
+	if StateConfig["badges_claim"] ~= true then
+		return 0
+	end
+	local now = os.clock()
+	if now - last_claim_check < 15 then
+		return 0
+	end
+	last_claim_check = now
+
+	local badges_mod = get_badges_module()
+	if not badges_mod or type(badges_mod.GetSetData) ~= "function" then
+		return 0
+	end
+
+	local all_names = {}
+	for _, bname in FIELD_TO_BADGE do
+		table.insert(all_names, bname)
+	end
+	for _, bname in GLOBAL_BADGES do
+		table.insert(all_names, bname)
+	end
+
+	local claimed = 0
+	for _, bname in all_names do
+		local ok, set_data = pcall(badges_mod.GetSetData, bname, cache)
+		if ok and type(set_data) == "table" and set_data.Collectible == true then
+			local cok = pcall(Remotes.Event.BadgeEvent, "Collect", bname)
+			if cok then
+				claimed += 1
+				if State.Console then
+					State.Console.Log(`Claimed badge: {bname} (Tier {tostring(set_data.NextTier)})`)
+				end
+			end
+		end
+	end
+	return claimed
+end
+
+local function pick_badge_field(cache)
+	local bl = StateConfig["badges_bl"]
+	local prio = if type(StateConfig["badges_prio"]) == "string"
+		then StateConfig["badges_prio"]
+		else "Lowest Pollen Needed"
+
+	local badges_tbl = if type(cache) == "table" and type(cache.Badges) == "table" then cache.Badges else {}
+	local totals = if type(cache) == "table" and type(cache.Totals) == "table" then cache.Totals else {}
+	local zone_pollen = if type(totals.ZonePollen) == "table" then totals.ZonePollen else {}
+	local badges_mod = get_badges_module()
+
+	local best_field = nil
+	local best_metric = math.huge
+	if prio == "Highest Level" then
+		best_metric = -math.huge
+	end
+
+	for field_name, badge_key in FIELD_TO_BADGE do
+		if not Field.FieldNames[field_name] then
+			continue
+		end
+		if type(bl) == "table" and bl[field_name] == true then
+			continue
+		end
+
+		local tier = if type(badges_tbl[badge_key]) == "number" then badges_tbl[badge_key] else 0
+		if tier >= 5 then
+			continue -- Grandmaster already earned
+		end
+
+		local remaining = math.max(0, (DEFAULT_TIER_GOALS[tier] or 250_000_000) - (zone_pollen[field_name] or 0))
+		if badges_mod and type(badges_mod.GetSetData) == "function" then
+			local ok, set_data = pcall(badges_mod.GetSetData, badge_key, cache)
+			if ok and type(set_data) == "table" then
+				if set_data.Finished == true then
+					continue
+				end
+				if type(set_data.CurrentTier) == "number" then
+					tier = set_data.CurrentTier
+				end
+				if type(set_data.Goal) == "number" and type(set_data.Value) == "number" then
+					remaining = math.max(0, set_data.Goal - set_data.Value)
+				end
+			end
+		end
+
+		if prio == "Highest Level" then
+			if tier > best_metric then
+				best_metric = tier
+				best_field = field_name
+			end
+		elseif prio == "Lowest Level" then
+			if tier < best_metric then
+				best_metric = tier
+				best_field = field_name
+			end
+		else
+			-- Lowest Pollen Needed
+			if remaining < best_metric then
+				best_metric = remaining
+				best_field = field_name
+			end
+		end
+	end
+
+	return best_field
+end
+
+Manager.Add("badges", function()
+	local farm_on = StateConfig["badges"] == true
+	local claim_on = StateConfig["badges_claim"] == true
+	if not farm_on and not claim_on then
+		Manager.EnabledTasks.badges = nil
+		return true
+	end
+
+	local ok, cache = pcall(Remotes.Cache)
+	if not ok or type(cache) ~= "table" then
+		return true
+	end
+
+	if claim_on then
+		claim_collectible_badges(cache)
+	end
+
+	if not farm_on then
+		return true
+	end
+
+	local target_field = pick_badge_field(cache)
+	if not target_field then
+		return true
+	end
+
+	if target_field ~= State.FieldName then
+		Field.Set(target_field, true, true)
+	end
+	if State.Console then
+		State.Console.Status(true, `Farming Badge: {FIELD_TO_BADGE[target_field]} ({target_field})`)
+	end
+	return "farm"
+end)
+
+if StateConfig["badges"] == true or StateConfig["badges_claim"] == true then
+	Manager.EnabledTasks.badges = true
+end
+
+return {
+	FieldToBadge = FIELD_TO_BADGE,
+	PickBadgeField = pick_badge_field,
+	ClaimCollectibleBadges = claim_collectible_badges,
+}
+end
+
 __ATLAS_MODS["@s/tasks/main/30.follow"] = function()
 local State = __ATLAS_REQUIRE("@s/state")
 local Manager = __ATLAS_REQUIRE("@s/core/manager")
@@ -25832,12 +27515,14 @@ __ATLAS_REQUIRE("@s/tasks/tabs/10.config")
 -- main
 __ATLAS_REQUIRE("@s/tasks/main/2.menus")
 __ATLAS_REQUIRE("@s/tasks/main/13.sprouts")
+__ATLAS_REQUIRE("@s/tasks/main/14.puffshrooms")
 __ATLAS_REQUIRE("@s/tasks/main/15.passives")
 __ATLAS_REQUIRE("@s/tasks/main/16.guiding")
 __ATLAS_REQUIRE("@s/tasks/main/18.combat")
 __ATLAS_REQUIRE("@s/tasks/main/20.quests")
 __ATLAS_REQUIRE("@s/tasks/main/22.planters")
 __ATLAS_REQUIRE("@s/tasks/main/25.toys")
+__ATLAS_REQUIRE("@s/tasks/main/27.badges")
 __ATLAS_REQUIRE("@s/tasks/main/30.follow")
 __ATLAS_REQUIRE("@s/tasks/main/39.setfield")
 
@@ -26298,6 +27983,41 @@ local EnabledTasks = Manager.EnabledTasks
 local FaceToggle = __ATLAS_REQUIRE("@s/features/face")
 local BalloonsToggle = __ATLAS_REQUIRE("@s/listeners/events/balloons")
 local BloomsToggle = __ATLAS_REQUIRE("@s/listeners/functions/blooms")
+local DupedToggle = __ATLAS_REQUIRE("@s/listeners/functions/duped")
+local MarksToggle = __ATLAS_REQUIRE("@s/listeners/functions/marks")
+local AlertsToggle = __ATLAS_REQUIRE("@s/listeners/events/alerts")
+local PassivesToggle = __ATLAS_REQUIRE("@s/listeners/events/passives")
+
+local function sync_duped_hooks()
+	local active = StateConfig.duped_tokens == true
+		or StateConfig.quest_duped_tokens == true
+		or StateConfig.hide_duped_tokens == true
+	pcall(DupedToggle, active)
+	pcall(AlertsToggle, StateConfig.duped_tokens == true or StateConfig.quest_duped_tokens == true)
+end
+
+local function sync_marks_hooks()
+	local active = StateConfig.marks == true
+		or StateConfig.precise_mark == true
+		or StateConfig.precise_mark_stand == true
+		or StateConfig.hide_marks == true
+	pcall(MarksToggle, active)
+end
+
+local function sync_passives_hooks()
+	local active = StateConfig.xflame == true or StateConfig.scorching == true
+	pcall(PassivesToggle, active)
+end
+
+local function sync_badges_task()
+	local active = StateConfig.badges == true or StateConfig.badges_claim == true
+	Manager.Cancel("badges", active, State.Task1, "Cancelled", true)
+end
+
+local function sync_puffs_task()
+	local active = StateConfig.puffs_enabled == true or (StateConfig.quest_enabled == true and StateConfig.quest_puffs == true)
+	Manager.Cancel("puffshrooms", active, State.Task1, "Cancelled", true)
+end
 
 do -- Features
 	OnChange("field", function(value)
@@ -26313,6 +28033,17 @@ do -- Features
 			EnabledTasks.guiding = nil
 		end
 	end)
+
+	OnChange("badges", sync_badges_task)
+	OnChange("badges_claim", sync_badges_task)
+	OnChange("puffs_enabled", sync_puffs_task)
+	OnChange("duped_tokens", sync_duped_hooks)
+	OnChange("quest_duped_tokens", sync_duped_hooks)
+	OnChange("marks", sync_marks_hooks)
+	OnChange("precise_mark", sync_marks_hooks)
+	OnChange("precise_mark_stand", sync_marks_hooks)
+	OnChange("xflame", sync_passives_hooks)
+	OnChange("scorching", sync_passives_hooks)
 
 	do -- Face
 		local balloons = function(value)
@@ -26453,9 +28184,54 @@ local Manager = __ATLAS_REQUIRE("@s/core/manager")
 local State = __ATLAS_REQUIRE("@s/state")
 local Remotes = __ATLAS_REQUIRE("@s/remotes")
 
+local NECTAR_PRESETS = {
+	Blue = {
+		comforting = { Enabled = true, Prio = 1, Min = 20 },
+		motivating = { Enabled = true, Prio = 2, Min = 18 },
+		satisfying = { Enabled = true, Prio = 3, Min = 16 },
+		refreshing = { Enabled = true, Prio = 4, Min = 12 },
+		invigorating = { Enabled = false, Prio = 5, Min = 8 },
+	},
+	Red = {
+		invigorating = { Enabled = true, Prio = 1, Min = 20 },
+		refreshing = { Enabled = true, Prio = 2, Min = 18 },
+		motivating = { Enabled = true, Prio = 3, Min = 16 },
+		satisfying = { Enabled = true, Prio = 4, Min = 12 },
+		comforting = { Enabled = false, Prio = 5, Min = 8 },
+	},
+	White = {
+		satisfying = { Enabled = true, Prio = 1, Min = 20 },
+		motivating = { Enabled = true, Prio = 2, Min = 18 },
+		comforting = { Enabled = true, Prio = 3, Min = 16 },
+		refreshing = { Enabled = true, Prio = 4, Min = 14 },
+		invigorating = { Enabled = true, Prio = 5, Min = 10 },
+	},
+}
+
 OnChange("planters_enabled", function(value)
 	if type(value) == "boolean" then
 		Manager.Cancel("planters", value, State.Task1, "Cancelled", true)
+	end
+end)
+
+OnChange("planters_nectar_preset", function(value)
+	if type(value) ~= "string" then
+		return
+	end
+	local preset = NECTAR_PRESETS[value]
+	if not preset then
+		return
+	end
+	for key, spec in preset do
+		Config.Set(`planters_nectar_{key}`, spec.Enabled, true)
+		Config.Set(`planters_nectar_{key}_p`, spec.Prio, true)
+		Config.Set(`planters_nectar_{key}_min`, spec.Min, true)
+	end
+end)
+
+OnChange("planters_rewards_enabled", function(value)
+	if value == true and Config.Values["planters_enabled"] == true then
+		Manager.EnabledTasks.planters = true
 	end
 end)
 
@@ -26727,6 +28503,24 @@ local Websocket = __ATLAS_REQUIRE("@s/integrations/websocket")
 local Diagnostics = __ATLAS_REQUIRE("@s/remotes/diagnostics")
 local State = __ATLAS_REQUIRE("@s/state")
 local TweenTo = __ATLAS_REQUIRE("@s/movement/tween").TweenTo
+local DupedToggle = __ATLAS_REQUIRE("@s/listeners/functions/duped")
+local MarksToggle = __ATLAS_REQUIRE("@s/listeners/functions/marks")
+local RbcMobsToggle = __ATLAS_REQUIRE("@s/listeners/functions/rbc_mobs")
+
+local function sync_hide_duped()
+	local s = Config.Values
+	pcall(DupedToggle, s["hide_duped_tokens"] == true or s["duped_tokens"] == true or s["quest_duped_tokens"] == true)
+end
+
+local function sync_hide_marks()
+	local s = Config.Values
+	pcall(MarksToggle, s["hide_marks"] == true or s["marks"] == true or s["precise_mark"] == true or s["precise_mark_stand"] == true)
+end
+
+local function sync_hide_bees()
+	local s = Config.Values
+	pcall(RbcMobsToggle, s["hide_bees"] == true or s["roboparty"] == true or s["rbc_enabled"] == true)
+end
 
 local function apply_color(value)
 	if type(value) ~= "string" then
@@ -27009,6 +28803,9 @@ OnChange("hide_bssui", apply_bss_ui)
 OnChange("hide_other_players", apply_hide_other_players)
 OnChange("hide_flowers", apply_hide_flowers)
 OnChange("hide_textures", apply_hide_textures)
+OnChange("hide_duped_tokens", sync_hide_duped)
+OnChange("hide_marks", sync_hide_marks)
+OnChange("hide_bees", sync_hide_bees)
 
 return {
 	ApplyInitial = function()
@@ -27019,6 +28816,9 @@ return {
 		apply_hide_other_players(s.hide_other_players)
 		apply_hide_flowers(s.hide_flowers)
 		apply_hide_textures(s.hide_textures)
+		sync_hide_duped()
+		sync_hide_marks()
+		sync_hide_bees()
 		apply_walkspeed(Config.Values["walkspeed_enabled"])
 		if s.enable_websocket == true then
 			Websocket(true)
@@ -27172,6 +28972,18 @@ return function(library)
 	OnChange("changelogs_open", function()
 		Modals.Changelogs(library)
 	end)
+
+	OnChange("priority_tokens_open", function()
+		Modals.PriorityTokens(library)
+	end)
+
+	OnChange("quest_bear_priority_open", function()
+		Modals.BearPriority(library)
+	end)
+
+	OnChange("planters_rewards_open", function()
+		Modals.PlantersRewards(library)
+	end)
 end
 end
 
@@ -27185,6 +28997,9 @@ return {
 	Materials = __ATLAS_REQUIRE("@s/ui_modals/materials"),
 	Stickers = __ATLAS_REQUIRE("@s/ui_modals/stickers"),
 	Smiley = __ATLAS_REQUIRE("@s/ui_modals/smiley"),
+	PriorityTokens = __ATLAS_REQUIRE("@s/ui_modals/priority_tokens"),
+	BearPriority = __ATLAS_REQUIRE("@s/ui_modals/bear_priority"),
+	PlantersRewards = __ATLAS_REQUIRE("@s/ui_modals/planters_rewards"),
 
 	Schemas = {
 		__ATLAS_REQUIRE("@s/ui_modals/schema/duped_tokens"),
@@ -27192,8 +29007,61 @@ return {
 		__ATLAS_REQUIRE("@s/ui_modals/schema/materials"),
 		__ATLAS_REQUIRE("@s/ui_modals/schema/stickers"),
 		__ATLAS_REQUIRE("@s/ui_modals/schema/smiley"),
+		__ATLAS_REQUIRE("@s/ui_modals/schema/priority_tokens"),
+		__ATLAS_REQUIRE("@s/ui_modals/schema/bear_priority"),
+		__ATLAS_REQUIRE("@s/ui_modals/schema/planters_rewards"),
 	},
 }
+end
+
+__ATLAS_MODS["@s/ui_modals/bear_priority"] = function()
+local Types = __ATLAS_REQUIRE("@s/types")
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local CreateModal = __ATLAS_REQUIRE("@s/library/elements/modal")
+local CreateSlider = __ATLAS_REQUIRE("@s/library/elements/slider")
+local BearSchema = __ATLAS_REQUIRE("@s/ui_modals/schema/bear_priority")
+
+local modal_instance
+
+return function(library)
+	if modal_instance then
+		modal_instance:Destroy()
+		modal_instance = nil
+		return
+	end
+
+	local modal = CreateModal(library.Screen, library.Main, "Quest Bear Priority (1 = Highest)")
+	modal_instance = modal.Instance
+
+	local box = modal.Box
+	local search = box.TextBox
+	local rows = {}
+
+	local folder = BearSchema.Children[1]
+	if folder and folder.Children then
+		for _, item in folder.Children do
+			if item.Kind == "slider" then
+				local cur = Config.Values[item.ID]
+				local val = if type(cur) == "number" then cur else (item.Default or item.Min)
+				local row = CreateSlider(box, item.Title, item.ID, item.Min, item.Max, val, function(id, value)
+					Config.Set(id, value)
+				end)
+				rows[row] = string.lower(item.Title)
+			end
+		end
+	end
+
+	search:GetPropertyChangedSignal("Text"):Connect(function()
+		local q = string.lower(search.Text)
+		for row, label in rows do
+			row.Visible = string.find(label, q, 1, true) ~= nil
+		end
+	end)
+
+	modal.Instance.Destroying:Once(function()
+		modal_instance = nil
+	end)
+end
 end
 
 __ATLAS_MODS["@s/ui_modals/changelogs"] = function()
@@ -27569,8 +29437,198 @@ return function(library)
 end
 end
 
+__ATLAS_MODS["@s/ui_modals/planters_rewards"] = function()
+local Types = __ATLAS_REQUIRE("@s/types")
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local CreateModal = __ATLAS_REQUIRE("@s/library/elements/modal")
+local CreateSwitch = __ATLAS_REQUIRE("@s/library/elements/switch")
+local RewardsSchema = __ATLAS_REQUIRE("@s/ui_modals/schema/planters_rewards")
+
+local modal_instance
+
+return function(library)
+	if modal_instance then
+		modal_instance:Destroy()
+		modal_instance = nil
+		return
+	end
+
+	local modal = CreateModal(library.Screen, library.Main, "Planter Monthly Wax Rewards")
+	modal_instance = modal.Instance
+
+	local box = modal.Box
+	local search = box.TextBox
+	local switches = {}
+	local updates = {}
+
+	local saved = Config.Values["planters_rewards_targets"]
+	local folder = RewardsSchema.Children[1]
+	local dropdown = if folder and folder.Children then folder.Children[1] else nil
+	local values = if dropdown and dropdown.Kind == "dropdown" and dropdown.Values then dropdown.Values else {}
+
+	for _, name in values do
+		local item_id = `planters_rewards_target_{name}`
+		local enabled = type(saved) == "table" and saved[name] == true
+
+		local sw = CreateSwitch(box, name, item_id, enabled, function(_id, value)
+			local cur = Config.Values["planters_rewards_targets"]
+			local updated = if type(cur) == "table" then table.clone(cur) else {}
+			updated[name] = if value then true else nil
+			Config.Set("planters_rewards_targets", updated)
+		end)
+
+		updates[name] = Config.GetUpdateEvent(item_id)
+		switches[sw] = string.lower(name)
+	end
+
+	search:GetPropertyChangedSignal("Text"):Connect(function()
+		local q = string.lower(search.Text)
+		for sw, label in switches do
+			sw.Visible = string.find(label, q, 1, true) ~= nil
+		end
+	end)
+
+	local unsubscribe = Config.Subscribe("planters_rewards_targets", function(value)
+		if type(value) == "table" then
+			for name, update in updates do
+				update(value[name] == true)
+			end
+		end
+	end)
+
+	modal.Instance.Destroying:Once(function()
+		modal_instance = nil
+		unsubscribe()
+	end)
+end
+end
+
+__ATLAS_MODS["@s/ui_modals/priority_tokens"] = function()
+local Types = __ATLAS_REQUIRE("@s/types")
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
+local ShowIf = __ATLAS_REQUIRE("@s/library/show_if")
+local CreateModal = __ATLAS_REQUIRE("@s/library/elements/modal")
+local CreateFolder = __ATLAS_REQUIRE("@s/library/elements/folder")
+local CreateSwitch = __ATLAS_REQUIRE("@s/library/elements/switch")
+local PriorityTokens = __ATLAS_REQUIRE("@s/utils/constants/priority_tokens")
+
+local modal_instance
+
+return function(library)
+	if modal_instance then
+		modal_instance:Destroy()
+		modal_instance = nil
+		return
+	end
+
+	local modal = CreateModal(library.Screen, library.Main, "Priority Tokens")
+	modal_instance = modal.Instance
+
+	local box = modal.Box
+	local search = box.TextBox
+
+	local switches = {}
+	local unsubscribes = {}
+
+	local sections = {
+		{ Title = "AutoFarm Priority", Key = "priority_autofarm_tokens", Enabled = true },
+		{ Title = "Loot Priority", Key = "priority_loot_tokens", Enabled = false },
+	}
+
+	for idx, sec in sections do
+		local folder = CreateFolder(nil, sec.Title, box, nil, if sec.Enabled then { Enabled = true } else nil)
+		folder.Instance.BackgroundColor3 = Utils.ModalTabsBackColor
+		folder.Instance.LayoutOrder = idx
+
+		local saved = Config.Values[sec.Key]
+		local updates = {}
+
+		for _, entry in PriorityTokens do
+			local name = entry.Name
+			local item_id = `{sec.Key}_{name}`
+			local enabled = type(saved) == "table" and saved[name] == true
+
+			local sw = CreateSwitch(folder.Box, name, item_id, enabled, function(_id, value)
+				local cur = Config.Values[sec.Key]
+				local updated = if type(cur) == "table" then table.clone(cur) else {}
+				updated[name] = if value then true else nil
+				Config.Set(sec.Key, updated)
+			end)
+
+			updates[name] = Config.GetUpdateEvent(item_id)
+			switches[sw] = string.lower(name) .. " " .. string.lower(sec.Title)
+		end
+
+		table.insert(
+			unsubscribes,
+			Config.Subscribe(sec.Key, function(value)
+				if type(value) == "table" then
+					for name, update in updates do
+						update(value[name] == true)
+					end
+				end
+			end)
+		)
+	end
+
+	search:GetPropertyChangedSignal("Text"):Connect(function()
+		local query = string.lower(search.Text)
+		for sw, label in switches do
+			ShowIf.SetVisible(sw, string.find(label, query, 1, true) ~= nil, false)
+		end
+	end)
+
+	modal.Instance.Destroying:Once(function()
+		modal_instance = nil
+		for _, unsub in unsubscribes do
+			unsub()
+		end
+	end)
+end
+end
+
+__ATLAS_MODS["@s/ui_modals/schema/bear_priority"] = function()
+local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
+
+local BEARS = {
+	{ Name = "Bee Bear", Key = "beebear" },
+	{ Name = "Spirit Bear", Key = "spiritbear" },
+	{ Name = "Gummy Bear", Key = "gummybear" },
+	{ Name = "Onett", Key = "onett" },
+	{ Name = "Dapper Bear", Key = "dapperbear" },
+	{ Name = "Science Bear", Key = "sciencebear" },
+	{ Name = "Black Bear", Key = "blackbear" },
+	{ Name = "Mother Bear", Key = "motherbear" },
+	{ Name = "Panda Bear", Key = "pandabear" },
+	{ Name = "Brown Bear", Key = "brownbear" },
+	{ Name = "Polar Bear", Key = "polarbear" },
+	{ Name = "Bucko Bee", Key = "buckobee" },
+	{ Name = "Riley Bee", Key = "rileybee" },
+	{ Name = "Honey Bee", Key = "honeybee" },
+}
+
+local items = {}
+for idx, bear in BEARS do
+	table.insert(items, UI.Slider(bear.Name, `quest_bear_prio_{bear.Key}`, 1, #BEARS, idx))
+end
+
+return UI.Tab("Bear Priority", "", {
+	UI.Folder("Bear Priority (1 = Highest)", items),
+})
+end
+
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.5.0 (Atlas Clean — Milestone A)",
+		Changes = {
+			"Re-connected 5 tree-shaken BSS listener hooks (duped, marks, rbc_mobs, alerts, passives) — Settings 37/37 (100%): Hide Duped Tokens, Hide Marks, Hide Bees",
+			"Farming 91/91 (100%): added Field Badges runner & Auto Claim Badges (BadgeEvent), Puffshrooms hunter (rarity/level/timer/priority/100x blessing maintain), Priority Tokens modal + routing, Precise Mark stand, Honey Wreath Honey Mask swap, and fixed duped_tokens_wl name lookup",
+			"Planters 129/129 (100%): added Manual/Nectar Farm In Field, Field Degradation tracking, Blue/Red/White Nectar presets, Monthly Swirled/Caustic Wax Rewards scheduler + modal",
+			"Quests 48/48 (100%): added Quest Bear Priority modal & sorting, Quest Allowed Planters bridge into Planters, and safe Feed/Level/Treat-Shop/RJ/Tool/Share priority execution",
+		},
+	},
 	{
 		Version = "v1.4.3 (Atlas Clean)",
 		Changes = {
@@ -27734,6 +29792,74 @@ for name, data in GameTypes do
 end
 
 return UI.Tab("Memory Match Items Blacklist", "", folders)
+end
+
+__ATLAS_MODS["@s/ui_modals/schema/planters_rewards"] = function()
+local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
+
+local REWARD_OPTIONS = {
+	"Swirled Wax (Red Clay - Rose)",
+	"Swirled Wax (Blue Clay - Pine Tree)",
+	"Swirled Wax (Candy - Strawberry)",
+	"Swirled Wax (Pesticide - Spider)",
+	"Swirled Wax (Tacky - Sunflower)",
+	"Swirled Wax (Petal - Pumpkin)",
+	"Swirled Wax (Heat-Treated - Pepper)",
+	"Swirled Wax (Hydroponic - Pine Tree)",
+	"Swirled Wax (Plastic - Mountain Top)",
+	"Caustic Wax (Red Clay - Pepper)",
+	"Caustic Wax (Blue Clay - Blue Flower)",
+	"Caustic Wax (Candy - Coconut)",
+	"Caustic Wax (Pesticide - Bamboo)",
+	"Caustic Wax (Tacky - Dandelion)",
+	"Caustic Wax (Petal - Pineapple)",
+	"Caustic Wax (Heat-Treated - Rose)",
+	"Caustic Wax (Hydroponic - Stump)",
+	"Caustic Wax (Plastic - Clover)",
+}
+
+local defaults = {}
+for _, name in REWARD_OPTIONS do
+	defaults[name] = true
+end
+
+return UI.Tab("Planter Monthly Rewards", "", {
+	UI.Folder("Monthly Wax Targets", {
+		UI.Dropdown("Enabled Monthly Rewards", "planters_rewards_targets", REWARD_OPTIONS, defaults, {
+			Multiple = true,
+		}),
+	}),
+})
+end
+
+__ATLAS_MODS["@s/ui_modals/schema/priority_tokens"] = function()
+local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
+local PriorityTokens = __ATLAS_REQUIRE("@s/utils/constants/priority_tokens")
+
+local names = {}
+local default_autofarm = {}
+local default_loot = {}
+
+for _, entry in PriorityTokens do
+	table.insert(names, entry.Name)
+	if entry.DefaultAutoFarm then
+		default_autofarm[entry.Name] = true
+	end
+	if entry.DefaultLoot then
+		default_loot[entry.Name] = true
+	end
+end
+
+return UI.Tab("Priority Tokens", "", {
+	UI.Folder("Priority Tokens", {
+		UI.Dropdown("AutoFarm Priority Tokens", "priority_autofarm_tokens", names, default_autofarm, {
+			Multiple = true,
+		}),
+		UI.Dropdown("Loot Priority Tokens", "priority_loot_tokens", names, default_loot, {
+			Multiple = true,
+		}),
+	}),
+})
 end
 
 __ATLAS_MODS["@s/ui_modals/schema/smiley"] = function()
@@ -28938,7 +31064,6 @@ return UI.Tab("Planters", "rbxassetid://10747362748", {
 	),
 
 	UI.Folder("Monthly Rewards", {
-		UI.Label("This is not done yet"),
 		UI.Switch("Auto Monthly Rewards", "planters_rewards_enabled", false),
 		UI.Switch("Farm Swirled Wax", "planters_rewards_swirled", false),
 		UI.Dropdown("Swirled Wax Planters", "planters_rewards_swirled_p", PLANTERS_WAX, nil, {
@@ -30296,6 +32421,71 @@ local icons = {
 }
 
 return icons
+end
+
+__ATLAS_MODS["@s/utils/constants/priority_tokens"] = function()
+-- Canonical BSS collectible token icons for AutoFarm & Loot priority routing
+
+
+
+
+
+
+
+local tokens = {
+	-- High-value loot & currency tokens
+	{ Name = "Ticket", Icon = "1674871631", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Royal Jelly", Icon = "1471882621", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Star Jelly", Icon = "2319943273", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Star Treat", Icon = "2028603146", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Atomic Treat", Icon = "4520736128", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Mythic Egg", Icon = "4520739302", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Diamond Egg", Icon = "1471850677", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Gold Egg", Icon = "1471849394", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Silver Egg", Icon = "1471848094", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Micro-Converter", Icon = "2863122826", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Magic Bean", Icon = "2529092020", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Glitter", Icon = "2542899798", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Glue", Icon = "2504978518", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Oil", Icon = "2545746569", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Enzymes", Icon = "2584584968", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Tropical Drink", Icon = "3835877932", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Stinger", Icon = "2314214749", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Cloud Vial", Icon = "3030569073", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Field Dice", Icon = "2863468407", DefaultAutoFarm = false, DefaultLoot = true },
+	{ Name = "Smooth Dice", Icon = "8054996680", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Loaded Dice", Icon = "8055428094", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Super Smoothie", Icon = "5144657109", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Turpentine", Icon = "8277901755", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Swirled Wax", Icon = "8277781688", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Caustic Wax", Icon = "8277780065", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Hard Wax", Icon = "8277778300", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Soft Wax", Icon = "8277783113", DefaultAutoFarm = false, DefaultLoot = true },
+	{ Name = "Neonberry", Icon = "4483236276", DefaultAutoFarm = false, DefaultLoot = true },
+	{ Name = "Bitterberry", Icon = "4483267595", DefaultAutoFarm = false, DefaultLoot = true },
+	{ Name = "Moon Charm", Icon = "2306224708", DefaultAutoFarm = false, DefaultLoot = true },
+	{ Name = "Gingerbread Bear", Icon = "6087969886", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Snowflake", Icon = "6087969886", DefaultAutoFarm = false, DefaultLoot = true },
+	{ Name = "Gumdrops", Icon = "1838129169", DefaultAutoFarm = false, DefaultLoot = true },
+	{ Name = "Blue Extract", Icon = "2495936060", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Red Extract", Icon = "2495935291", DefaultAutoFarm = true, DefaultLoot = true },
+
+	-- High-priority ability tokens
+	{ Name = "Inspire", Icon = "2000457501", DefaultAutoFarm = true, DefaultLoot = false },
+	{ Name = "Baby Love", Icon = "1472256444", DefaultAutoFarm = true, DefaultLoot = false },
+	{ Name = "Melody", Icon = "253828517", DefaultAutoFarm = true, DefaultLoot = false },
+	{ Name = "Focus", Icon = "1629649299", DefaultAutoFarm = false, DefaultLoot = false },
+	{ Name = "Festive Gift", Icon = "1874564120", DefaultAutoFarm = true, DefaultLoot = true },
+	{ Name = "Haste", Icon = "65867881", DefaultAutoFarm = false, DefaultLoot = false },
+	{ Name = "Rage", Icon = "1442725244", DefaultAutoFarm = false, DefaultLoot = false },
+	{ Name = "Target Practice", Icon = "8173559749", DefaultAutoFarm = true, DefaultLoot = false },
+	{ Name = "Fuzz Bombs", Icon = "4889322534", DefaultAutoFarm = false, DefaultLoot = false },
+	{ Name = "Inflate Balloon", Icon = "8083436978", DefaultAutoFarm = false, DefaultLoot = false },
+	{ Name = "Surprise Party", Icon = "8083943936", DefaultAutoFarm = true, DefaultLoot = false },
+	{ Name = "Tornado", Icon = "3582519526", DefaultAutoFarm = false, DefaultLoot = false },
+}
+
+return tokens
 end
 
 __ATLAS_MODS["@s/utils/constants/smiley"] = function()

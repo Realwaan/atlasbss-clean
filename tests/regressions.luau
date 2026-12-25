@@ -205,7 +205,7 @@ end)
 check("Unimplemented actions give feedback instead of silently doing nothing", function()
 	local warning
 	MockState.Notify = function(_, message, options) warning = options.Type end
-	Config.RunAction("priority_tokens_open")
+	Config.RunAction("nonexistent_test_action")
 	assert(warning == "warning")
 	MockState.Notify = function() end
 end)
@@ -471,6 +471,67 @@ check("HiveView anti-cheat guardrail warns on Tween & WalkSpeed Confirm prompts"
 	has_hv = true
 	assert(guarded.tween_enabled():find("WARNING: ReplicatedStorage.HiveView", 1, true))
 	services.ReplicatedStorage.FindFirstChild = old_find
+end)
+
+check("Milestone A: Badges, Puffshrooms, Planters presets/rewards, and Quests priority/safe RJ", function()
+	local fld = MODS["@s/movement/field"]
+	fld.FieldNames["Sunflower Field"] = true
+	fld.FieldNames["Dandelion Field"] = true
+	fld.FieldNames["Rose Field"] = true
+	fld.FieldNames["Pine Tree Forest"] = true
+	-- 1. Badges priority selection & blacklist
+	local badges_mod = load_mod("tasks/main/27.badges", "@s/tasks/main/27.badges")
+	local fake_cache = {
+		Badges = { Sunflower = 4, Dandelion = 1, ["Rose"] = 5 },
+		Totals = { ZonePollen = { ["Sunflower Field"] = 240_000_000, ["Dandelion Field"] = 20_000 } },
+	}
+	Config.Set("badges_bl", { ["Dandelion Field"] = false }, true)
+	Config.Set("badges_prio", "Highest Level", true)
+	assert(badges_mod.PickBadgeField(fake_cache) == "Sunflower Field")
+	Config.Set("badges_prio", "Lowest Level", true)
+	local low = badges_mod.PickBadgeField(fake_cache)
+	assert(low ~= "Rose Field" and low ~= "Sunflower Field")
+	Config.Set("badges_prio", "Lowest Pollen Needed", true)
+	Config.Set("badges_bl", { ["Dandelion Field"] = true }, true)
+	assert(badges_mod.PickBadgeField(fake_cache) ~= "Dandelion Field")
+
+	-- 2. Puffshrooms filtering & priority
+	local puff_mod = load_mod("tasks/main/14.puffshrooms", "@s/tasks/main/14.puffshrooms")
+	Config.Set("puffs_enabled", true, true)
+	Config.Set("puffs_min_lvl", 5, true)
+	Config.Set("puffs_max_lvl", 20, true)
+	Config.Set("puffs_min_time", 20, true)
+	Config.Set("puffs_min_rarity", "Rare", true)
+	Config.Set("puffs_high_lvl_priority", true, true)
+	Config.Set("puffs_maintain", false, true)
+	Config.Set("puffs_fields_bl", { ["Clover Field"] = true }, true)
+	Config.Set("puffs_priority_fields", { ["Pine Tree Forest"] = true }, true)
+	local picked = puff_mod.SelectBestPuffshroom({
+		{ Field = "Sunflower Field", Rarity = "Common", RarityRank = 1, Level = 10, TimeLeft = 60, Position = Vector3.new(0, 0, 0) },
+		{ Field = "Clover Field", Rarity = "Epic", RarityRank = 3, Level = 12, TimeLeft = 60, Position = Vector3.new(0, 0, 0) },
+		{ Field = "Rose Field", Rarity = "Rare", RarityRank = 2, Level = 15, TimeLeft = 10, Position = Vector3.new(0, 0, 0) },
+		{ Field = "Pine Tree Forest", Rarity = "Rare", RarityRank = 2, Level = 9, TimeLeft = 90, Position = Vector3.new(0, 0, 0) },
+	})
+	assert(picked and picked.Field == "Pine Tree Forest")
+
+	-- 3. Planters Nectar presets & Monthly Wax rewards
+	load_mod("ui_config_actions/5.planters", "@s/ui_config_actions/5.planters")
+	Config.Set("planters_nectar_preset", "Blue")
+	assert(Config.Values.planters_nectar_comforting == true and Config.Values.planters_nectar_comforting_p == 1)
+	local planters_mod = load_mod("tasks/main/22.planters", "@s/tasks/main/22.planters")
+	Config.Set("planters_rewards_enabled", true, true)
+	Config.Set("planters_rewards_swirled", true, true)
+	Config.Set("planters_rewards_swirled_p", { ["Red Clay Planter"] = true }, true)
+	local r_disp, r_field = planters_mod.PickMonthlyRewardPlan({ Eggs = { ["Red ClayPlanter"] = 1 } }, {}, {})
+	assert(r_disp == "Red Clay Planter" and r_field == "Rose Field")
+
+	-- 4. Quests Bear Priority & Safe RJ
+	local quests_mod = load_mod("tasks/main/20.quests", "@s/tasks/main/20.quests")
+	Config.Set("quest_rj_bee_bl", { BasicBee = true }, true)
+	assert(not quests_mod.IsBeeRJAllowed({ EL = "Basic", G = false }))
+	assert(not quests_mod.IsBeeRJAllowed({ EL = "Bomber", G = true }))
+	assert(not quests_mod.IsBeeRJAllowed({ EL = "Fuzzy", G = false }))
+	assert(quests_mod.IsBeeRJAllowed({ EL = "Bomber", G = false }))
 end)
 
 print("PASS_UNITS: original suite and regression checks passed")

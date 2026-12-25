@@ -134,4 +134,16 @@ return function(library: Types.UI)
 	OnChange("changelogs_open", function()
 		Modals.Changelogs(library)
 	end)
+
+	OnChange("priority_tokens_open", function()
+		Modals.PriorityTokens(library)
+	end)
+
+	OnChange("quest_bear_priority_open", function()
+		Modals.BearPriority(library)
+	end)
+
+	OnChange("planters_rewards_open", function()
+		Modals.PlantersRewards(library)
+	end)
 end

@@ -1,5 +1,14 @@
 return {
 	{
+		Version = "v1.5.0 (Atlas Clean — Milestone A)",
+		Changes = {
+			"Re-connected 5 tree-shaken BSS listener hooks (duped, marks, rbc_mobs, alerts, passives) — Settings 37/37 (100%): Hide Duped Tokens, Hide Marks, Hide Bees",
+			"Farming 91/91 (100%): added Field Badges runner & Auto Claim Badges (BadgeEvent), Puffshrooms hunter (rarity/level/timer/priority/100x blessing maintain), Priority Tokens modal + routing, Precise Mark stand, Honey Wreath Honey Mask swap, and fixed duped_tokens_wl name lookup",
+			"Planters 129/129 (100%): added Manual/Nectar Farm In Field, Field Degradation tracking, Blue/Red/White Nectar presets, Monthly Swirled/Caustic Wax Rewards scheduler + modal",
+			"Quests 48/48 (100%): added Quest Bear Priority modal & sorting, Quest Allowed Planters bridge into Planters, and safe Feed/Level/Treat-Shop/RJ/Tool/Share priority execution",
+		},
+	},
+	{
 		Version = "v1.4.3 (Atlas Clean)",
 		Changes = {
 			"Added automatic ReplicatedStorage.HiveView anti-cheat detection (Remotes.IsHiveViewActive) with startup Console warning and toast if Tween/WalkSpeed is enabled on a HiveView BSS server",

@@ -155,6 +155,79 @@ const function prepare_balloon(instant: boolean?, character: Model, times: Types
 	return "balloon"
 end
 
+const function try_instant_convert(times: Types.CacheNumberMap, now: number, character: Model): boolean
+	const allowed = StateConfig.convert_allowed_instants
+	if type(allowed) ~= "table" then
+		return false
+	end
+
+	-- 1. Honey Wreath (Beesmas toy, optional Honey Mask swap)
+	if allowed["Honey Wreath"] == true and Remotes.IsBeesmas then
+		const toys = if workspace then workspace:FindFirstChild("Toys") else nil
+		const wreath = if toys then toys:FindFirstChild("Honey Wreath") else nil
+		const platform = if wreath then wreath:FindFirstChild("Platform") else nil
+		if wreath and platform and platform:IsA("BasePart") then
+			const ok_txt, text, color, disabled = pcall(Remotes.Button, "Toys", true, Player, wreath)
+			const ready = ok_txt and color ~= "Red" and disabled ~= true
+				and (type(text) ~= "string" or not text:lower():find("cooldown", 1, true))
+			if ready then
+				const swapped = StateConfig.convert_honey_mask_wreath == true
+					and not character:FindFirstChild("Honey Mask")
+					and Equip("Honey Mask")
+				if Move(platform.Position + Vector3.new(0, 3, 0), "Honey Wreath") then
+					task.wait(0.2)
+					pcall(Remotes.Button, "Toys", false, Player, wreath)
+					task.wait(0.6)
+				end
+				if swapped and type(StateConfig.convert_default_mask) == "string" then
+					Equip(StateConfig.convert_default_mask)
+				end
+				return true
+			end
+		end
+	end
+
+	-- 2. Micro-Converter
+	if allowed["Micro Converter"] == true then
+		const cache = Cache()
+		const count = if cache and type(cache.Eggs) == "table" then (cache.Eggs["Micro-Converter"] or 0) else 0
+		if count > 0 and (not times["Micro-Converter"] or now - times["Micro-Converter"] > 5) then
+			pcall(Remotes.Event.PlayerActivesCommand, { Name = "Micro-Converter" })
+			task.wait(0.35)
+			return true
+		end
+	end
+
+	-- 3. Ticket Converters (Instant Converter / B / C)
+	if allowed["Ticket Converters"] == true then
+		const toys = if workspace then workspace:FindFirstChild("Toys") else nil
+		if toys then
+			for _, cname in { "Instant Converter", "Instant Converter B", "Instant Converter C" } do
+				const conv = toys:FindFirstChild(cname)
+				const platform = if conv then conv:FindFirstChild("Platform") else nil
+				if conv and platform and platform:IsA("BasePart") then
+					const ok_txt, text, color, disabled = pcall(Remotes.Button, "Toys", true, Player, conv)
+					if
+						ok_txt
+						and color ~= "Red"
+						and disabled ~= true
+						and (type(text) ~= "string" or not text:lower():find("cooldown", 1, true))
+					then
+						if Move(platform.Position + Vector3.new(0, 3, 0), cname) then
+							task.wait(0.2)
+							pcall(Remotes.Button, "Toys", false, Player, conv)
+							task.wait(0.5)
+							return true
+						end
+					end
+				end
+			end
+		end
+	end
+
+	return false
+end
+
 const function should_convert(instant: boolean?, converting: boolean?): ("honey" | "balloon" | "restart")?
 	if Context.Cancelled or Context.Cancelled2 then
 		return nil
@@ -192,15 +265,16 @@ const function should_convert(instant: boolean?, converting: boolean?): ("honey"
 		return nil
 	end
 
-	--[[ if instant and config.honey and config.instant and config.instants and
-		not boosts.FestiveBlessing and bag_percentage >= config.honeyat and
-		(not timers.Materials.coconut or now - timers.Materials.coconut > 10) and
-		(not timers.Materials.microconverter or now - timers.Materials.microconverter > 5)
+	if
+		instant
+		and times
+		and StateConfig.convert_honey
+		and StateConfig.convert_instant
+		and bag_percentage >= StateConfig.convert_honey_at
+		and try_instant_convert(times, now, character)
 	then
-		local instantconvert = instantConvert()
-		if instantconvert then return shouldConvert(true)
-		elseif instantconvert == "continue" then return end
-	end ]]
+		return nil
+	end
 
 	if converting and bag_percentage > 0 then
 		return "honey"

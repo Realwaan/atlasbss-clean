@@ -8,10 +8,18 @@ const Hooks = StateHooks.List
 const Items = StateHooks.Items
 
 const Events = require("@s/remotes").Events
-const func_create = getconnections(Events.DupedTokenCreate.OnClientEvent)[1].Function
-const func_destroy = getconnections(Events.DupedTokenDestroy.OnClientEvent)[1].Function
-const func_charge = getconnections(Events.DupedTokenCharge.OnClientEvent)[1].Function
-const func_uncharge = getconnections(Events.DupedTokenUncharge.OnClientEvent)[1].Function
+const function first_conn_fn(signal: any): any
+	if type(getconnections) ~= "function" or not signal then
+		return nil
+	end
+	const ok, conns = pcall(getconnections, signal)
+	return if ok and type(conns) == "table" and conns[1] then conns[1].Function else nil
+end
+
+const func_create = first_conn_fn(if Events and Events.DupedTokenCreate then Events.DupedTokenCreate.OnClientEvent else nil)
+const func_destroy = first_conn_fn(if Events and Events.DupedTokenDestroy then Events.DupedTokenDestroy.OnClientEvent else nil)
+const func_charge = first_conn_fn(if Events and Events.DupedTokenCharge then Events.DupedTokenCharge.OnClientEvent else nil)
+const func_uncharge = first_conn_fn(if Events and Events.DupedTokenUncharge then Events.DupedTokenUncharge.OnClientEvent else nil)
 
 local orig_create: (...unknown) -> ...unknown
 local orig_destroy: (...unknown) -> ...unknown

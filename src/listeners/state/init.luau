@@ -29,6 +29,7 @@ const list = {
 	require("@s/listeners/state/marks"),
 	require("@s/listeners/state/monsters"),
 	require("@s/listeners/state/particles"),
+	require("@s/listeners/state/passives"),
 	require("@s/listeners/state/rbc_mobs"),
 	require("@s/listeners/state/sprouts"),
 	require("@s/listeners/state/tokens"),

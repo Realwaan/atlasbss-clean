@@ -4,9 +4,54 @@ const Manager = require("@s/core/manager")
 const State = require("@s/state")
 const Remotes = require("@s/remotes")
 
+const NECTAR_PRESETS: { [string]: { [string]: { Enabled: boolean, Prio: number, Min: number } } } = {
+	Blue = {
+		comforting = { Enabled = true, Prio = 1, Min = 20 },
+		motivating = { Enabled = true, Prio = 2, Min = 18 },
+		satisfying = { Enabled = true, Prio = 3, Min = 16 },
+		refreshing = { Enabled = true, Prio = 4, Min = 12 },
+		invigorating = { Enabled = false, Prio = 5, Min = 8 },
+	},
+	Red = {
+		invigorating = { Enabled = true, Prio = 1, Min = 20 },
+		refreshing = { Enabled = true, Prio = 2, Min = 18 },
+		motivating = { Enabled = true, Prio = 3, Min = 16 },
+		satisfying = { Enabled = true, Prio = 4, Min = 12 },
+		comforting = { Enabled = false, Prio = 5, Min = 8 },
+	},
+	White = {
+		satisfying = { Enabled = true, Prio = 1, Min = 20 },
+		motivating = { Enabled = true, Prio = 2, Min = 18 },
+		comforting = { Enabled = true, Prio = 3, Min = 16 },
+		refreshing = { Enabled = true, Prio = 4, Min = 14 },
+		invigorating = { Enabled = true, Prio = 5, Min = 10 },
+	},
+}
+
 OnChange("planters_enabled", function(value)
 	if type(value) == "boolean" then
 		Manager.Cancel("planters", value, State.Task1, "Cancelled", true)
+	end
+end)
+
+OnChange("planters_nectar_preset", function(value)
+	if type(value) ~= "string" then
+		return
+	end
+	const preset = NECTAR_PRESETS[value]
+	if not preset then
+		return
+	end
+	for key, spec in preset do
+		Config.Set(`planters_nectar_{key}`, spec.Enabled, true)
+		Config.Set(`planters_nectar_{key}_p`, spec.Prio, true)
+		Config.Set(`planters_nectar_{key}_min`, spec.Min, true)
+	end
+end)
+
+OnChange("planters_rewards_enabled", function(value)
+	if value == true and Config.Values["planters_enabled"] == true then
+		Manager.EnabledTasks.planters = true
 	end
 end)
 

@@ -13,6 +13,41 @@ const EnabledTasks = Manager.EnabledTasks
 const FaceToggle = require("@s/features/face")
 const BalloonsToggle = require("@s/listeners/events/balloons")
 const BloomsToggle = require("@s/listeners/functions/blooms")
+const DupedToggle = require("@s/listeners/functions/duped")
+const MarksToggle = require("@s/listeners/functions/marks")
+const AlertsToggle = require("@s/listeners/events/alerts")
+const PassivesToggle = require("@s/listeners/events/passives")
+
+const function sync_duped_hooks()
+	const active = StateConfig.duped_tokens == true
+		or StateConfig.quest_duped_tokens == true
+		or StateConfig.hide_duped_tokens == true
+	pcall(DupedToggle, active)
+	pcall(AlertsToggle, StateConfig.duped_tokens == true or StateConfig.quest_duped_tokens == true)
+end
+
+const function sync_marks_hooks()
+	const active = StateConfig.marks == true
+		or StateConfig.precise_mark == true
+		or StateConfig.precise_mark_stand == true
+		or StateConfig.hide_marks == true
+	pcall(MarksToggle, active)
+end
+
+const function sync_passives_hooks()
+	const active = StateConfig.xflame == true or StateConfig.scorching == true
+	pcall(PassivesToggle, active)
+end
+
+const function sync_badges_task()
+	const active = StateConfig.badges == true or StateConfig.badges_claim == true
+	Manager.Cancel("badges", active, State.Task1, "Cancelled", true)
+end
+
+const function sync_puffs_task()
+	const active = StateConfig.puffs_enabled == true or (StateConfig.quest_enabled == true and StateConfig.quest_puffs == true)
+	Manager.Cancel("puffshrooms", active, State.Task1, "Cancelled", true)
+end
 
 do -- Features
 	OnChange("field", function(value: Types.ConfigValue?)
@@ -28,6 +63,17 @@ do -- Features
 			EnabledTasks.guiding = nil
 		end
 	end)
+
+	OnChange("badges", sync_badges_task)
+	OnChange("badges_claim", sync_badges_task)
+	OnChange("puffs_enabled", sync_puffs_task)
+	OnChange("duped_tokens", sync_duped_hooks)
+	OnChange("quest_duped_tokens", sync_duped_hooks)
+	OnChange("marks", sync_marks_hooks)
+	OnChange("precise_mark", sync_marks_hooks)
+	OnChange("precise_mark_stand", sync_marks_hooks)
+	OnChange("xflame", sync_passives_hooks)
+	OnChange("scorching", sync_passives_hooks)
 
 	do -- Face
 		const balloons = function(value: Types.ConfigValue?)

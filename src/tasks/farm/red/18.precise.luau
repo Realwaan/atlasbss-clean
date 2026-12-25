@@ -8,6 +8,8 @@ const Hit = require("@s/utils/hit")
 const Items = require("@s/listeners/state").Items
 const Bucket = Items.Precise
 const Collected = Items.PreciseCollected
+const Marks = Items.Mark
+const PreciseMarks = Items.PreciseMark
 
 const GetMesh = require("@s/movement/pathfinding/mesh_cache")
 const GetPath = require("@s/movement/pathfinding").GetPath
@@ -64,7 +66,11 @@ Manager.Add("precise", function(context)
 
 			Collected[id] = true
 
-			if convert or StateConfig.convert_precise_stand and not GetBuffInfo("Scorching Star Aura") then
+			if
+				convert
+				or (StateConfig.convert_precise_stand or StateConfig.precise_mark_stand)
+					and not GetBuffInfo("Scorching Star Aura")
+			then
 				context.Priority = Manager.Priorities.preciseavoid
 				const end_time = os.clock() + 4
 
@@ -73,6 +79,30 @@ Manager.Add("precise", function(context)
 				end
 			end
 
+			return true
+		end
+	elseif StateConfig.precise_mark_stand and not GetBuffInfo("Scorching Star Aura") and next(PreciseMarks) then
+		const root = State.Root
+		local nearest_mark_pos: Vector3? = nil
+		local best_dist = math.huge
+		for mark_id in PreciseMarks do
+			const mark = Marks[mark_id]
+			if mark and mark.Position then
+				const d = (mark.Position - root.Position).Magnitude
+				if d < best_dist then
+					best_dist = d
+					nearest_mark_pos = mark.Position
+				end
+			end
+		end
+		if nearest_mark_pos and FarmParticle(nearest_mark_pos, 4, Bucket, id, nil, true) then
+			context.Priority = Manager.Priorities.preciseavoid
+			WaitWhile(function()
+				return not context.Cancelled
+					and not context.Cancelled2
+					and next(PreciseMarks) ~= nil
+					and not GetBuffInfo("Scorching Star Aura")
+			end, 3)
 			return true
 		end
 	elseif convert then

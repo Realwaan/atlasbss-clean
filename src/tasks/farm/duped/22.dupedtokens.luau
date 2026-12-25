@@ -3,6 +3,24 @@ const State = require("@s/state")
 
 const Bucket = require("@s/listeners/state").Items.DupedTokens
 const StateConfig = require("@s/core/config").State
+const DupedCatalog = require("@s/utils/constants/duped_tokens")
+
+const ICON_TO_NAME: { [string]: string } = {}
+for _, entry in DupedCatalog do
+	ICON_TO_NAME[entry.Icon] = entry.Name
+end
+
+const function is_duped_allowed(icon_id: string?): boolean
+	const wl = StateConfig.duped_tokens_wl
+	if not icon_id or type(wl) ~= "table" then
+		return false
+	end
+	if wl[icon_id] == true then
+		return true
+	end
+	const name = ICON_TO_NAME[icon_id]
+	return name ~= nil and wl[name] == true
+end
 
 const GetField = require("@s/tasks/farm/get_field")
 const CheckRange = require("@s/tasks/farm/check_range")
@@ -29,7 +47,7 @@ Manager.Add("dupedtokens", function(context)
 	local nearest, nearestd
 
 	for i, data in Bucket do
-		if not data.IconId or not StateConfig.duped_tokens_wl[data.IconId] then
+		if not is_duped_allowed(data.IconId) then
 			Bucket[i] = nil
 			continue
 		end

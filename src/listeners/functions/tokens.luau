@@ -13,8 +13,26 @@ const TokensIdMap = Items.TokensIdMap
 const clock = os.clock
 const strmatch = string.match
 
---todo const autofarm_prio = StateConfig.priority
---const loot_prio = StateConfig.priority_loot
+const PriorityTokenCatalog = require("@s/utils/constants/priority_tokens")
+
+const ICON_TO_TOKEN_NAME: { [number]: string } = {}
+for _, entry in PriorityTokenCatalog do
+	const num = tonumber(entry.Icon)
+	if num then
+		ICON_TO_TOKEN_NAME[num] = entry.Name
+	end
+end
+
+const function matches_priority(tbl: any, asset_id: number?): boolean
+	if type(tbl) ~= "table" or not asset_id then
+		return false
+	end
+	if tbl[asset_id] == true or tbl[tostring(asset_id)] == true then
+		return true
+	end
+	const name = ICON_TO_TOKEN_NAME[asset_id]
+	return name ~= nil and tbl[name] == true
+end
 
 const icon_id_cache: {
 	[string]: number | false,
@@ -81,14 +99,19 @@ const function on_event(name: string, t: unknown): ...unknown
 						loot_bucket[id] = pos
 						bucket1 = prio_bucket
 						bucket2 = loot_bucket
-					--[[ elseif asset_id and autofarm_prio[asset_id] then
+					elseif matches_priority(StateConfig.priority_autofarm_tokens, asset_id) then
 						const prio_bucket = field_bucket.PriorityToken
 						prio_bucket[id] = pos
 						bucket1 = prio_bucket
-					elseif asset_id and loot_prio[asset_id] then
+						if matches_priority(StateConfig.priority_loot_tokens, asset_id) then
+							const loot_bucket = field_bucket.PriorityTokenLoot
+							loot_bucket[id] = pos
+							bucket2 = loot_bucket
+						end
+					elseif matches_priority(StateConfig.priority_loot_tokens, asset_id) then
 						const loot_bucket = field_bucket.PriorityTokenLoot
 						loot_bucket[id] = pos
-						bucket1 = loot_bucket ]]
+						bucket1 = loot_bucket
 					else
 						const token_bucket = field_bucket.Token
 						token_bucket[id] = pos

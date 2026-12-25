@@ -210,9 +210,10 @@ local function audit_ui()
 	MOCK_REMOTES.MemoryMatchGameTypes = { Basic = {}, BadgeGuild = {}, Night = {}, ["35Zone"] = {}, Winter = {} }
 	load("utils/constants/smiley")
 	load("utils/constants/duped_tokens")
+	load("utils/constants/priority_tokens")
 	load("features/materials")
 	local modals = {}
-	for _, name in {"smiley", "duped_tokens", "materials", "memory_match", "stickers"} do
+	for _, name in {"smiley", "duped_tokens", "materials", "memory_match", "stickers", "priority_tokens", "bear_priority", "planters_rewards"} do
 		table.insert(modals, load("ui_modals/schema/" .. name))
 	end
 	cfg.GenerateDefaults(modals)

@@ -12,10 +12,18 @@ const StateHooks = require("@s/listeners/state")
 const Hooks = StateHooks.List
 const Items = StateHooks.Items
 
-const func_move = getconnections(Events.FlyingEntityMove.OnClientEvent)[1].Function
-const func_move_to_part = getconnections(Events.FlyingEntityMoveToPart.OnClientEvent)[1].Function
-const func_create = getconnections(Events.FlyingEntityCreate.OnClientEvent)[1].Function
-const func_destroy = getconnections(Events.FlyingEntityDestroy.OnClientEvent)[1].Function
+const function first_conn_fn(signal: any): any
+	if type(getconnections) ~= "function" or not signal then
+		return nil
+	end
+	const ok, conns = pcall(getconnections, signal)
+	return if ok and type(conns) == "table" and conns[1] then conns[1].Function else nil
+end
+
+const func_move = first_conn_fn(if Events and Events.FlyingEntityMove then Events.FlyingEntityMove.OnClientEvent else nil)
+const func_move_to_part = first_conn_fn(if Events and Events.FlyingEntityMoveToPart then Events.FlyingEntityMoveToPart.OnClientEvent else nil)
+const func_create = first_conn_fn(if Events and Events.FlyingEntityCreate then Events.FlyingEntityCreate.OnClientEvent else nil)
+const func_destroy = first_conn_fn(if Events and Events.FlyingEntityDestroy then Events.FlyingEntityDestroy.OnClientEvent else nil)
 
 const RbcMobsIdToBucket = Items.RbcMobsIdToBucket
 const GoldCog = Items.GoldCog
@@ -111,9 +119,16 @@ const instances_map, modules = {}, {
 	"LocalMegaMechsquitos",
 }
 
-for _, module in modules do
-	const m = (require :: any)((LocalAnimation :: any)[module])
-	instances_map[module] = debug.getupvalue(m.Init, 1)
+if LocalAnimation and type(debug) == "table" and type(debug.getupvalue) == "function" then
+	for _, module in modules do
+		const ok, m = pcall(require, (LocalAnimation :: any)[module])
+		if ok and type(m) == "table" and type(m.Init) == "function" then
+			const uok, uval = pcall(debug.getupvalue, m.Init, 1)
+			if uok and type(uval) == "table" then
+				instances_map[module] = uval
+			end
+		end
+	end
 end
 
 const function get_existing()

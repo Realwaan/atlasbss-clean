@@ -4,12 +4,18 @@ const Context = State.Context
 const StateConfig = require("@s/core/config").Values
 
 const Remotes = require("@s/remotes")
+const Services = require("@s/services")
+const HttpService = Services.HttpService
 const Field = require("@s/movement/field")
 const FindField = Field.Find
 const Move = require("@s/movement").Move
+const Quests = require("@s/features/quests")
 
 const MAX_ACTIVE_PLANTERS = 3
 const NECTAR_MAX_DUR = 86400
+const REWARD_COOLDOWN_SEC = 36 * 86400
+const REWARD_LOG_PATH = "atlas/_planter_rewards.json"
+const DEGRADATION_WINDOW_SEC = 24 * 3600
 
 -- Verified against BSS ReplicatedStorage/PlanterTypes.luau & EggTypes/init.luau
 const PLANTER_DISPLAY_TO_KEY: { [string]: string } = {
@@ -52,9 +58,232 @@ const NECTAR_BUFF_NAMES: { [string]: string } = {
 	invigorating = "Invigorating Nectar",
 }
 
+type MonthlyRewardSpec = {
+	read Id: string,
+	read Wax: "Swirled" | "Caustic",
+	read Planter: string,
+	read Field: string,
+}
+
+const MONTHLY_REWARDS: { MonthlyRewardSpec } = {
+	{ Id = "Swirled Wax (Red Clay - Rose)", Wax = "Swirled", Planter = "Red Clay Planter", Field = "Rose Field" },
+	{ Id = "Swirled Wax (Blue Clay - Pine Tree)", Wax = "Swirled", Planter = "Blue Clay Planter", Field = "Pine Tree Forest" },
+	{ Id = "Swirled Wax (Candy - Strawberry)", Wax = "Swirled", Planter = "Candy Planter", Field = "Strawberry Field" },
+	{ Id = "Swirled Wax (Pesticide - Spider)", Wax = "Swirled", Planter = "Pesticide Planter", Field = "Spider Field" },
+	{ Id = "Swirled Wax (Tacky - Sunflower)", Wax = "Swirled", Planter = "Tacky Planter", Field = "Sunflower Field" },
+	{ Id = "Swirled Wax (Petal - Pumpkin)", Wax = "Swirled", Planter = "Petal Planter", Field = "Pumpkin Patch" },
+	{ Id = "Swirled Wax (Heat-Treated - Pepper)", Wax = "Swirled", Planter = "Heat-Treated Planter", Field = "Pepper Patch" },
+	{ Id = "Swirled Wax (Hydroponic - Pine Tree)", Wax = "Swirled", Planter = "Hydroponic Planter", Field = "Pine Tree Forest" },
+	{ Id = "Swirled Wax (Plastic - Mountain Top)", Wax = "Swirled", Planter = "Plastic Planter", Field = "Mountain Top Field" },
+	{ Id = "Caustic Wax (Red Clay - Pepper)", Wax = "Caustic", Planter = "Red Clay Planter", Field = "Pepper Patch" },
+	{ Id = "Caustic Wax (Blue Clay - Blue Flower)", Wax = "Caustic", Planter = "Blue Clay Planter", Field = "Blue Flower Field" },
+	{ Id = "Caustic Wax (Candy - Coconut)", Wax = "Caustic", Planter = "Candy Planter", Field = "Coconut Field" },
+	{ Id = "Caustic Wax (Pesticide - Bamboo)", Wax = "Caustic", Planter = "Pesticide Planter", Field = "Bamboo Field" },
+	{ Id = "Caustic Wax (Tacky - Dandelion)", Wax = "Caustic", Planter = "Tacky Planter", Field = "Dandelion Field" },
+	{ Id = "Caustic Wax (Petal - Pineapple)", Wax = "Caustic", Planter = "Petal Planter", Field = "Pineapple Patch" },
+	{ Id = "Caustic Wax (Heat-Treated - Rose)", Wax = "Caustic", Planter = "Heat-Treated Planter", Field = "Rose Field" },
+	{ Id = "Caustic Wax (Hydroponic - Stump)", Wax = "Caustic", Planter = "Hydroponic Planter", Field = "Stump Field" },
+	{ Id = "Caustic Wax (Plastic - Clover)", Wax = "Caustic", Planter = "Plastic Planter", Field = "Clover Field" },
+}
+
 const planted_seen_at: { [number]: number } = {}
+const field_harvest_times: { [string]: { number } } = {}
+local reward_timestamps: { [string]: number } = {}
+local rewards_loaded = false
 local active_cycle_idx = 1
 local finishing_cycle = false
+
+const function load_reward_timestamps()
+	if rewards_loaded then
+		return
+	end
+	rewards_loaded = true
+	if type(isfile) == "function" and type(readfile) == "function" and isfile(REWARD_LOG_PATH) then
+		const ok, raw = pcall(readfile, REWARD_LOG_PATH)
+		if ok and type(raw) == "string" then
+			const dok, parsed = pcall(HttpService.JSONDecode, HttpService, raw)
+			if dok and type(parsed) == "table" then
+				reward_timestamps = parsed
+			end
+		end
+	end
+end
+
+const function save_reward_timestamps()
+	if type(writefile) ~= "function" then
+		return
+	end
+	const ok, encoded = pcall(HttpService.JSONEncode, HttpService, reward_timestamps)
+	if ok and type(encoded) == "string" then
+		pcall(writefile, REWARD_LOG_PATH, encoded)
+	end
+end
+
+const function is_field_degraded(cache: any, field_name: string): boolean
+	if StateConfig["planters_nectar_ignore_field_degradation"] == true then
+		return false
+	end
+	if type(cache) == "table" and type(cache.PlanterDegradation) == "table" then
+		const deg = cache.PlanterDegradation[field_name]
+		if type(deg) == "number" and deg >= 2 then
+			return true
+		end
+	end
+	const log = field_harvest_times[field_name]
+	if type(log) ~= "table" then
+		return false
+	end
+	const cutoff = os.time() - DEGRADATION_WINDOW_SEC
+	local recent = 0
+	for _, ts in log do
+		if ts >= cutoff then
+			recent += 1
+		end
+	end
+	return recent >= 3
+end
+
+const function record_harvest_telemetry(planter: any)
+	const field_name = if planter.Pos then FindField(planter.Pos) else nil
+	const now = os.time()
+	if field_name then
+		const log = field_harvest_times[field_name] or {}
+		table.insert(log, now)
+		field_harvest_times[field_name] = log
+	end
+
+	const disp = KEY_TO_DISPLAY[tostring(planter.Type)]
+	if disp and field_name and type(planter.GrowthPercent) == "number" and planter.GrowthPercent >= 0.99 then
+		load_reward_timestamps()
+		for _, spec in MONTHLY_REWARDS do
+			if spec.Planter == disp and spec.Field == field_name then
+				reward_timestamps[spec.Id] = now
+				save_reward_timestamps()
+			end
+		end
+	end
+end
+
+const function has_planter_in_inventory(cache: any, planter_key: string): boolean
+	if type(cache) ~= "table" or type(cache.Eggs) ~= "table" then
+		return false
+	end
+	const egg_key = planter_key .. "Planter"
+	const count = cache.Eggs[egg_key]
+	return type(count) == "number" and count > 0
+end
+
+const function pick_monthly_reward_plan(cache: any, deployed: { [string]: boolean }, occupied_fields: { [string]: boolean }): (string?, string?)
+	if StateConfig["planters_rewards_enabled"] ~= true then
+		return nil, nil
+	end
+	load_reward_timestamps()
+	const now = os.time()
+	const targets = StateConfig["planters_rewards_targets"]
+	const do_swirled = StateConfig["planters_rewards_swirled"] == true
+	const do_caustic = StateConfig["planters_rewards_caustic"] == true
+	const swirled_p = StateConfig["planters_rewards_swirled_p"]
+	const caustic_p = StateConfig["planters_rewards_caustic_p"]
+
+	for _, spec in MONTHLY_REWARDS do
+		if type(targets) == "table" and next(targets) and targets[spec.Id] ~= true then
+			continue
+		end
+		if spec.Wax == "Swirled" then
+			if not do_swirled then
+				continue
+			end
+			if type(swirled_p) == "table" and next(swirled_p) and swirled_p[spec.Planter] ~= true then
+				continue
+			end
+		else
+			if not do_caustic then
+				continue
+			end
+			if type(caustic_p) == "table" and next(caustic_p) and caustic_p[spec.Planter] ~= true then
+				continue
+			end
+		end
+
+		const last = reward_timestamps[spec.Id]
+		if type(last) == "number" and (now - last) < REWARD_COOLDOWN_SEC then
+			continue
+		end
+
+		const pkey = PLANTER_DISPLAY_TO_KEY[spec.Planter]
+		if
+			pkey
+			and not deployed[pkey]
+			and not occupied_fields[spec.Field]
+			and Field.FieldNames[spec.Field]
+			and has_planter_in_inventory(cache, pkey)
+		then
+			return spec.Planter, spec.Field
+		end
+	end
+	return nil, nil
+end
+
+const function pick_quest_planter_plan(cache: any, deployed: { [string]: boolean }, occupied_fields: { [string]: boolean }): (string?, string?)
+	if StateConfig["quest_enabled"] ~= true or StateConfig["quest_planters"] ~= true then
+		return nil, nil
+	end
+	const qlist = Quests.State.Planters
+	if type(qlist) ~= "table" or #qlist == 0 then
+		return nil, nil
+	end
+
+	const allowed = StateConfig["quest_allowed_planters"]
+	const function pick_allowed_planter(specific: string?): string?
+		if type(specific) == "string" and PLANTER_DISPLAY_TO_KEY[specific] then
+			const pk = PLANTER_DISPLAY_TO_KEY[specific]
+			if not deployed[pk] and has_planter_in_inventory(cache, pk) then
+				return specific
+			end
+			return nil
+		end
+		for disp, pk in PLANTER_DISPLAY_TO_KEY do
+			if deployed[pk] or not has_planter_in_inventory(cache, pk) then
+				continue
+			end
+			if type(allowed) == "table" and next(allowed) and allowed[disp] ~= true then
+				continue
+			end
+			return disp
+		end
+		return nil
+	end
+
+	for _, q in qlist do
+		if type(q.Field) == "string" and not occupied_fields[q.Field] and Field.FieldNames[q.Field] then
+			const disp = pick_allowed_planter(q.Planter)
+			if disp then
+				return disp, q.Field
+			end
+		elseif type(q.NectarType) == "string" then
+			const nkey = string.lower(q.NectarType)
+			const fields = NECTAR_FIELDS[nkey]
+			const disp = pick_allowed_planter(q.Planter)
+			if fields and disp then
+				for _, fname in fields do
+					if not occupied_fields[fname] and Field.FieldNames[fname] then
+						return disp, fname
+					end
+				end
+			end
+		elseif type(q.Planter) == "string" then
+			const disp = pick_allowed_planter(q.Planter)
+			if disp then
+				for _, fname in Field.AllFields do
+					if not occupied_fields[fname] and Field.FieldNames[fname] then
+						return disp, fname
+					end
+				end
+			end
+		end
+	end
+	return nil, nil
+end
 
 const function get_active_planters(): { any }?
 	const out = {}
@@ -93,15 +322,6 @@ const function is_smoking(planter: any): boolean
 		return false
 	end)
 	return ok and found == true
-end
-
-const function has_planter_in_inventory(cache: any, planter_key: string): boolean
-	if type(cache) ~= "table" or type(cache.Eggs) ~= "table" then
-		return false
-	end
-	const egg_key = planter_key .. "Planter"
-	const count = cache.Eggs[egg_key]
-	return type(count) == "number" and count > 0
 end
 
 const function find_field_part(field_name: string): BasePart?
@@ -232,6 +452,7 @@ const function harvest_planter(planter: any): boolean
 	task.wait(0.25)
 	const ok = pcall(Remotes.Event.PlanterModelCollect, planter.ActorID)
 	if ok then
+		record_harvest_telemetry(planter)
 		planted_seen_at[planter.ActorID] = nil
 		task.wait(0.8)
 	end
@@ -358,6 +579,17 @@ const function pick_nectar_plan(cache: any, deployed: { [string]: boolean }, occ
 	for _, c in candidates do
 		const field_list = NECTAR_FIELDS[c.Key]
 		if field_list then
+			-- Prefer non-degraded fields first
+			for _, fname in field_list do
+				if
+					not occupied_fields[fname]
+					and not (type(fields_bl) == "table" and fields_bl[fname] == true)
+					and not is_field_degraded(cache, fname)
+				then
+					return chosen_disp, fname
+				end
+			end
+			-- Fallback if every valid field is degraded
 			for _, fname in field_list do
 				if not occupied_fields[fname] and not (type(fields_bl) == "table" and fields_bl[fname] == true) then
 					return chosen_disp, fname
@@ -434,16 +666,42 @@ Manager.Add("planters", function(_context)
 	if #refreshed < MAX_ACTIVE_PLANTERS then
 		const deployed, occupied_fields = build_occupied(refreshed)
 		local disp: string?, fname: string?
-		if method == "Manual" then
-			disp, fname = pick_manual_plan(cache, deployed, occupied_fields)
-		elseif method == "Nectar" then
-			disp, fname = pick_nectar_plan(cache, deployed, occupied_fields)
-		elseif method == "Cycles" then
-			disp, fname = pick_cycle_plan(cache, deployed, occupied_fields)
+		disp, fname = pick_quest_planter_plan(cache, deployed, occupied_fields)
+		if not disp or not fname then
+			disp, fname = pick_monthly_reward_plan(cache, deployed, occupied_fields)
+		end
+		if not disp or not fname then
+			if method == "Manual" then
+				disp, fname = pick_manual_plan(cache, deployed, occupied_fields)
+			elseif method == "Nectar" then
+				disp, fname = pick_nectar_plan(cache, deployed, occupied_fields)
+			elseif method == "Cycles" then
+				disp, fname = pick_cycle_plan(cache, deployed, occupied_fields)
+			end
 		end
 
 		if disp and fname then
 			plant_in_field(disp, fname)
+		end
+	end
+
+	-- Optional: actively farm inside a growing planter's field to speed up growth
+	const want_farm_field = (method == "Manual" and StateConfig["planters_manual_farm_field"] == true)
+		or (method == "Nectar" and StateConfig["planters_nectar_farm_field"] == true)
+	if want_farm_field then
+		for _, planter in refreshed do
+			if planter.Pos and (type(planter.GrowthPercent) ~= "number" or planter.GrowthPercent < 1) then
+				const fname = FindField(planter.Pos)
+				if fname and Field.FieldNames[fname] then
+					if fname ~= State.FieldName then
+						Field.Set(fname, true, true)
+					end
+					if State.Console then
+						State.Console.Status(true, `Growing {tostring(planter.Type)} Planter ({fname})`)
+					end
+					return "farm"
+				end
+			end
 		end
 	end
 
@@ -459,4 +717,6 @@ return {
 	ShouldHarvest = should_harvest,
 	PickManualPlan = pick_manual_plan,
 	PickNectarPlan = pick_nectar_plan,
+	PickMonthlyRewardPlan = pick_monthly_reward_plan,
+	PickQuestPlanterPlan = pick_quest_planter_plan,
 }

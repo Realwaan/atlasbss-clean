@@ -8,18 +8,18 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Tab | Named controls | Code reference | No match | Input or display tested | Limited |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Home | 6 | 6 | 0 | 6 | 0 |
-| Farming | 91 | 75 | 16 | 90 | 1 |
+| Farming | 91 | 91 | 0 | 90 | 1 |
 | Combat | 57 | 27 | 30 | 57 | 0 |
-| Quests | 48 | 42 | 6 | 48 | 0 |
-| Planters | 129 | 119 | 10 | 129 | 0 |
+| Quests | 48 | 48 | 0 | 48 | 0 |
+| Planters | 129 | 129 | 0 | 129 | 0 |
 | Toys | 99 | 41 | 58 | 97 | 2 |
 | RBC | 52 | 0 | 52 | 52 | 0 |
 | Webhook | 22 | 20 | 2 | 22 | 0 |
-| Settings | 37 | 34 | 3 | 37 | 0 |
+| Settings | 37 | 37 | 0 | 37 | 0 |
 | Config | 15 | 15 | 0 | 15 | 0 |
-| **Production** | **556** | **379** | **177** | **553** | **3** |
+| **Production** | **556** | **414** | **142** | **553** | **3** |
 
-**68.2%** of named production controls have matching references. The table excludes 100 modal settings and 2 gear buttons listed separately below.
+**74.5%** of named production controls have matching references. The table excludes 117 modal settings and 2 gear buttons listed separately below.
 
 - **Input** checks the switch, slider, text or color input callback. **Selection** exercises a dropdown option.
 - **Dispatch** runs a test callback for the button. **Update** refreshes a label with a test string.
@@ -43,10 +43,10 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Control | ID | Kind | Offline check | Code reference |
 | --- | --- | --- | --- | --- |
 | Autofarm | `autofarm` | switch | Input | Found |
-| Farm Badges | `badges` | switch | Input | No match |
-| Allowed Badges | `badges_bl` | dropdown | Selection | No match |
-| Auto Claim Badges | `badges_claim` | switch | Input | No match |
-| Priority | `badges_prio` | dropdown | Selection | No match |
+| Farm Badges | `badges` | switch | Input | Found |
+| Allowed Badges | `badges_bl` | dropdown | Selection | Found |
+| Auto Claim Badges | `badges_claim` | switch | Input | Found |
+| Priority | `badges_prio` | dropdown | Selection | Found |
 | Farm Under Balloons | `balloons` | switch | Input | Found |
 | Farm Blooms | `blooms` | switch | Input | Found |
 | Farm Bubbles | `bubbles` | switch | Input | Found |
@@ -72,7 +72,7 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Convert Honey | `convert_honey` | switch | Input | Found |
 | Convert Honey At | `convert_honey_at` | slider | Input | Found |
 | Auto Honey Mask For Balloon | `convert_honey_mask` | switch | Input | Found |
-| Auto Honey Mask For Honey Wreath | `convert_honey_mask_wreath` | switch | Input | No match |
+| Auto Honey Mask For Honey Wreath | `convert_honey_mask_wreath` | switch | Input | Found |
 | Instant Convert | `convert_instant` | switch | Input | Found |
 | Stand In Precise Crosshair | `convert_precise_stand` | switch | Input | Found |
 | Stand In Precise Crosshair At | `convert_precise_stand_at` | slider | Input | Found |
@@ -81,7 +81,7 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Use Snowflake At | `convert_snowflake_at` | slider | Input | Found |
 | Wait Before Converting | `convert_wait` | switch | Input | Found |
 | Time To Wait (seconds) | `convert_wait_time` | slider | Input | Found |
-| Farm Digital Duped Tokens | `duped_tokens` | switch | Input | No match |
+| Farm Digital Duped Tokens | `duped_tokens` | switch | Input | Found |
 | Face Balloons During Tidal Surge | `face_balloons` | switch | Input | Found |
 | Face Blooms | `face_blooms` | switch | Input | Found |
 | Face Bubbles | `face_bubbles` | switch | Input | Found |
@@ -107,17 +107,17 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Auto Pop Star | `pop_star` | switch | Input | Found |
 | Farm Precise | `precise` | switch | Input | Found |
 | Farm Precise Mark | `precise_mark` | switch | Input | Found |
-| Stand In Mark To Build Scorching Boost Tokens | `precise_mark_stand` | switch | Input | No match |
-| Configure Token Priority | `priority_tokens_open` | button | Dispatch | No match |
+| Stand In Mark To Build Scorching Boost Tokens | `precise_mark_stand` | switch | Input | Found |
+| Configure Token Priority | `priority_tokens_open` | button | Dispatch | Found |
 | Farm Puffshrooms | `puffs_enabled` | switch | Input | Found |
-| Allowed Fields | `puffs_fields_bl` | dropdown | Selection | No match |
-| High Level Priority | `puffs_high_lvl_priority` | switch | Input | No match |
-| Maintain 100x Blessing | `puffs_maintain` | switch | Input | No match |
-| Maximum Level | `puffs_max_lvl` | slider | Input | No match |
-| Minimum Level | `puffs_min_lvl` | slider | Input | No match |
-| Minimum Rarity | `puffs_min_rarity` | dropdown | Selection | No match |
-| Minimum Time (seconds) | `puffs_min_time` | slider | Input | No match |
-| Priority Fields | `puffs_priority_fields` | dropdown | Selection | No match |
+| Allowed Fields | `puffs_fields_bl` | dropdown | Selection | Found |
+| High Level Priority | `puffs_high_lvl_priority` | switch | Input | Found |
+| Maintain 100x Blessing | `puffs_maintain` | switch | Input | Found |
+| Maximum Level | `puffs_max_lvl` | slider | Input | Found |
+| Minimum Level | `puffs_min_lvl` | slider | Input | Found |
+| Minimum Rarity | `puffs_min_rarity` | dropdown | Selection | Found |
+| Minimum Time (seconds) | `puffs_min_time` | slider | Input | Found |
+| Priority Fields | `puffs_priority_fields` | dropdown | Selection | Found |
 | Auto Scorching Star (0 = no limit) | `scorching` | switch | Input | Found |
 | Maximum Scorching Score | `scorching_score` | slider | Input | Found |
 | Farm Showers | `showers` | switch | Input | Found |
@@ -200,10 +200,10 @@ A code reference may be partial. A missing match needs review for indirect or ab
 
 | Control | ID | Kind | Offline check | Code reference |
 | --- | --- | --- | --- | --- |
-| Allowed Planters | `quest_allowed_planters` | dropdown | Selection | No match |
+| Allowed Planters | `quest_allowed_planters` | dropdown | Selection | Found |
 | Farm Ants | `quest_ants` | switch | Input | Found |
-| Prioritise Bears | `quest_bear_priority` | switch | Input | No match |
-| Configure Bear Priority | `quest_bear_priority_open` | button | Dispatch | No match |
+| Prioritise Bears | `quest_bear_priority` | switch | Input | Found |
+| Configure Bear Priority | `quest_bear_priority_open` | button | Dispatch | Found |
 | Auto Bee Bear | `quest_beebear` | switch | Input | Found |
 | Best Blue Field | `quest_best_blue_field` | dropdown | Selection | Found |
 | Best Red Field | `quest_best_red_field` | dropdown | Selection | Found |
@@ -217,7 +217,7 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Auto Dapper Bear | `quest_dapperbear` | switch | Input | Found |
 | Do Duped Tokens | `quest_duped_tokens` | switch | Input | Found |
 | Auto Complete Quests | `quest_enabled` | switch | Input | Found |
-| Feed Bees | `quest_feed_bees` | switch | Input | No match |
+| Feed Bees | `quest_feed_bees` | switch | Input | Found |
 | Farm Goo | `quest_goo` | switch | Input | Found |
 | Goo Method | `quest_goo_method` | dropdown | Selection | Found |
 | Auto Gummy Bear | `quest_gummybear` | switch | Input | Found |
@@ -238,13 +238,13 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Farm Rage Tokens | `quest_rage_tokens` | switch | Input | Found |
 | Auto Riley Bee | `quest_rileybee` | switch | Input | Found |
 | Use Royal Jelly | `quest_rj` | switch | Input | Found |
-| Allowed Bees To RJ | `quest_rj_bee_bl` | dropdown | Selection | No match |
+| Allowed Bees To RJ | `quest_rj_bee_bl` | dropdown | Selection | Found |
 | Auto Science Bear | `quest_sciencebear` | switch | Input | Found |
 | Share Jelly Beans | `quest_share_beans` | switch | Input | Found |
 | Auto Spirit Bear | `quest_spiritbear` | switch | Input | Found |
 | Use Tools | `quest_tools` | switch | Input | Found |
 | Use Toys | `quest_toys` | switch | Input | Found |
-| Purchase Treats To Level Up | `quest_treats` | switch | Input | No match |
+| Purchase Treats To Level Up | `quest_treats` | switch | Input | Found |
 | Do Wind Shrine | `quest_windshrine` | switch | Input | Found |
 | Do Xmas Quests | `quest_xmas` | switch | Input | Found |
 | Prioritise Xmas Quests | `quest_xmas_prio` | switch | Input | Found |
@@ -312,7 +312,7 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Planter | `planters_cycles_cycle5_planter3` | dropdown | Selection | Found |
 | Time To Harvest (hours) | `planters_cycles_cycle5_time_to_harvest` | slider | Input | Found |
 | Auto Planters | `planters_enabled` | switch | Input | Found |
-| Farm In Field | `planters_manual_farm_field` | switch | Input | No match |
+| Farm In Field | `planters_manual_farm_field` | switch | Input | Found |
 | Field 1 | `planters_manual_planter1_field1` | dropdown | Selection | Found |
 | Field 2 | `planters_manual_planter1_field2` | dropdown | Selection | Found |
 | Field 3 | `planters_manual_planter1_field3` | dropdown | Selection | Found |
@@ -354,12 +354,12 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Farm Comforting Nectar | `planters_nectar_comforting` | switch | Input | Found |
 | Minimum (hours) | `planters_nectar_comforting_min` | slider | Input | Found |
 | Priority | `planters_nectar_comforting_p` | slider | Input | Found |
-| Farm In Field | `planters_nectar_farm_field` | switch | Input | No match |
+| Farm In Field | `planters_nectar_farm_field` | switch | Input | Found |
 | Allowed Fields | `planters_nectar_fields_bl` | dropdown | Selection | Found |
 | Harvest After Time | `planters_nectar_harvest_after_time` | switch | Input | Found |
 | Harvest At | `planters_nectar_harvest_at` | slider | Input | Found |
 | Harvest At Percentage | `planters_nectar_harvest_atpercentage` | switch | Input | Found |
-| Ignore Field Degradation | `planters_nectar_ignore_field_degradation` | switch | Input | No match |
+| Ignore Field Degradation | `planters_nectar_ignore_field_degradation` | switch | Input | Found |
 | Don't Harvest Smoking | `planters_nectar_ignore_smoking` | switch | Input | Found |
 | Farm Invigorating Nectar | `planters_nectar_invigorating` | switch | Input | Found |
 | Minimum (hours) | `planters_nectar_invigorating_min` | slider | Input | Found |
@@ -367,7 +367,7 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Farm Motivating Nectar | `planters_nectar_motivating` | switch | Input | Found |
 | Minimum (hours) | `planters_nectar_motivating_min` | slider | Input | Found |
 | Priority | `planters_nectar_motivating_p` | slider | Input | Found |
-| Preset | `planters_nectar_preset` | dropdown | Selection | No match |
+| Preset | `planters_nectar_preset` | dropdown | Selection | Found |
 | Farm Refreshing Nectar | `planters_nectar_refreshing` | switch | Input | Found |
 | Minimum (hours) | `planters_nectar_refreshing_min` | slider | Input | Found |
 | Priority | `planters_nectar_refreshing_p` | slider | Input | Found |
@@ -375,13 +375,13 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Minimum (hours) | `planters_nectar_satisfying_min` | slider | Input | Found |
 | Priority | `planters_nectar_satisfying_p` | slider | Input | Found |
 | Time To Harvest (hours) | `planters_nectar_time_to_harvest` | slider | Input | Found |
-| Farm Caustic Wax | `planters_rewards_caustic` | switch | Input | No match |
-| Caustic Wax Planters | `planters_rewards_caustic_p` | dropdown | Selection | No match |
-| Auto Monthly Rewards | `planters_rewards_enabled` | switch | Input | No match |
-| Configure Rewards | `planters_rewards_open` | button | Dispatch | No match |
+| Farm Caustic Wax | `planters_rewards_caustic` | switch | Input | Found |
+| Caustic Wax Planters | `planters_rewards_caustic_p` | dropdown | Selection | Found |
+| Auto Monthly Rewards | `planters_rewards_enabled` | switch | Input | Found |
+| Configure Rewards | `planters_rewards_open` | button | Dispatch | Found |
 | Print Timers | `planters_rewards_print_timers` | button | Dispatch | Found |
-| Farm Swirled Wax | `planters_rewards_swirled` | switch | Input | No match |
-| Swirled Wax Planters | `planters_rewards_swirled_p` | dropdown | Selection | No match |
+| Farm Swirled Wax | `planters_rewards_swirled` | switch | Input | Found |
+| Swirled Wax Planters | `planters_rewards_swirled_p` | dropdown | Selection | Found |
 
 ## Toys
 
@@ -584,15 +584,15 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Enable Websocket | `enable_websocket` | switch | Input | Found |
 | Disable 3D Rendering | `hide_3d_rendering` | switch | Input | Found |
 | Destroy Balloons | `hide_balloons` | switch | Input | Found |
-| Hide Bees | `hide_bees` | switch | Input | No match |
+| Hide Bees | `hide_bees` | switch | Input | Found |
 | Hide Blooms | `hide_blooms` | switch | Input | Found |
 | Hide BSS UI | `hide_bssui` | switch | Input | Found |
 | Destroy Decorations | `hide_decorations` | switch | Input | Found |
-| Hide Duped Tokens | `hide_duped_tokens` | switch | Input | No match |
+| Hide Duped Tokens | `hide_duped_tokens` | switch | Input | Found |
 | Hide Flowers | `hide_flowers` | switch | Input | Found |
 | Only Hide Honey Tokens | `hide_honey_tokens` | switch | Input | Found |
 | Anti Lag | `hide_main` | switch | Input | Found |
-| Hide Marks | `hide_marks` | switch | Input | No match |
+| Hide Marks | `hide_marks` | switch | Input | Found |
 | Hide Other Players | `hide_other_players` | switch | Input | Found |
 | Hide Particles | `hide_particles` | switch | Input | Found |
 | Hidden Particles | `hide_particles_bl` | dropdown | Selection | Found |
@@ -720,6 +720,23 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Blacklisted Items | `memorymatch_bl_Basic` | dropdown | State only | Outside scan |
 | Blacklisted Items | `memorymatch_bl_Night` | dropdown | State only | Outside scan |
 | Blacklisted Items | `memorymatch_bl_Winter` | dropdown | State only | Outside scan |
+| Enabled Monthly Rewards | `planters_rewards_targets` | dropdown | State only | Outside scan |
+| AutoFarm Priority Tokens | `priority_autofarm_tokens` | dropdown | State only | Outside scan |
+| Loot Priority Tokens | `priority_loot_tokens` | dropdown | State only | Outside scan |
+| Bee Bear | `quest_bear_prio_beebear` | slider | Input | Outside scan |
+| Black Bear | `quest_bear_prio_blackbear` | slider | Input | Outside scan |
+| Brown Bear | `quest_bear_prio_brownbear` | slider | Input | Outside scan |
+| Bucko Bee | `quest_bear_prio_buckobee` | slider | Input | Outside scan |
+| Dapper Bear | `quest_bear_prio_dapperbear` | slider | Input | Outside scan |
+| Gummy Bear | `quest_bear_prio_gummybear` | slider | Input | Outside scan |
+| Honey Bee | `quest_bear_prio_honeybee` | slider | Input | Outside scan |
+| Mother Bear | `quest_bear_prio_motherbear` | slider | Input | Outside scan |
+| Onett | `quest_bear_prio_onett` | slider | Input | Outside scan |
+| Panda Bear | `quest_bear_prio_pandabear` | slider | Input | Outside scan |
+| Polar Bear | `quest_bear_prio_polarbear` | slider | Input | Outside scan |
+| Riley Bee | `quest_bear_prio_rileybee` | slider | Input | Outside scan |
+| Science Bear | `quest_bear_prio_sciencebear` | slider | Input | Outside scan |
+| Spirit Bear | `quest_bear_prio_spiritbear` | slider | Input | Outside scan |
 | Blue boost | `smiley_blue` | switch | Input | Outside scan |
 | Minimum | `smiley_blue_min` | slider | Input | Outside scan |
 | Duped tokens in field | `smiley_duped` | switch | Input | Outside scan |
