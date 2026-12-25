@@ -261,6 +261,40 @@ const function Run(): DiagnosticsReport
 		add("Extended BSS Modules", "WARN", `Missing: {table.concat(ext_missing, ", ")}`)
 	end
 
+	-- 13. Live Schema Contracts (Honeycomb x/y, ServerOfferReward, StickerStack, RBCUpgrades, Star Generator)
+	const contract_issues: { string } = {}
+	const evs = Remotes.Events
+	const has_offer = if evs and type(evs.FindFirstChild) == "function"
+		then evs:FindFirstChild("ServerOfferReward") ~= nil
+		elseif type(evs) == "table" then (evs :: any).ServerOfferReward ~= nil
+		else false
+	if not has_offer then
+		table.insert(contract_issues, "Events.ServerOfferReward")
+	end
+	const star_gen = if toys_folder then toys_folder:FindFirstChild("Supreme Star Amulet Generator") else nil
+	if not star_gen then
+		table.insert(contract_issues, "Toys['Supreme Star Amulet Generator']")
+	end
+	const ss_obj = if rs_ext and type(rs_ext.FindFirstChild) == "function"
+		then rs_ext:FindFirstChild("StickerStack")
+		elseif type(rs_ext) == "table" then (rs_ext :: any).StickerStack
+		else nil
+	if not ss_obj then
+		table.insert(contract_issues, "ReplicatedStorage.StickerStack")
+	end
+	const rbc_upg_obj = if rs_ext and type(rs_ext.FindFirstChild) == "function"
+		then rs_ext:FindFirstChild("RBCUpgrades")
+		elseif type(rs_ext) == "table" then (rs_ext :: any).RBCUpgrades
+		else nil
+	if not rbc_upg_obj then
+		table.insert(contract_issues, "ReplicatedStorage.RBCUpgrades")
+	end
+	if #contract_issues == 0 then
+		add("Live Schema Contracts", "PASS", "ServerOfferReward, Star Gen, StickerStack & RBCUpgrades present")
+	else
+		add("Live Schema Contracts", "WARN", `Missing: {table.concat(contract_issues, ", ")}`)
+	end
+
 	local passed, warned, failed = 0, 0, 0
 	const lines = { `=== {Title} BSS Self-Test ===` }
 	for _, r in results do

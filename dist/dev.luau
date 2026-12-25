@@ -33,7 +33,7 @@ end
 _G.dev = true
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.10.0"
+return "Atlas Clean v1.11.0"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -4087,6 +4087,10 @@ local function build_status_fields(elapsed, gained)
 		{ name = "Honey / Hour", value = FormatNum(per_hour), inline = true },
 		{ name = "Active Config", value = State.ActiveConfig, inline = true },
 	}
+	local total_sprouts = (State).TotalSprouts
+	if type(total_sprouts) == "number" and total_sprouts > 0 then
+		table.insert(fields, { name = "Total Sprouts", value = tostring(total_sprouts), inline = true })
+	end
 
 	local cache = safe_cache()
 
@@ -6696,11 +6700,11 @@ return function(
 		if options.Cannon and not StateConfig.cannon then
 			message = "You must enable the red cannon"
 		elseif options.Bee then
-			--todo hive features
-			--[[ const bees = Config.State.hive_bee
-			if type(bees) ~= "table" or not next(bees) then
-				message = "No bee selected"
-			end ]]
+			local col = Config.Values["hive_slot_col"]
+			local row = Config.Values["hive_slot_row"]
+			if type(col) ~= "number" or type(row) ~= "number" or col < 1 or col > 5 or row < 1 or row > 10 then
+				message = "Select a hive bee slot first (Select Position)"
+			end
 		elseif options.Group then
 			local ok, data = pcall(Cache)
 			if not ok or type(data) ~= "table" or type(data.Groups) ~= "table" then
@@ -22944,6 +22948,40 @@ local function Run()
 		add("Extended BSS Modules", "WARN", `Missing: {table.concat(ext_missing, ", ")}`)
 	end
 
+	-- 13. Live Schema Contracts (Honeycomb x/y, ServerOfferReward, StickerStack, RBCUpgrades, Star Generator)
+	local contract_issues = {}
+	local evs = Remotes.Events
+	local has_offer = if evs and type(evs.FindFirstChild) == "function"
+		then evs:FindFirstChild("ServerOfferReward") ~= nil
+		elseif type(evs) == "table" then (evs).ServerOfferReward ~= nil
+		else false
+	if not has_offer then
+		table.insert(contract_issues, "Events.ServerOfferReward")
+	end
+	local star_gen = if toys_folder then toys_folder:FindFirstChild("Supreme Star Amulet Generator") else nil
+	if not star_gen then
+		table.insert(contract_issues, "Toys['Supreme Star Amulet Generator']")
+	end
+	local ss_obj = if rs_ext and type(rs_ext.FindFirstChild) == "function"
+		then rs_ext:FindFirstChild("StickerStack")
+		elseif type(rs_ext) == "table" then (rs_ext).StickerStack
+		else nil
+	if not ss_obj then
+		table.insert(contract_issues, "ReplicatedStorage.StickerStack")
+	end
+	local rbc_upg_obj = if rs_ext and type(rs_ext.FindFirstChild) == "function"
+		then rs_ext:FindFirstChild("RBCUpgrades")
+		elseif type(rs_ext) == "table" then (rs_ext).RBCUpgrades
+		else nil
+	if not rbc_upg_obj then
+		table.insert(contract_issues, "ReplicatedStorage.RBCUpgrades")
+	end
+	if #contract_issues == 0 then
+		add("Live Schema Contracts", "PASS", "ServerOfferReward, Star Gen, StickerStack & RBCUpgrades present")
+	else
+		add("Live Schema Contracts", "WARN", `Missing: {table.concat(contract_issues, ", ")}`)
+	end
+
 	local passed, warned, failed = 0, 0, 0
 	local lines = { `=== {Title} BSS Self-Test ===` }
 	for _, r in results do
@@ -27187,6 +27225,7 @@ local Manager = __ATLAS_REQUIRE("@s/core/manager")
 local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 
 local State = __ATLAS_REQUIRE("@s/state")
+local StateAny = State
 local Context = State.Context
 
 local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
@@ -27266,6 +27305,7 @@ local function farm_sprout(instance, data, planted_by_me)
 		return false
 	end
 
+	StateAny.TotalSprouts = (StateAny.TotalSprouts or 0) + 1
 	Items.SproutLooting = true
 	Context.Priority = 0
 
@@ -27325,7 +27365,6 @@ local function farm_sprout(instance, data, planted_by_me)
 			if amount and amount > 0 and (not last or os.time() - last > 5) then
 				plant_amount_left -= 1
 				update_amount_label()
-				--todo webhook.stats["Total Sprouts"] += 1
 
 				Remotes.Event.PlayerActivesCommand({
 					Name = "Magic Bean",
@@ -27483,8 +27522,7 @@ Manager.Add("sprouts", function(context)
 		return true
 	end
 
-	if old then
-		--todo webhook.stats["Total Sprouts"] += 1
+	if not old then
 		local console = assert(State.Console)
 		console.Status(nil, "Farming", data.RarityName, "Sprout in", data.Field)
 	end
@@ -29674,6 +29712,7 @@ local reward_timestamps = {}
 local rewards_loaded = false
 local active_cycle_idx = 1
 local finishing_cycle = false
+local last_idle_log = 0
 
 local function load_reward_timestamps()
 	if rewards_loaded then
@@ -30264,6 +30303,14 @@ Manager.Add("planters", function(_context)
 
 		if disp and fname then
 			plant_in_field(disp, fname)
+		else
+			local now_clk = os.clock()
+			if State.Console and (now_clk - last_idle_log) >= 120 then
+				last_idle_log = now_clk
+				State.Console.Log(
+					`Planters idle ({#refreshed}/{MAX_ACTIVE_PLANTERS} active, method={method}): no owned/allowed planter + available field matched`
+				)
+			end
 		end
 	end
 
@@ -30294,6 +30341,32 @@ if StateConfig["planters_enabled"] == true then
 	Manager.EnabledTasks.planters = true
 end
 
+local function GetMonthlyRewardSummary()
+	load_reward_timestamps()
+	local now = os.time()
+	local ready_swirled, ready_caustic = 0, 0
+	local soonest_sec = nil
+	for _, spec in MONTHLY_REWARDS do
+		local last = reward_timestamps[spec.Id]
+		if type(last) ~= "number" or (now - last) >= REWARD_COOLDOWN_SEC then
+			if spec.Wax == "Swirled" then
+				ready_swirled += 1
+			else
+				ready_caustic += 1
+			end
+		else
+			local rem = REWARD_COOLDOWN_SEC - (now - last)
+			if not soonest_sec or rem < soonest_sec then
+				soonest_sec = rem
+			end
+		end
+	end
+	local next_txt = if soonest_sec
+		then ` | Next cooldown: {math.floor(soonest_sec / 86400)}d {math.floor((soonest_sec % 86400) / 3600)}h`
+		else ""
+	return `Wax Ready — Swirled: {ready_swirled}/9, Caustic: {ready_caustic}/9{next_txt}`
+end
+
 return {
 	PlanterDisplayToKey = PLANTER_DISPLAY_TO_KEY,
 	ShouldHarvest = should_harvest,
@@ -30301,6 +30374,7 @@ return {
 	PickNectarPlan = pick_nectar_plan,
 	PickMonthlyRewardPlan = pick_monthly_reward_plan,
 	PickQuestPlanterPlan = pick_quest_planter_plan,
+	GetMonthlyRewardSummary = GetMonthlyRewardSummary,
 }
 end
 
@@ -32140,11 +32214,23 @@ OnChange("planters_rewards_print_timers", function()
 	end
 
 	local summary = if #lines > 0 then table.concat(lines, " | ") else "No active planters deployed"
+	local wax_summary = ""
+	local ok_p, planters_mod = pcall(require, "@s/tasks/main/22.planters")
+	if ok_p and type(planters_mod) == "table" and type(planters_mod.GetMonthlyRewardSummary) == "function" then
+		local ok_w, wtxt = pcall(planters_mod.GetMonthlyRewardSummary)
+		if ok_w and type(wtxt) == "string" then
+			wax_summary = wtxt
+		end
+	end
 	if State.Console then
 		State.Console.Log(`Planters: {summary}`)
+		if wax_summary ~= "" then
+			State.Console.Log(`Planter Monthly Rewards: {wax_summary}`)
+		end
 	end
 	if notify then
-		notify("Active Planters", summary, { Type = "info" })
+		local body = if wax_summary ~= "" then `{summary}\n{wax_summary}` else summary
+		notify("Planter Timers", body, { Type = "info" })
 	end
 end)
 
@@ -34221,6 +34307,15 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.11.0 (Atlas Clean — UX Polish, Probe #13 & Boot-Sim CI)",
+		Changes = {
+			"Wired options.Bee slot validation in library/elements/switch.luau (prevents enabling Hive automation without a valid 5x10 slot)",
+			"Upgraded Planters Print Timers to show both active planters and Monthly Swirled/Caustic Wax readiness + added throttled Console reason logs when planters sit idle",
+			"Tracked session Total Sprouts in 13.sprouts.luau and surfaced it in periodic Discord Webhook status embeds",
+			"Added BSS Self-Test Probe #13 (Live Schema Contracts: ServerOfferReward, Supreme Star Amulet Generator, StickerStack, RBCUpgrades) and integrated full dist/script.luau live-boot simulation into tests/run_tests.py",
+		},
+	},
 	{
 		Version = "v1.10.0 (Atlas Clean — End-to-End Gameplay Depth)",
 		Changes = {

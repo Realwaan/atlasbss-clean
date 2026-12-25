@@ -92,6 +92,7 @@ local reward_timestamps: { [string]: number } = {}
 local rewards_loaded = false
 local active_cycle_idx = 1
 local finishing_cycle = false
+local last_idle_log = 0
 
 const function load_reward_timestamps()
 	if rewards_loaded then
@@ -682,6 +683,14 @@ Manager.Add("planters", function(_context)
 
 		if disp and fname then
 			plant_in_field(disp, fname)
+		else
+			const now_clk = os.clock()
+			if State.Console and (now_clk - last_idle_log) >= 120 then
+				last_idle_log = now_clk
+				State.Console.Log(
+					`Planters idle ({#refreshed}/{MAX_ACTIVE_PLANTERS} active, method={method}): no owned/allowed planter + available field matched`
+				)
+			end
 		end
 	end
 
@@ -712,6 +721,32 @@ if StateConfig["planters_enabled"] == true then
 	Manager.EnabledTasks.planters = true
 end
 
+const function GetMonthlyRewardSummary(): string
+	load_reward_timestamps()
+	const now = os.time()
+	local ready_swirled, ready_caustic = 0, 0
+	local soonest_sec: number? = nil
+	for _, spec in MONTHLY_REWARDS do
+		const last = reward_timestamps[spec.Id]
+		if type(last) ~= "number" or (now - last) >= REWARD_COOLDOWN_SEC then
+			if spec.Wax == "Swirled" then
+				ready_swirled += 1
+			else
+				ready_caustic += 1
+			end
+		else
+			const rem = REWARD_COOLDOWN_SEC - (now - last)
+			if not soonest_sec or rem < soonest_sec then
+				soonest_sec = rem
+			end
+		end
+	end
+	const next_txt = if soonest_sec
+		then ` | Next cooldown: {math.floor(soonest_sec / 86400)}d {math.floor((soonest_sec % 86400) / 3600)}h`
+		else ""
+	return `Wax Ready — Swirled: {ready_swirled}/9, Caustic: {ready_caustic}/9{next_txt}`
+end
+
 return {
 	PlanterDisplayToKey = PLANTER_DISPLAY_TO_KEY,
 	ShouldHarvest = should_harvest,
@@ -719,4 +754,5 @@ return {
 	PickNectarPlan = pick_nectar_plan,
 	PickMonthlyRewardPlan = pick_monthly_reward_plan,
 	PickQuestPlanterPlan = pick_quest_planter_plan,
+	GetMonthlyRewardSummary = GetMonthlyRewardSummary,
 }

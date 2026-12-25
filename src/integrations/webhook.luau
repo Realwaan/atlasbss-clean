@@ -73,6 +73,10 @@ const function build_status_fields(elapsed: number, gained: number): { EmbedFiel
 		{ name = "Honey / Hour", value = FormatNum(per_hour), inline = true },
 		{ name = "Active Config", value = State.ActiveConfig, inline = true },
 	}
+	const total_sprouts = (State :: any).TotalSprouts
+	if type(total_sprouts) == "number" and total_sprouts > 0 then
+		table.insert(fields, { name = "Total Sprouts", value = tostring(total_sprouts), inline = true })
+	end
 
 	const cache = safe_cache()
 

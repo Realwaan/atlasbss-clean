@@ -156,6 +156,8 @@ def main() -> int:
 
     if not compile_dist(dist_dir, luau_bin):
         return 1
+    if not run_boot_simulation(root, dist_dir, luau_bin):
+        return 1
     return run_luau_tests(args, root, luau_bin)
 
 
@@ -230,6 +232,24 @@ print("PASS_BYTECODE_STRICT")
     finally:
         os.unlink(tf_c_path)
     print("[PASS] dist/{script,dev,loader}.luau compile cleanly via loadstring (default & --fflags=false)")
+    return True
+
+
+def run_boot_simulation(root: str, dist_dir: str, luau_bin: str) -> bool:
+    sim_header = (Path(root) / "tests" / "boot_sim.luau").read_text(encoding="utf-8")
+    bundle_src = (Path(dist_dir) / "script.luau").read_text(encoding="utf-8")
+    tail = '\nassert(_G.atlas ~= nil and #init_errors == 0, "Boot sim failed: " .. table.concat(init_errors, "; "))\nprint("PASS_BOOT_SIM")\n'
+    with tempfile.NamedTemporaryFile("w", suffix=".luau", delete=False, encoding="utf-8") as tf_b:
+        tf_b.write(sim_header + "\n" + bundle_src + tail)
+        tf_b_path = tf_b.name
+    try:
+        r = subprocess.run([luau_bin, tf_b_path], capture_output=True, text=True, timeout=30)
+        if r.returncode != 0 or "PASS_BOOT_SIM" not in r.stdout:
+            print(f"[FAIL] dist/script.luau full boot simulation failed:\n{r.stdout}\n{r.stderr}", file=sys.stderr)
+            return False
+    finally:
+        os.unlink(tf_b_path)
+    print("[PASS] dist/script.luau full live-boot simulation passed (0 init warnings)")
     return True
 
 
@@ -372,6 +392,7 @@ workspace = {
                 FindFirstChild = function(_, tname)
                     if tname == "Sprout Summoner" then return mock_sprout_obj end
                     if tname == "Wealth Clock" then return mock_clock_obj end
+                    if tname == "Supreme Star Amulet Generator" then return { Name = tname } end
                     return nil
                 end,
             }
@@ -430,6 +451,8 @@ local MODS = {
             LocalNectarCondenser = {},
             HoneycombTools = {},
             LocalPuffshrooms = {},
+            StickerStack = {},
+            RBCUpgrades = {},
             ShopTools = { CyclingShopTools = {} },
             Gui = {
                 MemoryMatchGui = { MemoryMatchGuiTile = {} },
@@ -565,6 +588,7 @@ local MOCK_REMOTES = {
         return { { 1, 100 } }
     end,
     HealthIssues = {},
+    Events = { ServerOfferReward = {} },
 }
 
 function require(name)
@@ -734,12 +758,12 @@ function getthreadidentity() return 8 end
 function setthreadidentity() end
 
 local diag_ok = Diagnostics.Run()
-assert(diag_ok.Total == 12 and diag_ok.Passed == 12 and diag_ok.Failed == 0,
-    "Expected 12/12 PASS diagnostics, got " .. tostring(diag_ok.Passed) .. "/" .. tostring(diag_ok.Total) .. "\n" .. diag_ok.Text)
+assert(diag_ok.Total == 13 and diag_ok.Passed == 13 and diag_ok.Failed == 0,
+    "Expected 13/13 PASS diagnostics, got " .. tostring(diag_ok.Passed) .. "/" .. tostring(diag_ok.Total) .. "\n" .. diag_ok.Text)
 MOCK_REMOTES.IsHiveViewActive = function() return true end
 local diag_hv = Diagnostics.Run()
 MOCK_REMOTES.IsHiveViewActive = nil
-assert(diag_hv.Total == 12 and diag_hv.Warned >= 1 and diag_hv.Text:find("HiveView Anti-Cheat", 1, true),
+assert(diag_hv.Total == 13 and diag_hv.Warned >= 1 and diag_hv.Text:find("HiveView Anti-Cheat", 1, true),
     "Diagnostics did not warn when HiveView is active")
 hide_ws_folder = "FlowerZones"
 local diag_bad = Diagnostics.Run()

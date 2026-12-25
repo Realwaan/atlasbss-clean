@@ -4,6 +4,7 @@ const Manager = require("@s/core/manager")
 const StateConfig = require("@s/core/config").State
 
 const State = require("@s/state")
+const StateAny: any = State
 const Context = State.Context
 
 const Items = require("@s/listeners/state").Items
@@ -83,6 +84,7 @@ const function farm_sprout(instance: Instance, data: Types.Sprout, planted_by_me
 		return false
 	end
 
+	StateAny.TotalSprouts = (StateAny.TotalSprouts or 0) + 1
 	Items.SproutLooting = true
 	Context.Priority = 0
 
@@ -142,7 +144,6 @@ const function farm_sprout(instance: Instance, data: Types.Sprout, planted_by_me
 			if amount and amount > 0 and (not last or os.time() - last > 5) then
 				plant_amount_left -= 1
 				update_amount_label()
-				--todo webhook.stats["Total Sprouts"] += 1
 
 				Remotes.Event.PlayerActivesCommand({
 					Name = "Magic Bean",
@@ -300,8 +301,7 @@ Manager.Add("sprouts", function(context)
 		return true
 	end
 
-	if old then
-		--todo webhook.stats["Total Sprouts"] += 1
+	if not old then
 		const console = assert(State.Console)
 		console.Status(nil, "Farming", data.RarityName, "Sprout in", data.Field)
 	end

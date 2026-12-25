@@ -73,11 +73,23 @@ OnChange("planters_rewards_print_timers", function()
 	end
 
 	const summary = if #lines > 0 then table.concat(lines, " | ") else "No active planters deployed"
+	local wax_summary = ""
+	const ok_p, planters_mod = pcall(require, "@s/tasks/main/22.planters")
+	if ok_p and type(planters_mod) == "table" and type(planters_mod.GetMonthlyRewardSummary) == "function" then
+		const ok_w, wtxt = pcall(planters_mod.GetMonthlyRewardSummary)
+		if ok_w and type(wtxt) == "string" then
+			wax_summary = wtxt
+		end
+	end
 	if State.Console then
 		State.Console.Log(`Planters: {summary}`)
+		if wax_summary ~= "" then
+			State.Console.Log(`Planter Monthly Rewards: {wax_summary}`)
+		end
 	end
 	if notify then
-		notify("Active Planters", summary, { Type = "info" })
+		const body = if wax_summary ~= "" then `{summary}\n{wax_summary}` else summary
+		notify("Planter Timers", body, { Type = "info" })
 	end
 end)
 

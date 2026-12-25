@@ -1,5 +1,14 @@
 return {
 	{
+		Version = "v1.11.0 (Atlas Clean — UX Polish, Probe #13 & Boot-Sim CI)",
+		Changes = {
+			"Wired options.Bee slot validation in library/elements/switch.luau (prevents enabling Hive automation without a valid 5x10 slot)",
+			"Upgraded Planters Print Timers to show both active planters and Monthly Swirled/Caustic Wax readiness + added throttled Console reason logs when planters sit idle",
+			"Tracked session Total Sprouts in 13.sprouts.luau and surfaced it in periodic Discord Webhook status embeds",
+			"Added BSS Self-Test Probe #13 (Live Schema Contracts: ServerOfferReward, Supreme Star Amulet Generator, StickerStack, RBCUpgrades) and integrated full dist/script.luau live-boot simulation into tests/run_tests.py",
+		},
+	},
+	{
 		Version = "v1.10.0 (Atlas Clean — End-to-End Gameplay Depth)",
 		Changes = {
 			"Completed Quests priority dispatcher (20.quests.luau + features/quests.luau): executes Craft (idle Blender via BlenderCommand), Mob, Toy, Memory Match, Wind Shrine Donate, and Rage token quests + fixed quest_feed_bees gating",

@@ -174,11 +174,11 @@ return function(
 		if options.Cannon and not StateConfig.cannon then
 			message = "You must enable the red cannon"
 		elseif options.Bee then
-			--todo hive features
-			--[[ const bees = Config.State.hive_bee
-			if type(bees) ~= "table" or not next(bees) then
-				message = "No bee selected"
-			end ]]
+			const col = Config.Values["hive_slot_col"]
+			const row = Config.Values["hive_slot_row"]
+			if type(col) ~= "number" or type(row) ~= "number" or col < 1 or col > 5 or row < 1 or row > 10 then
+				message = "Select a hive bee slot first (Select Position)"
+			end
 		elseif options.Group then
 			const ok, data = pcall(Cache)
 			if not ok or type(data) ~= "table" or type(data.Groups) ~= "table" then

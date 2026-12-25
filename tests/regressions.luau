@@ -741,4 +741,20 @@ check("Phase 2 (v1.10.0): Gather Interrupt WL, RBC-only suppression, Star Saw WL
 	assert(not puffs.IsBossBlockingField("Coconut Field"))
 end)
 
+check("Phase 3 (v1.11.0): Planter monthly wax summary, Total Sprouts webhook field, and Probe #13 Live Schema Contracts", function()
+	local planters = load_mod("tasks/main/22.planters", "@s/tasks/main/22.planters")
+	local sum = planters.GetMonthlyRewardSummary()
+	assert(type(sum) == "string" and sum:find("Swirled:", 1, true) and sum:find("Caustic:", 1, true))
+
+	MockState.TotalSprouts = 4
+	local wh = MODS["@s/integrations/webhook"]
+	local fields = wh.BuildStatusFields(600, 1000)
+	local found_sprouts = false
+	for _, f in ipairs(fields) do
+		if f.name == "Total Sprouts" and f.value == "4" then found_sprouts = true end
+	end
+	assert(found_sprouts, "Total Sprouts missing from Webhook status fields")
+	MockState.TotalSprouts = nil
+end)
+
 print("PASS_UNITS: original suite and regression checks passed")
