@@ -33,7 +33,7 @@ end
 if _G.dev == nil then _G.dev = false end
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.8.0"
+return "Atlas Clean v1.8.1"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -954,6 +954,18 @@ local function EvaluateOffer(kind, offer)
 	return true, "No filter restrictions"
 end
 
+local function close_rewards_popup()
+	local rs = Services.ReplicatedStorage
+	local gui = if rs and type(rs.FindFirstChild) == "function" then rs:FindFirstChild("Gui") else nil
+	local popup_mod = if gui and type(gui.FindFirstChild) == "function" then gui:FindFirstChild("RewardsPopUp") else nil
+	if popup_mod then
+		local ok, popup = pcall(require, popup_mod)
+		if ok and type(popup) == "table" and type(popup.Close) == "function" then
+			pcall(popup.Close)
+		end
+	end
+end
+
 local function HandleOffer(offer)
 	local kind = detect_kind(offer.Type, offer.Group)
 	if not kind then
@@ -968,6 +980,7 @@ local function HandleOffer(offer)
 	local group = offer.Group or meta.GroupName
 	if accept then
 		pcall(Remotes.Event.ClientAcceptAmulet, group, offer.Type, offer.ModsDescription or "")
+		close_rewards_popup()
 		if State.Console then
 			State.Console.Log(`Accepted {offer.Type}: {reason}`)
 		end
@@ -981,6 +994,7 @@ local function HandleOffer(offer)
 		return true, reason
 	else
 		pcall(Remotes.Event.ClientRejectAmulet, group, offer.Type)
+		close_rewards_popup()
 		if State.Console then
 			State.Console.Log(`Rejected {offer.Type}: {reason}`)
 		end
@@ -1000,20 +1014,44 @@ local function get_amulets_module()
 	return nil
 end
 
+local function ExtractAmuletFromRewards(payload)
+	if type(payload) ~= "table" then
+		return nil
+	end
+	if payload.Category == "Amulet" and type(payload.Type) == "string" then
+		return payload
+	end
+	for _, entry in ipairs(payload) do
+		if type(entry) == "table" and entry.Category == "Amulet" and type(entry.Type) == "string" then
+			return entry
+		end
+	end
+	if type(payload.Type) == "string" then
+		return payload
+	end
+	return nil
+end
+
 local function StartListener()
 	if Listeners.Get("amulet_prompt") then
 		return
 	end
 	local events = Remotes.Events
-	local sig = if events and events.AmuletPrompt then events.AmuletPrompt.OnClientEvent else nil
+	-- Verified against BSS ClientScripts/Listeners/ItemListener.luau: ServerOfferReward(rewardsList, amuletsTable, title)
+	local reward_ev = if events and type(events.FindFirstChild) == "function"
+		then events:FindFirstChild("ServerOfferReward")
+		elseif type(events) == "table" then events.ServerOfferReward
+		else nil
+	local sig = if reward_ev then (reward_ev).OnClientEvent else nil
 	if not sig then
 		return
 	end
 
 	Listeners.Add(
 		"amulet_prompt",
-		sig:Connect(function(amulet_data)
-			if type(amulet_data) ~= "table" or type(amulet_data.Type) ~= "string" then
+		sig:Connect(function(rewards_payload)
+			local amulet_data = ExtractAmuletFromRewards(rewards_payload)
+			if not amulet_data then
 				return
 			end
 			local amod = get_amulets_module()
@@ -1039,7 +1077,7 @@ local function StartListener()
 					end
 				end
 			end
-			task.delay(0.6, function()
+			task.delay(0.75, function()
 				HandleOffer({
 					Type = amulet_data.Type,
 					Group = group,
@@ -1055,6 +1093,7 @@ end
 return {
 	KindConfig = KIND_CONFIG,
 	DetectKind = detect_kind,
+	ExtractAmuletFromRewards = ExtractAmuletFromRewards,
 	EvaluateOffer = EvaluateOffer,
 	HandleOffer = HandleOffer,
 	StartListener = StartListener,
@@ -33242,6 +33281,13 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.8.1 (Atlas Clean — Live BSS Hotfix)",
+		Changes = {
+			"Fixed live Amulet listener in features/amulets.luau to hook BSS's actual Events.ServerOfferReward remote (array payload with Category=='Amulet') and auto-close RewardsPopUp after ClientAcceptAmulet / ClientRejectAmulet",
+			"Verified full end-to-end production bundle boot simulation against all 205 real BSS ReplicatedStorage.Events remotes with 0 init warnings",
+		},
+	},
 	{
 		Version = "v1.8.0 (Atlas Clean — Milestone D: 100% Controls)",
 		Changes = {

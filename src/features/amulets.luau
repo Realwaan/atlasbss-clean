@@ -108,6 +108,18 @@ const function EvaluateOffer(kind: AmuletKind, offer: AmuletOffer): (boolean, st
 	return true, "No filter restrictions"
 end
 
+const function close_rewards_popup()
+	const rs = Services.ReplicatedStorage
+	const gui = if rs and type(rs.FindFirstChild) == "function" then rs:FindFirstChild("Gui") else nil
+	const popup_mod = if gui and type(gui.FindFirstChild) == "function" then gui:FindFirstChild("RewardsPopUp") else nil
+	if popup_mod then
+		const ok, popup = pcall(require, popup_mod)
+		if ok and type(popup) == "table" and type(popup.Close) == "function" then
+			pcall(popup.Close)
+		end
+	end
+end
+
 const function HandleOffer(offer: AmuletOffer): (boolean, string)
 	const kind = detect_kind(offer.Type, offer.Group)
 	if not kind then
@@ -122,6 +134,7 @@ const function HandleOffer(offer: AmuletOffer): (boolean, string)
 	const group = offer.Group or meta.GroupName
 	if accept then
 		pcall(Remotes.Event.ClientAcceptAmulet, group, offer.Type, offer.ModsDescription or "")
+		close_rewards_popup()
 		if State.Console then
 			State.Console.Log(`Accepted {offer.Type}: {reason}`)
 		end
@@ -135,6 +148,7 @@ const function HandleOffer(offer: AmuletOffer): (boolean, string)
 		return true, reason
 	else
 		pcall(Remotes.Event.ClientRejectAmulet, group, offer.Type)
+		close_rewards_popup()
 		if State.Console then
 			State.Console.Log(`Rejected {offer.Type}: {reason}`)
 		end
@@ -154,20 +168,44 @@ const function get_amulets_module(): any
 	return nil
 end
 
+const function ExtractAmuletFromRewards(payload: any): any?
+	if type(payload) ~= "table" then
+		return nil
+	end
+	if payload.Category == "Amulet" and type(payload.Type) == "string" then
+		return payload
+	end
+	for _, entry in ipairs(payload) do
+		if type(entry) == "table" and entry.Category == "Amulet" and type(entry.Type) == "string" then
+			return entry
+		end
+	end
+	if type(payload.Type) == "string" then
+		return payload
+	end
+	return nil
+end
+
 const function StartListener()
 	if Listeners.Get("amulet_prompt") then
 		return
 	end
 	const events = Remotes.Events
-	const sig = if events and events.AmuletPrompt then events.AmuletPrompt.OnClientEvent else nil
+	-- Verified against BSS ClientScripts/Listeners/ItemListener.luau: ServerOfferReward(rewardsList, amuletsTable, title)
+	const reward_ev = if events and type(events.FindFirstChild) == "function"
+		then events:FindFirstChild("ServerOfferReward")
+		elseif type(events) == "table" then events.ServerOfferReward
+		else nil
+	const sig = if reward_ev then (reward_ev :: any).OnClientEvent else nil
 	if not sig then
 		return
 	end
 
 	Listeners.Add(
 		"amulet_prompt",
-		sig:Connect(function(amulet_data: any)
-			if type(amulet_data) ~= "table" or type(amulet_data.Type) ~= "string" then
+		sig:Connect(function(rewards_payload: any)
+			const amulet_data = ExtractAmuletFromRewards(rewards_payload)
+			if not amulet_data then
 				return
 			end
 			const amod = get_amulets_module()
@@ -193,7 +231,7 @@ const function StartListener()
 					end
 				end
 			end
-			task.delay(0.6, function()
+			task.delay(0.75, function()
 				HandleOffer({
 					Type = amulet_data.Type,
 					Group = group,
@@ -209,6 +247,7 @@ end
 return {
 	KindConfig = KIND_CONFIG,
 	DetectKind = detect_kind,
+	ExtractAmuletFromRewards = ExtractAmuletFromRewards,
 	EvaluateOffer = EvaluateOffer,
 	HandleOffer = HandleOffer,
 	StartListener = StartListener,

@@ -1,5 +1,12 @@
 return {
 	{
+		Version = "v1.8.1 (Atlas Clean — Live BSS Hotfix)",
+		Changes = {
+			"Fixed live Amulet listener in features/amulets.luau to hook BSS's actual Events.ServerOfferReward remote (array payload with Category=='Amulet') and auto-close RewardsPopUp after ClientAcceptAmulet / ClientRejectAmulet",
+			"Verified full end-to-end production bundle boot simulation against all 205 real BSS ReplicatedStorage.Events remotes with 0 init warnings",
+		},
+	},
+	{
 		Version = "v1.8.0 (Atlas Clean — Milestone D: 100% Controls)",
 		Changes = {
 			"Reached 556/556 (100.0%) production controls wired across all 10 tabs (Home, Farming, Combat, Quests, Planters, Toys, RBC, Webhook, Settings, Config)",

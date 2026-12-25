@@ -628,6 +628,11 @@ check("Milestone D: RBC drafting/presets/Cog Amulet and Dashboard telemetry circ
 	local amulets = load_mod("features/amulets", "@s/features/amulets")
 	Config.Set("amulet_cog_old", true, true)
 	assert(not amulets.EvaluateOffer("cog", { Type = "Supreme Cog Amulet", Stats = { Pollen = 10 } }))
+	local extracted = amulets.ExtractAmuletFromRewards({
+		{ Category = "Eggs", Type = "Ticket", Amount = 5 },
+		{ Category = "Amulet", Type = "Supreme Star Amulet", Mods = {} },
+	})
+	assert(extracted and extracted.Type == "Supreme Star Amulet")
 
 	local dash = load_mod("integrations/dashboard", "@s/integrations/dashboard")
 	Config.Set("dashboard", true, true)
