@@ -12,14 +12,14 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Combat | 57 | 57 | 0 | 57 | 0 |
 | Quests | 48 | 48 | 0 | 48 | 0 |
 | Planters | 129 | 129 | 0 | 129 | 0 |
-| Toys | 99 | 41 | 58 | 97 | 2 |
+| Toys | 99 | 99 | 0 | 99 | 0 |
 | RBC | 52 | 1 | 51 | 52 | 0 |
 | Webhook | 22 | 20 | 2 | 22 | 0 |
 | Settings | 37 | 37 | 0 | 37 | 0 |
 | Config | 15 | 15 | 0 | 15 | 0 |
-| **Production** | **556** | **445** | **111** | **553** | **3** |
+| **Production** | **556** | **503** | **53** | **555** | **1** |
 
-**80.0%** of named production controls have matching references. The table excludes 128 modal settings and 2 gear buttons listed separately below.
+**90.5%** of named production controls have matching references. The table excludes 135 modal settings and 2 gear buttons listed separately below.
 
 - **Input** checks the switch, slider, text or color input callback. **Selection** exercises a dropdown option.
 - **Dispatch** runs a test callback for the button. **Update** refreshes a label with a test string.
@@ -389,23 +389,23 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | --- | --- | --- | --- | --- |
 | Auto Beesmas Feast | `beesmas_feast` | switch | Input | Found |
 | Allowed Boosters | `boosters_allowed` | dropdown | Selection | Found |
-| Min Time Left To Roll Dice | `boosters_dice_time` | slider | Input | No match |
+| Min Time Left To Roll Dice | `boosters_dice_time` | slider | Input | Found |
 | Auto Boosters | `boosters_enabled` | switch | Input | Found |
-| Allowed Fields | `boosters_fields_bl` | dropdown | Selection | No match |
-| Minimum Field Boost To Farm | `boosters_min` | slider | Input | No match |
-| Require Field Booster | `boosters_required` | switch | Input | No match |
-| Wanted Field Boost | `boosters_wanted` | slider | Input | No match |
-| Auto Delete Beequips | `bq_del` | switch | Input | No match |
-| Show Real Potential | `bq_real_pot` | switch | Input | No match |
-| Show Wax Predictor | `bq_wax_predictor` | switch | Input | No match |
-| Beequips To Buy | `bqs_buy_open` | button | Dispatch | No match |
-| Configure Delete | `bqs_del_open` | button | Dispatch | No match |
+| Allowed Fields | `boosters_fields_bl` | dropdown | Selection | Found |
+| Minimum Field Boost To Farm | `boosters_min` | slider | Input | Found |
+| Require Field Booster | `boosters_required` | switch | Input | Found |
+| Wanted Field Boost | `boosters_wanted` | slider | Input | Found |
+| Auto Delete Beequips | `bq_del` | switch | Input | Found |
+| Show Real Potential | `bq_real_pot` | switch | Input | Found |
+| Show Wax Predictor | `bq_wax_predictor` | switch | Input | Found |
+| Beequips To Buy | `bqs_buy_open` | button | Dispatch | Found |
+| Configure Delete | `bqs_del_open` | button | Dispatch | Found |
 | Auto Candles | `candles` | switch | Input | Found |
 | Check Gingerbread House | `check_gingerbread_house` | button | Dispatch | Found |
-| Auto Nectar Condenser | `condenser` | switch | Input | No match |
-| Nectars | `condenser_nectars` | dropdown | Selection | No match |
-| Auto Buy Beequips | `dapper` | switch | Input | No match |
-| Allowed Slots | `dapper_slots` | slider | Input | No match |
+| Auto Nectar Condenser | `condenser` | switch | Input | Found |
+| Nectars | `condenser_nectars` | dropdown | Selection | Found |
+| Auto Buy Beequips | `dapper` | switch | Input | Found |
+| Allowed Slots | `dapper_slots` | slider | Input | Found |
 | Auto Ant Pass Dispenser | `dispenser_antpass` | switch | Input | Found |
 | Auto Blueberry Dispenser | `dispenser_blueberry` | switch | Input | Found |
 | Auto Coconut Dispenser | `dispenser_coconut` | switch | Input | Found |
@@ -416,31 +416,31 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Auto Strawberry Dispenser | `dispenser_strawberry` | switch | Input | Found |
 | Auto Treat Dispenser | `dispenser_treat` | switch | Input | Found |
 | Auto Gingerbread House | `gingerbread_house` | switch | Input | Found |
-| Auto Gummy Beacon | `gummy_beacon` | switch | Input | No match |
-| Auto Activate | `gummy_beacon_activate` | switch | Input | No match |
-| Allowed Fields | `gummy_beacon_fields_bl` | dropdown | Selection | No match |
-| Select Position (Bee) | `hive_bee_open` | button | Dispatch | No match |
-| Buy All At Once | `hive_buy_all` | switch | Input | No match |
-| Purchase Basic Eggs | `hive_buy_eggs` | switch | Input | No match |
-| Purchase Royal Jelly | `hive_buy_rj` | switch | Input | No match |
-| Auto Buy Treats | `hive_buy_treats` | switch | Input | No match |
-| Amount To Purchase (Eggs) | `hive_eggs_amount` | slider | Input | No match |
-| Feed Amount | `hive_feed_amount` | slider | Input | No match |
-| Feed Type | `hive_feed_type` | dropdown | Selection | No match |
-| Auto Gifted Basic Bee | `hive_gifted_basic` | switch | Input | No match |
+| Auto Gummy Beacon | `gummy_beacon` | switch | Input | Found |
+| Auto Activate | `gummy_beacon_activate` | switch | Input | Found |
+| Allowed Fields | `gummy_beacon_fields_bl` | dropdown | Selection | Found |
+| Select Position (Bee) | `hive_bee_open` | button | Dispatch | Found |
+| Buy All At Once | `hive_buy_all` | switch | Input | Found |
+| Purchase Basic Eggs | `hive_buy_eggs` | switch | Input | Found |
+| Purchase Royal Jelly | `hive_buy_rj` | switch | Input | Found |
+| Auto Buy Treats | `hive_buy_treats` | switch | Input | Found |
+| Amount To Purchase (Eggs) | `hive_eggs_amount` | slider | Input | Found |
+| Feed Amount | `hive_feed_amount` | slider | Input | Found |
+| Feed Type | `hive_feed_type` | dropdown | Selection | Found |
+| Auto Gifted Basic Bee | `hive_gifted_basic` | switch | Input | Found |
 | Honey Needed: 0? | `hive_honey_needed` | label | Update | Found |
-| Auto Level Up Hive | `hive_lvl_up` | switch | Input | No match |
-| Buy All At Once (Level) | `hive_lvl_up_buy_all` | switch | Input | No match |
-| Auto Mutations | `hive_mutations` | switch | Input | No match |
-| Bee Types | `hive_mutations_bee_types` | dropdown | No alternative | No match |
-| Configure Mutations | `hive_mutations_open` | button | Dispatch | No match |
-| Use Neonberry | `hive_neonberry` | switch | Input | No match |
+| Auto Level Up Hive | `hive_lvl_up` | switch | Input | Found |
+| Buy All At Once (Level) | `hive_lvl_up_buy_all` | switch | Input | Found |
+| Auto Mutations | `hive_mutations` | switch | Input | Found |
+| Bee Types | `hive_mutations_bee_types` | dropdown | Selection | Found |
+| Configure Mutations | `hive_mutations_open` | button | Dispatch | Found |
+| Use Neonberry | `hive_neonberry` | switch | Input | Found |
 | Refresh Honey | `hive_refresh_honey` | button | Dispatch | Found |
-| Auto Royal Jelly | `hive_rj` | switch | Input | No match |
-| Amount To Purchase (RJ) | `hive_rj_amount` | slider | Input | No match |
-| Bee Types (RJ) | `hive_rj_bee_types` | dropdown | No alternative | No match |
-| Stop On Bee Rarity | `hive_rj_rarity` | dropdown | Selection | No match |
-| Stop On Any Gifted | `hive_rj_stop_gifted` | switch | Input | No match |
+| Auto Royal Jelly | `hive_rj` | switch | Input | Found |
+| Amount To Purchase (RJ) | `hive_rj_amount` | slider | Input | Found |
+| Bee Types (RJ) | `hive_rj_bee_types` | dropdown | Selection | Found |
+| Stop On Bee Rarity | `hive_rj_rarity` | dropdown | Selection | Found |
+| Stop On Any Gifted | `hive_rj_stop_gifted` | switch | Input | Found |
 | Target Level | `hive_target_lvl` | slider | Input | Found |
 | Auto Honeystorm | `honeystorm` | switch | Input | Found |
 | Auto Materials | `materials` | switch | Input | Found |
@@ -453,39 +453,39 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Auto Winter Memory Match | `memorymatch_winter` | switch | Input | Found |
 | Auto Meteor Shower | `meteor` | switch | Input | Found |
 | Auto Onett's Lid Art | `onett_lid_art` | switch | Input | Found |
-| Auto Sticker Printer | `printer` | switch | Input | No match |
-| Egg Types | `printer_eggs` | dropdown | Selection | No match |
-| Auto Progression | `prog` | switch | Input | No match |
-| Export Route | `prog_export` | button | Dispatch | No match |
-| Import Route | `prog_import` | textbox | Input | No match |
-| Next item: ? | `prog_next_item` | label | Update | No match |
-| Next hive slot: 0? | `prog_next_slot` | label | Update | No match |
-| Requirements: ? | `prog_reqs` | label | Update | No match |
-| Reset Route | `prog_reset` | button | Dispatch | No match |
+| Auto Sticker Printer | `printer` | switch | Input | Found |
+| Egg Types | `printer_eggs` | dropdown | Selection | Found |
+| Auto Progression | `prog` | switch | Input | Found |
+| Export Route | `prog_export` | button | Dispatch | Found |
+| Import Route | `prog_import` | textbox | Input | Found |
+| Next item: ? | `prog_next_item` | label | Update | Found |
+| Next hive slot: 0? | `prog_next_slot` | label | Update | Found |
+| Requirements: ? | `prog_reqs` | label | Update | Found |
+| Reset Route | `prog_reset` | button | Dispatch | Found |
 | Auto Samovar | `samovar` | switch | Input | Found |
 | Auto Snow Machine | `snow_machine` | switch | Input | Found |
 | Auto Sprout Summoner | `sprout_summoner` | switch | Input | Found |
-| Auto Sticker Stacker | `stacker` | switch | Input | No match |
-| Auto Discard Stickers | `stacker_discard` | switch | Input | No match |
-| Use Tickets If No Sticker | `stacker_tickets` | switch | Input | No match |
-| Auto Star Amulet | `star_amulet` | switch | Input | No match |
+| Auto Sticker Stacker | `stacker` | switch | Input | Found |
+| Auto Discard Stickers | `stacker_discard` | switch | Input | Found |
+| Use Tickets If No Sticker | `stacker_tickets` | switch | Input | Found |
+| Auto Star Amulet | `star_amulet` | switch | Input | Found |
 | Roll Double Passive | `star_amulet_double` | switch | Input | Found |
-| Configure Amulet (Star) | `star_amulet_open` | button | Dispatch | No match |
+| Configure Amulet (Star) | `star_amulet_open` | button | Dispatch | Found |
 | Refresh Available Rolls | `star_amulet_refresh` | button | Dispatch | Found |
 | Available Rolls: 0? | `star_amulet_rolls` | label | Update | Found |
 | Configure Stickers | `sticker_discard_open` | button | Dispatch | Found |
 | Configure Stickers | `sticker_stacker_open` | button | Dispatch | Found |
 | Auto Stockings | `stockings` | switch | Input | Found |
 | Auto Toys | `toys_enabled` | switch | Input | Found |
-| Gather Interrupt Whitelist | `toys_int_wl` | dropdown | Selection | No match |
-| Allow Gather Interrupt | `toys_interrupt` | switch | Input | No match |
+| Gather Interrupt Whitelist | `toys_int_wl` | dropdown | Selection | Found |
+| Allow Gather Interrupt | `toys_interrupt` | switch | Input | Found |
 | Auto Wealth Clock | `wealth_clock` | switch | Input | Found |
-| Farm Winds | `winds_farm` | switch | Input | No match |
-| Allowed Fields | `winds_fields_bl` | dropdown | Selection | No match |
-| Auto Wind Shrine | `windshrine` | switch | Input | No match |
-| Amount | `windshrine_amount` | textbox | Input | No match |
+| Farm Winds | `winds_farm` | switch | Input | Found |
+| Allowed Fields | `winds_fields_bl` | dropdown | Selection | Found |
+| Auto Wind Shrine | `windshrine` | switch | Input | Found |
+| Amount | `windshrine_amount` | textbox | Input | Found |
 | Check Favour | `windshrine_check_favour` | button | Dispatch | Found |
-| Item Name | `windshrine_item` | textbox | Input | No match |
+| Item Name | `windshrine_item` | textbox | Input | Found |
 
 ## RBC
 
@@ -648,8 +648,15 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Minimum Matched Stats | `amulet_cfg_star_min_stats` | slider | Input | Outside scan |
 | Wanted Passives | `amulet_cfg_star_passives` | dropdown | State only | Outside scan |
 | Wanted Stats | `amulet_cfg_star_stats` | dropdown | State only | Outside scan |
+| Beequips To Buy | `beequips_to_buy` | dropdown | State only | Outside scan |
+| Max Potential To Delete | `bq_del_max_pot` | slider | Input | Outside scan |
+| Beequips To Delete | `discard_beequips` | dropdown | State only | Outside scan |
 | Discard Stickers | `discard_stickers` | dropdown | State only | Outside scan |
 | Allowed Duped Tokens | `duped_tokens_wl` | dropdown | State only | Outside scan |
+| Minimum Mutation Value | `hive_mutations_min_val` | slider | Input | Outside scan |
+| Wanted Mutation Types | `hive_mutations_types` | dropdown | State only | Outside scan |
+| Selected Hive Column | `hive_slot_col` | slider | Input | Outside scan |
+| Selected Hive Row | `hive_slot_row` | slider | Input | Outside scan |
 | Blue Extract | `materials_blueextract` | switch | Input | Outside scan |
 | Use After Interval | `materials_blueextract_after_interval` | switch | Input | Outside scan |
 | Use When Gummy Star | `materials_blueextract_gummy` | switch | Input | Outside scan |

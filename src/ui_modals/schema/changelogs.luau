@@ -1,5 +1,14 @@
 return {
 	{
+		Version = "v1.7.0 (Atlas Clean — Milestone C)",
+		Changes = {
+			"Toys Tab 99/99 (100%): wired Gather Interrupt whitelist, Field Dice/Glitter Boosters, Gummy Beacon, Wind Shrine donations + Winds farming, Sticker Stacker/Discard/Printer, Nectar Condenser (12h guard)",
+			"Added Dapper Bear Shop auto-buy, Beequip auto-delete (Confirm-guarded + isolated in _secrets.json), Real Potential & Wax Predictor overlays, and Star Amulet auto-roller",
+			"Added full Hive Automation (5x10 slot picker modal, Gifted Basic Bee, Auto Royal Jelly, Auto Mutations + modal, Auto Level Up Hive) with populated 46-bee catalogs & destructive Confirm guards",
+			"Added Auto Progression route engine (default Blue route, JSON import/export/reset, live next-slot/next-item/requirements labels)",
+		},
+	},
+	{
 		Version = "v1.6.0 (Atlas Clean — Milestone B)",
 		Changes = {
 			"Combat 57/57 (100%): added unified Amulet Evaluator & Filter Modal (King Beetle, Shell, Ant — reusable for Star/Cog) calling ClientAcceptAmulet / ClientRejectAmulet",

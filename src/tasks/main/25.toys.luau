@@ -7,8 +7,12 @@ const Remotes = require("@s/remotes")
 const Services = require("@s/services")
 const Player = Services.LocalPlayer
 const Lighting = Services.Lighting
+const Field = require("@s/movement/field")
 const Move = require("@s/movement").Move
 const DoMemoryMatch = require("@s/features/memory_match")
+const WindShrine = require("@s/features/wind_shrine")
+const Stickers = require("@s/features/stickers")
+const Beequips = require("@s/features/beequips")
 
 type ToyEntry = {
 	read ConfigKey: string,
@@ -95,6 +99,109 @@ const function is_booster_allowed(toy_name: string): boolean
 		return true
 	end
 	return allowed[toy_name] == true
+end
+
+const function is_gather_interrupt_allowed(category: string): boolean
+	if StateConfig["toys_interrupt"] ~= true then
+		return false
+	end
+	const wl = StateConfig["toys_int_wl"]
+	if type(wl) ~= "table" or not next(wl) then
+		return true
+	end
+	return wl[category] == true
+end
+
+const function get_field_boost_info(field_name: string): (number, number)
+	const now = if workspace and type(workspace.GetServerTimeNow) == "function"
+		then workspace:GetServerTimeNow()
+		else os.time()
+	const short = field_name:gsub(" Field$", ""):gsub(" Patch$", ""):gsub(" Forest$", "")
+	const tile = Remotes.GetBuffTile(`{field_name} Boost`) or Remotes.GetBuffTile(`{short} Boost`)
+	if type(tile) ~= "table" then
+		return 0, 0
+	end
+	const combo = if type(tile.Combo) == "number" then tile.Combo else 0
+	const rem = if type(tile.TimerStart) == "number" and type(tile.TimerDur) == "number"
+		then math.max(0, (tile.TimerStart + tile.TimerDur) - now)
+		else 0
+	return combo, rem
+end
+
+const function try_field_boosters(cache: any): string?
+	if StateConfig["boosters_enabled"] ~= true then
+		return nil
+	end
+	const bl = StateConfig["boosters_fields_bl"]
+	const min_boost = if type(StateConfig["boosters_min"]) == "number" then StateConfig["boosters_min"] else 1
+	const wanted_boost = if type(StateConfig["boosters_wanted"]) == "number" then StateConfig["boosters_wanted"] else 1
+	const min_dice_time = if type(StateConfig["boosters_dice_time"]) == "number" then StateConfig["boosters_dice_time"] else 90
+	const require_fb = StateConfig["boosters_required"] == true
+
+	local best_field: string? = nil
+	local best_stack = 0
+	local best_rem = 0
+	for _, fname in Field.AllFields do
+		if not Field.FieldNames[fname] or (type(bl) == "table" and bl[fname] == true) then
+			continue
+		end
+		const stack, rem = get_field_boost_info(fname)
+		if stack > best_stack then
+			best_stack = stack
+			best_rem = rem
+			best_field = fname
+		end
+	end
+
+	-- Use Dice / Glitter boosters when allowed and below wanted boost
+	const allowed = StateConfig["boosters_allowed"]
+	const can_use_extra = not require_fb or best_stack > 0
+	if can_use_extra and best_stack < wanted_boost and (best_stack == 0 or best_rem >= min_dice_time) and type(cache.Eggs) == "table" then
+		for _, item_name in { "Loaded Dice", "Smooth Dice", "Field Dice", "Glitter" } do
+			const egg_key = (item_name:gsub("%s", ""))
+			if type(allowed) == "table" and allowed[item_name] == true and (cache.Eggs[egg_key] or 0) > 0 then
+				pcall(Remotes.Event.PlayerActivesCommand, { Name = item_name })
+				task.wait(0.4)
+				break
+			end
+		end
+	end
+
+	if best_field and best_stack >= min_boost then
+		return best_field
+	end
+	return nil
+end
+
+const function try_gummy_beacon(): string?
+	if StateConfig["gummy_beacon"] ~= true then
+		return nil
+	end
+	const toys_folder = if workspace then workspace:FindFirstChild("Toys") else nil
+	const beacon = if toys_folder then toys_folder:FindFirstChild("Gummy Beacon") else nil
+	if beacon and StateConfig["gummy_beacon_activate"] == true then
+		const platform = beacon:FindFirstChild("Platform")
+		if platform and platform:IsA("BasePart") then
+			const ok_t, text, color, disabled = pcall(Remotes.Button, "Toys", true, Player, beacon)
+			if ok_t and color ~= "Red" and disabled ~= true and (type(text) ~= "string" or not text:lower():find("cooldown", 1, true)) then
+				if Move(platform.Position + Vector3.new(0, 3, 0), "Gummy Beacon") then
+					task.wait(0.25)
+					pcall(Remotes.Button, "Toys", false, Player, beacon)
+					task.wait(0.5)
+				end
+			end
+		end
+	end
+
+	const bl = StateConfig["gummy_beacon_fields_bl"]
+	for _, fname in Field.AllFields do
+		if Field.FieldNames[fname] and not (type(bl) == "table" and bl[fname] == true) then
+			if Remotes.GetBuffInfo("Gummy Beacon") then
+				return fname
+			end
+		end
+	end
+	return nil
 end
 
 const function is_toy_ready(toy: ToyEntry, toy_times: { [string]: number }, now: number): boolean
@@ -194,6 +301,36 @@ Manager.Add("toys", function(_context)
 		end
 	end
 
+	-- Extended toy-tab automation (Wind Shrine, Stickers, Condenser, Dapper Shop / Beequips)
+	if WindShrine.TryDonate(cache) then
+		return true
+	end
+	if Stickers.TryStickerStack(cache) then
+		return true
+	end
+	if Stickers.TryDiscardStickers(cache) > 0 then
+		return true
+	end
+	if Stickers.TryStickerPrinter(cache) then
+		return true
+	end
+	if Stickers.TryNectarCondenser() then
+		return true
+	end
+	if Beequips.TryBuyDapperBeequips() then
+		return true
+	end
+	if Beequips.TryDeleteBeequips(cache) > 0 then
+		return true
+	end
+
+	-- Optional boosted / Winds / Gummy Beacon field focus
+	const boost_field = try_field_boosters(cache) or WindShrine.FindBestWindsField() or try_gummy_beacon()
+	if boost_field and boost_field ~= State.FieldName then
+		Field.Set(boost_field, true, true)
+		return "farm"
+	end
+
 	return true
 end)
 
@@ -205,4 +342,6 @@ return {
 	ToyList = TOY_LIST,
 	IsNightActive = is_night_active,
 	IsToyReady = is_toy_ready,
+	IsGatherInterruptAllowed = is_gather_interrupt_allowed,
+	TryFieldBoosters = try_field_boosters,
 }

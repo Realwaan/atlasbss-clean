@@ -10,6 +10,9 @@ const Player = require("@s/services").LocalPlayer
 const Format = require("@s/utils/format")
 const FormatNum = Format.FormatNum
 const FormatTime = Format.FormatTime
+const Amulets = require("@s/features/amulets")
+const Beequips = require("@s/features/beequips")
+const Progression = require("@s/features/progression")
 
 const GINGERBREAD_COOLDOWN = 7200 -- 2 hours per gingerbread bear
 const STAR_AMULET_SINGLE_COST = 10_000_000_000
@@ -141,5 +144,80 @@ end)
 if StateConfig.toys_enabled == true then
 	Manager.EnabledTasks.toys = true
 end
+
+-- Star Amulet, Hive, Progression, Beequip overlay bindings
+OnChange("star_amulet", function(value)
+	if value == true then
+		pcall(Amulets.StartListener)
+	end
+	Manager.Cancel("star_amulet", value == true, State.Task1, "Cancelled", true)
+end)
+
+const function sync_hive_task()
+	const any_hive = StateConfig.hive_gifted_basic == true
+		or StateConfig.hive_rj == true
+		or StateConfig.hive_mutations == true
+		or StateConfig.hive_lvl_up == true
+	Manager.Cancel("hive", any_hive, State.Task1, "Cancelled", true)
+end
+
+for _, hk in { "hive_gifted_basic", "hive_rj", "hive_mutations", "hive_lvl_up" } do
+	OnChange(hk, sync_hive_task)
+end
+
+OnChange("bq_real_pot", function()
+	pcall(Beequips.SyncInspectorOverlays)
+end)
+
+OnChange("bq_wax_predictor", function()
+	pcall(Beequips.SyncInspectorOverlays)
+end)
+
+OnChange("prog", function(value)
+	Manager.Cancel("progression", value == true, State.Task1, "Cancelled", true)
+	const ok, cache = pcall(Remotes.Cache)
+	if ok and type(cache) == "table" then
+		Progression.RefreshLabels(cache)
+	end
+end)
+
+OnChange("prog_import", function(value)
+	const notify = State.Notify
+	if type(value) ~= "string" or value == "" then
+		return
+	end
+	const ok, msg = Progression.ImportRoute(value)
+	if notify then
+		notify("Auto Progression", msg, { Type = if ok then "success" else "error" })
+	end
+	const cok, cache = pcall(Remotes.Cache)
+	if ok and cok and type(cache) == "table" then
+		Progression.RefreshLabels(cache)
+	end
+end)
+
+OnChange("prog_export", function()
+	const notify = State.Notify
+	const json = Progression.ExportRoute()
+	const ok, err = pcall(setclipboard, json)
+	if notify then
+		if ok then
+			notify("Auto Progression", "Exported route JSON to clipboard", { Type = "success" })
+		else
+			notify("Auto Progression", `Clipboard unavailable: {tostring(err)}`, { Type = "error" })
+		end
+	end
+end)
+
+OnChange("prog_reset", function()
+	Progression.ResetRoute()
+	const cok, cache = pcall(Remotes.Cache)
+	if cok and type(cache) == "table" then
+		Progression.RefreshLabels(cache)
+	end
+	if State.Notify then
+		State.Notify("Auto Progression", "Reset route to default Blue progression", { Type = "info" })
+	end
+end)
 
 return true

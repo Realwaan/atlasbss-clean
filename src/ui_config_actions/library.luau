@@ -158,4 +158,24 @@ return function(library: Types.UI)
 	OnChange("amulet_ant_open", function()
 		Modals.Amulet(library, "ant")
 	end)
+
+	OnChange("star_amulet_open", function()
+		Modals.Amulet(library, "star")
+	end)
+
+	OnChange("bqs_buy_open", function()
+		Modals.Beequips(library, "buy")
+	end)
+
+	OnChange("bqs_del_open", function()
+		Modals.Beequips(library, "delete")
+	end)
+
+	OnChange("hive_bee_open", function()
+		Modals.HiveSlot(library)
+	end)
+
+	OnChange("hive_mutations_open", function()
+		Modals.Mutations(library)
+	end)
 end

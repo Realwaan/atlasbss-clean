@@ -11,6 +11,9 @@ return {
 	BearPriority = require("@s/ui_modals/bear_priority"),
 	PlantersRewards = require("@s/ui_modals/planters_rewards"),
 	Amulet = require("@s/ui_modals/amulet"),
+	Beequips = require("@s/ui_modals/beequips"),
+	HiveSlot = require("@s/ui_modals/hive_slot"),
+	Mutations = require("@s/ui_modals/mutations"),
 
 	Schemas = {
 		require("@s/ui_modals/schema/duped_tokens"),
@@ -22,5 +25,7 @@ return {
 		require("@s/ui_modals/schema/bear_priority"),
 		require("@s/ui_modals/schema/planters_rewards"),
 		require("@s/ui_modals/schema/amulet"),
+		require("@s/ui_modals/schema/beequips"),
+		require("@s/ui_modals/schema/hive"),
 	},
 }

@@ -1,1 +1,1 @@
-return "Atlas Clean v1.6.0"
+return "Atlas Clean v1.7.0"

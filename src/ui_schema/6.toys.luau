@@ -1,6 +1,7 @@
 const UI = require("@s/ui_schema/builder")
 const Field = require("@s/movement/field")
 const IsBeesmas = require("@s/remotes").IsBeesmas
+const Bees = require("@s/utils/constants/bees")
 
 return UI.Tab("Toys", "rbxassetid://10747361919", {
 	UI.Folder("Toys", {
@@ -130,7 +131,9 @@ return UI.Tab("Toys", "rbxassetid://10747361919", {
 		}),
 		UI.Button("Configure Stickers", "sticker_discard_open"),
 
-		UI.Switch("Auto Sticker Printer", "printer", false),
+		UI.Switch("Auto Sticker Printer", "printer", false, {
+			Confirm = "Spend selected Eggs in the Sticker Printer?",
+		}),
 		UI.Dropdown("Egg Types", "printer_eggs", {
 			"Basic Egg",
 			"Silver Egg",
@@ -146,7 +149,6 @@ return UI.Tab("Toys", "rbxassetid://10747361919", {
 	}),
 
 	UI.Folder("Progression", {
-		UI.Label("Documentation and hive features are not done yet"),
 		UI.Label("Default route is blue."),
 
 		UI.Switch("Auto Progression", "prog", false),
@@ -165,7 +167,9 @@ return UI.Tab("Toys", "rbxassetid://10747361919", {
 		UI.Slider("Allowed Slots", "dapper_slots", 1, 5, 5),
 		UI.Button("Beequips To Buy", "bqs_buy_open"),
 
-		UI.Switch("Auto Delete Beequips", "bq_del", false),
+		UI.Switch("Auto Delete Beequips", "bq_del", false, {
+			Confirm = "Permanently delete unequipped beequips matching Configure Delete?",
+		}),
 		UI.Button("Configure Delete", "bqs_del_open"),
 
 		UI.Switch("Show Real Potential", "bq_real_pot", false),
@@ -196,7 +200,11 @@ return UI.Tab("Toys", "rbxassetid://10747361919", {
 			"Auto Star Amulet",
 			"star_amulet",
 			false,
-			{ Cannon = true, Tooltip = "This will stop after finding an amulet to replace" }
+			{
+				Cannon = true,
+				Tooltip = "This will stop after finding an amulet to replace",
+				Confirm = "Spend 10B (or 500B Double Passive) Honey rolling Star Amulets?",
+			}
 		),
 		UI.Switch("Roll Double Passive", "star_amulet_double", false),
 		UI.Button("Configure Amulet (Star)", "star_amulet_open"),
@@ -208,20 +216,28 @@ return UI.Tab("Toys", "rbxassetid://10747361919", {
 
 	UI.Folder("Hive", {
 		UI.Button("Select Position (Bee)", "hive_bee_open"),
-		UI.Switch("Auto Gifted Basic Bee", "hive_gifted_basic", false, { Bee = true }),
+		UI.Switch("Auto Gifted Basic Bee", "hive_gifted_basic", false, {
+			Bee = true,
+			Confirm = "Spend Basic Eggs & Royal Jelly transforming the selected hive slot?",
+		}),
 		UI.Switch("Purchase Basic Eggs", "hive_buy_eggs", true),
 		UI.Slider("Amount To Purchase (Eggs)", "hive_eggs_amount", 5, 100, 10, { Step = 5 }),
 		UI.Switch("Purchase Royal Jelly", "hive_buy_rj", true),
 		UI.Slider("Amount To Purchase (RJ)", "hive_rj_amount", 10, 100, 100, { Step = 10 }),
-		UI.Switch("Buy All At Once", "hive_buy_all", false),
+		UI.Switch("Buy All At Once", "hive_buy_all", false, {
+			Confirm = "Custom bulk purchase amounts (>1 Basic Egg) carry detection risk. Continue?",
+		}),
 
 		-- stylua: ignore
 		UI.Label("Warning: Buying all at once using custom amounts that are not possible in the game (basic eggs >1) could be detected, use at your own risk"),
 		UI.Space(10),
 
-		UI.Switch("Auto Royal Jelly", "hive_rj", false, { Bee = true }),
+		UI.Switch("Auto Royal Jelly", "hive_rj", false, {
+			Bee = true,
+			Confirm = "Spend Royal Jelly transforming the selected hive slot?",
+		}),
 		UI.Switch("Stop On Any Gifted", "hive_rj_stop_gifted", false),
-		UI.Dropdown("Bee Types (RJ)", "hive_rj_bee_types", nil, nil, { Multiple = true }),
+		UI.Dropdown("Bee Types (RJ)", "hive_rj_bee_types", Bees.RJNames, nil, { Multiple = true }),
 		UI.Dropdown("Stop On Bee Rarity", "hive_rj_rarity", {
 			"Any Common",
 			"Any Rare",
@@ -231,17 +247,22 @@ return UI.Tab("Toys", "rbxassetid://10747361919", {
 		}, nil, { Multiple = true }),
 		UI.Space(10),
 
-		UI.Switch("Auto Mutations", "hive_mutations", false, { Bee = true }),
+		UI.Switch("Auto Mutations", "hive_mutations", false, {
+			Bee = true,
+			Confirm = "Spend Neonberries / Bitterberries / Royal Jelly rolling bee mutations?",
+		}),
 		UI.Switch("Use Neonberry", "hive_neonberry", true),
 		UI.Dropdown("Feed Type", "hive_feed_type", { "Bitterberry", "Royal Jelly" }, "Bitterberry"),
 		UI.Slider("Feed Amount", "hive_feed_amount", 1, 200, 50),
-		UI.Dropdown("Bee Types", "hive_mutations_bee_types", nil, nil, { Multiple = true }),
+		UI.Dropdown("Bee Types", "hive_mutations_bee_types", Bees.AllNames, nil, { Multiple = true }),
 		UI.Button("Configure Mutations", "hive_mutations_open"),
 		UI.Space(10),
 
 		UI.Switch("Auto Level Up Hive", "hive_lvl_up", false),
 		UI.Switch("Auto Buy Treats", "hive_buy_treats", false),
-		UI.Switch("Buy All At Once (Level)", "hive_lvl_up_buy_all", false),
+		UI.Switch("Buy All At Once (Level)", "hive_lvl_up_buy_all", false, {
+			Confirm = "Buy all Treats needed at once in a single bulk purchase?",
+		}),
 		UI.Slider("Target Level", "hive_target_lvl", 2, 25, 10),
 
 		UI.Label("Honey Needed: 0?", "hive_honey_needed"),

@@ -183,16 +183,17 @@ def run_luau_tests(args, root: str, luau_bin: str) -> int:
     for folder, modules in {
         "library/elements": ("switch", "slider", "textbox", "label", "button", "dropdown", "colorpicker", "tab"),
         "library": ("features/confirm", "show_if", "render_schema", "features/search/init", "features/search/prefabs"),
-        "ui_modals/schema": ("smiley", "duped_tokens", "materials", "memory_match", "stickers", "priority_tokens", "bear_priority", "planters_rewards", "amulet"),
-        "utils/constants": ("duped_tokens", "smiley", "priority_tokens"),
+        "ui_modals/schema": ("smiley", "duped_tokens", "materials", "memory_match", "stickers", "priority_tokens", "bear_priority", "planters_rewards", "amulet", "beequips", "hive"),
+        "utils/constants": ("duped_tokens", "smiley", "priority_tokens", "bees"),
         "movement/pathfinding": ("search", "nearest"),
-        "features": ("materials", "amulets"),
+        "features": ("materials", "amulets", "wind_shrine", "stickers", "beequips", "hive", "progression"),
     }.items():
         for module in modules:
             key = f"{folder}/{module}"
             pre_files[key] = (Path(src_dir) / (key + ".luau")).read_text(encoding="utf-8")
-    for key in ("utils/autoload", "integrations/websocket", "ui_config_actions/8.webhook", "ui_config_actions/5.planters",
-                "tasks/main/13.sprouts", "tasks/main/14.puffshrooms", "tasks/main/17.vicious", "tasks/main/19.windy", "tasks/main/21.ant", "tasks/main/27.badges",
+    for key in ("utils/autoload", "integrations/websocket", "ui_config_actions/8.webhook", "ui_config_actions/5.planters", "ui_config_actions/6.toys",
+                "tasks/main/13.sprouts", "tasks/main/14.puffshrooms", "tasks/main/17.vicious", "tasks/main/19.windy", "tasks/main/21.ant",
+                "tasks/main/24.star_amulet", "tasks/main/26.hive", "tasks/main/27.badges", "tasks/main/28.progression",
                 "core/listeners", "ui_config_actions/9.settings", "movement/field", "movement/tween", "tasks/tabs/2.farming",
                 "listeners/events/clouds", "listeners/events/flowers", "listeners/events/sprouts"):
         pre_files[key] = (Path(src_dir) / (key + ".luau")).read_text(encoding="utf-8")
@@ -452,6 +453,7 @@ local MODS = {
     ["@s/listeners/functions/marks"] = function() end,
     ["@s/listeners/functions/rbc_mobs"] = function() end,
     ["@s/movement/field"] = {
+        AllFields = { "Sunflower Field", "Dandelion Field", "Pine Tree Forest", "Rose Field", "Spider Field", "Clover Field", "Stump Field" },
         FieldNames = {
             ["Sunflower Field"] = true, ["Dandelion Field"] = true, ["Pine Tree Forest"] = true, ["Rose Field"] = true,
             ["Spider Field"] = true, ["Clover Field"] = true, ["Stump Field"] = true,
@@ -599,6 +601,12 @@ Webhook.NotifyQuestDone = function(npc, title)
 end
 local Diagnostics = load_mod("remotes/diagnostics", "@s/remotes/diagnostics")
 local MemoryMatch = load_mod("features/memory_match", "@s/features/memory_match")
+load_mod("utils/constants/bees", "@s/utils/constants/bees")
+load_mod("features/wind_shrine", "@s/features/wind_shrine")
+load_mod("features/stickers", "@s/features/stickers")
+load_mod("features/beequips", "@s/features/beequips")
+load_mod("features/hive", "@s/features/hive")
+load_mod("features/progression", "@s/features/progression")
 local CombatMod = load_mod("tasks/main/18.combat", "@s/tasks/main/18.combat")
 local QuestsMod = load_mod("tasks/main/20.quests", "@s/tasks/main/20.quests")
 local PlantersMod = load_mod("tasks/main/22.planters", "@s/tasks/main/22.planters")
