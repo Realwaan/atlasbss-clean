@@ -1,0 +1,393 @@
+const Manager = require("@s/core/manager")
+const State = require("@s/state")
+const Context = State.Context
+const StateConfig = require("@s/core/config").Values
+
+const Remotes = require("@s/remotes")
+const Field = require("@s/movement/field")
+const FindField = Field.Find
+const Move = require("@s/movement").Move
+
+const MAX_ACTIVE_PLANTERS = 3
+const NECTAR_MAX_DUR = 86400
+
+-- Verified against BSS ReplicatedStorage/PlanterTypes.luau & EggTypes/init.luau
+const PLANTER_DISPLAY_TO_KEY: { [string]: string } = {
+	["Paper Planter"] = "Paper",
+	["Ticket Planter"] = "Ticket",
+	["Sticker Planter"] = "Sticker",
+	["Festive Planter"] = "Festive",
+	["Plastic Planter"] = "Plastic",
+	["Candy Planter"] = "Candy",
+	["Red Clay Planter"] = "Red Clay",
+	["Blue Clay Planter"] = "Blue Clay",
+	["Tacky Planter"] = "Tacky",
+	["Pesticide Planter"] = "Pesticide",
+	["Petal Planter"] = "Petal",
+	["Heat-Treated Planter"] = "Heat-Treated",
+	["Hydroponic Planter"] = "Hydroponic",
+	["The Planter Of Plenty"] = "Plenty",
+}
+
+const KEY_TO_DISPLAY: { [string]: string } = {}
+for disp, key in PLANTER_DISPLAY_TO_KEY do
+	KEY_TO_DISPLAY[key] = disp
+end
+
+const NECTAR_FIELDS: { [string]: { string } } = {
+	comforting = { "Dandelion Field", "Bamboo Field", "Pine Tree Forest" },
+	motivating = { "Mushroom Field", "Blue Flower Field", "Spider Field", "Stump Field", "Rose Field" },
+	satisfying = { "Sunflower Field", "Pineapple Patch", "Pumpkin Patch" },
+	refreshing = { "Blue Flower Field", "Strawberry Field", "Coconut Field" },
+	invigorating = { "Clover Field", "Cactus Field", "Mountain Top Field", "Pepper Patch" },
+}
+
+const NECTAR_KEYS = { "comforting", "motivating", "satisfying", "refreshing", "invigorating" }
+
+const NECTAR_BUFF_NAMES: { [string]: string } = {
+	comforting = "Comforting Nectar",
+	motivating = "Motivating Nectar",
+	satisfying = "Satisfying Nectar",
+	refreshing = "Refreshing Nectar",
+	invigorating = "Invigorating Nectar",
+}
+
+const planted_seen_at: { [number]: number } = {}
+local active_cycle_idx = 1
+
+const function get_active_planters(): { any }
+	const out = {}
+	if type(debug) ~= "table" or type(debug.getupvalue) ~= "function" then
+		return out
+	end
+	const ok, list = pcall(debug.getupvalue, Remotes.LocalPlanters, 1)
+	if not ok or type(list) ~= "table" then
+		return out
+	end
+	const now = os.time()
+	for _, p in list do
+		if type(p) == "table" and p.Type and p.Active ~= false and not p.Collected then
+			if type(p.ActorID) == "number" and not planted_seen_at[p.ActorID] then
+				planted_seen_at[p.ActorID] = now
+			end
+			table.insert(out, p)
+		end
+	end
+	return out
+end
+
+const function is_smoking(planter: any): boolean
+	if type(planter) ~= "table" or not planter.PotModel then
+		return false
+	end
+	const ok, found = pcall(function()
+		for _, desc in planter.PotModel:GetDescendants() do
+			if desc:IsA("ParticleEmitter") and desc.Enabled then
+				const n = desc.Name:lower()
+				if n:find("smoke", 1, true) or n:find("puff", 1, true) then
+					return true
+				end
+			end
+		end
+		return false
+	end)
+	return ok and found == true
+end
+
+const function has_planter_in_inventory(cache: any, planter_key: string): boolean
+	if type(cache) ~= "table" or type(cache.Eggs) ~= "table" then
+		return false
+	end
+	const egg_key = planter_key .. "Planter"
+	const count = cache.Eggs[egg_key]
+	return type(count) == "number" and count > 0
+end
+
+const function find_field_part(field_name: string): BasePart?
+	const zones = if workspace then workspace:FindFirstChild("FlowerZones") else nil
+	const zone = if zones then zones:FindFirstChild(field_name) else nil
+	if zone and zone:IsA("BasePart") then
+		return zone
+	end
+	return nil
+end
+
+const function should_harvest(planter: any, method: string, slot_idx: number): boolean
+	const growth = if type(planter.GrowthPercent) == "number" then planter.GrowthPercent * 100 else 0
+	const now = os.time()
+	const seen = if type(planter.ActorID) == "number" then planted_seen_at[planter.ActorID] or now else now
+	const elapsed_hours = (now - seen) / 3600
+
+	local ignore_smoking = false
+	local use_pct = true
+	local target_pct = 100
+	local use_time = false
+	local target_hours = 4
+
+	if method == "Manual" then
+		const prefix = `planters_manual_planter{slot_idx}_`
+		if StateConfig[prefix .. "harvest"] ~= true then
+			return false
+		end
+		ignore_smoking = StateConfig[prefix .. "ignore_smoking"] == true
+		use_pct = StateConfig[prefix .. "harvest_at_percentage"] == true
+		target_pct = if type(StateConfig[prefix .. "harvest_at"]) == "number" then StateConfig[prefix .. "harvest_at"] else 100
+		use_time = StateConfig[prefix .. "harvest_after_time"] == true
+		target_hours = if type(StateConfig[prefix .. "time_to_harvest"]) == "number" then StateConfig[prefix .. "time_to_harvest"] else 4
+	elseif method == "Nectar" then
+		ignore_smoking = StateConfig["planters_nectar_ignore_smoking"] == true
+		use_pct = StateConfig["planters_nectar_harvest_atpercentage"] == true
+		target_pct = if type(StateConfig["planters_nectar_harvest_at"]) == "number" then StateConfig["planters_nectar_harvest_at"] else 100
+		use_time = StateConfig["planters_nectar_harvest_after_time"] == true
+		target_hours = if type(StateConfig["planters_nectar_time_to_harvest"]) == "number" then StateConfig["planters_nectar_time_to_harvest"] else 2
+	elseif method == "Cycles" then
+		const prefix = `planters_cycles_cycle{active_cycle_idx}_`
+		ignore_smoking = StateConfig[prefix .. "ignore_smoking"] == true
+		use_pct = StateConfig[prefix .. "harvest_at_percentage"] == true
+		target_pct = if type(StateConfig[prefix .. "harvest_at"]) == "number" then StateConfig[prefix .. "harvest_at"] else 100
+		use_time = StateConfig[prefix .. "harvest_after_time"] == true
+		target_hours = if type(StateConfig[prefix .. "time_to_harvest"]) == "number" then StateConfig[prefix .. "time_to_harvest"] else 2
+	end
+
+	if ignore_smoking and is_smoking(planter) then
+		return false
+	end
+	if use_pct and growth >= target_pct then
+		return true
+	end
+	if use_time and elapsed_hours >= target_hours then
+		return true
+	end
+	return false
+end
+
+const function harvest_planter(planter: any): boolean
+	if not planter.Pos or type(planter.ActorID) ~= "number" then
+		return false
+	end
+	if State.Console then
+		State.Console.Status(true, `Harvesting {tostring(planter.Type)} Planter`)
+	end
+	if not Move(planter.Pos, `Planter {tostring(planter.Type)}`) then
+		return false
+	end
+	if Context.Cancelled or not State.Active then
+		return false
+	end
+
+	task.wait(0.25)
+	const ok = pcall(Remotes.Event.PlanterModelCollect, planter.ActorID)
+	if ok then
+		planted_seen_at[planter.ActorID] = nil
+		task.wait(0.8)
+	end
+	return ok
+end
+
+const function plant_in_field(display_name: string, field_name: string): boolean
+	const zone = find_field_part(field_name)
+	if not zone then
+		return false
+	end
+	if State.Console then
+		State.Console.Status(true, `Planting {display_name} in {field_name}`)
+	end
+	if not Move(zone.Position + Vector3.new(0, 3, 0), field_name) then
+		return false
+	end
+	if Context.Cancelled or not State.Active then
+		return false
+	end
+
+	task.wait(0.25)
+	const ok = pcall(Remotes.Event.PlayerActivesCommand, { Name = display_name })
+	task.wait(0.6)
+	return ok
+end
+
+const function get_nectar_remaining_hours(key: string): number
+	const buff_name = NECTAR_BUFF_NAMES[key]
+	if not buff_name then
+		return 0
+	end
+	const ok, tile = pcall(Remotes.GetBuffTile, buff_name)
+	if not ok or type(tile) ~= "table" then
+		return 0
+	end
+	if type(tile.TimerStart) == "number" and type(tile.TimerDur) == "number" then
+		const now = if workspace and type(workspace.GetServerTimeNow) == "function"
+			then workspace:GetServerTimeNow()
+			else os.time()
+		const rem = math.clamp((tile.TimerStart + tile.TimerDur) - now, 0, NECTAR_MAX_DUR)
+		return rem / 3600
+	end
+	return 0
+end
+
+const function build_occupied(active: { any }): ({ [string]: boolean }, { [string]: boolean })
+	const deployed_types: { [string]: boolean } = {}
+	const occupied_fields: { [string]: boolean } = {}
+	for _, p in active do
+		deployed_types[tostring(p.Type)] = true
+		if p.Pos then
+			const fname = FindField(p.Pos)
+			if fname then
+				occupied_fields[fname] = true
+			end
+		end
+	end
+	return deployed_types, occupied_fields
+end
+
+const function pick_manual_plan(cache: any, deployed: { [string]: boolean }, occupied_fields: { [string]: boolean }): (string?, string?)
+	for i = 1, 3 do
+		const prefix = `planters_manual_planter{i}_`
+		if StateConfig[prefix .. "plant"] ~= true then
+			continue
+		end
+		const disp = StateConfig[prefix .. "planter"]
+		if type(disp) ~= "string" then
+			continue
+		end
+		const pkey = PLANTER_DISPLAY_TO_KEY[disp]
+		if not pkey or deployed[pkey] or not has_planter_in_inventory(cache, pkey) then
+			continue
+		end
+		for f = 1, 4 do
+			const fname = StateConfig[prefix .. "field" .. tostring(f)]
+			if type(fname) == "string" and fname ~= "None" and not occupied_fields[fname] then
+				return disp, fname
+			end
+		end
+	end
+	return nil, nil
+end
+
+const function pick_nectar_plan(cache: any, deployed: { [string]: boolean }, occupied_fields: { [string]: boolean }): (string?, string?)
+	const candidates = {}
+	for _, key in NECTAR_KEYS do
+		if StateConfig[`planters_nectar_{key}`] ~= true then
+			continue
+		end
+		const min_hrs = if type(StateConfig[`planters_nectar_{key}_min`]) == "number" then StateConfig[`planters_nectar_{key}_min`] else 16
+		const rem_hrs = get_nectar_remaining_hours(key)
+		if rem_hrs < min_hrs then
+			const prio = if type(StateConfig[`planters_nectar_{key}_p`]) == "number" then StateConfig[`planters_nectar_{key}_p`] else 5
+			table.insert(candidates, { Key = key, Prio = prio, Remaining = rem_hrs })
+		end
+	end
+	table.sort(candidates, function(a, b)
+		if a.Prio == b.Prio then
+			return a.Remaining < b.Remaining
+		end
+		return a.Prio < b.Prio
+	end)
+
+	const allowed_planters = StateConfig["planters_nectar_allowed_planters"]
+	const fields_bl = StateConfig["planters_nectar_fields_bl"]
+
+	local chosen_disp: string? = nil
+	for disp, pkey in PLANTER_DISPLAY_TO_KEY do
+		if deployed[pkey] or not has_planter_in_inventory(cache, pkey) then
+			continue
+		end
+		if type(allowed_planters) == "table" and next(allowed_planters) and allowed_planters[disp] ~= true then
+			continue
+		end
+		chosen_disp = disp
+		break
+	end
+	if not chosen_disp then
+		return nil, nil
+	end
+
+	for _, c in candidates do
+		const field_list = NECTAR_FIELDS[c.Key]
+		if field_list then
+			for _, fname in field_list do
+				if not occupied_fields[fname] and not (type(fields_bl) == "table" and fields_bl[fname] == true) then
+					return chosen_disp, fname
+				end
+			end
+		end
+	end
+	return nil, nil
+end
+
+const function pick_cycle_plan(cache: any, deployed: { [string]: boolean }, occupied_fields: { [string]: boolean }): (string?, string?)
+	const prefix = `planters_cycles_cycle{active_cycle_idx}_`
+	for i = 1, 3 do
+		const disp = StateConfig[prefix .. "planter" .. tostring(i)]
+		const fname = StateConfig[prefix .. "field" .. tostring(i)]
+		if type(disp) == "string" and disp ~= "None" and type(fname) == "string" and fname ~= "None" then
+			const pkey = PLANTER_DISPLAY_TO_KEY[disp]
+			if pkey and not deployed[pkey] and not occupied_fields[fname] and has_planter_in_inventory(cache, pkey) then
+				return disp, fname
+			end
+		end
+	end
+	return nil, nil
+end
+
+Manager.Add("planters", function(_context)
+	if StateConfig["planters_enabled"] ~= true then
+		Manager.EnabledTasks.planters = nil
+		return true
+	end
+
+	const ok, cache = pcall(Remotes.Cache)
+	if not ok or type(cache) ~= "table" then
+		return true
+	end
+
+	const method = if type(StateConfig["planters_method"]) == "string" then StateConfig["planters_method"] else "Manual"
+	const active = get_active_planters()
+
+	-- 1. Harvest any planter meeting threshold
+	local harvested_any = false
+	for idx, planter in active do
+		if Context.Cancelled or not State.Active or StateConfig["planters_enabled"] ~= true then
+			return false
+		end
+		if should_harvest(planter, method, math.min(idx, 3)) then
+			if harvest_planter(planter) then
+				harvested_any = true
+			end
+		end
+	end
+
+	if harvested_any and method == "Cycles" then
+		active_cycle_idx = (active_cycle_idx % 5) + 1
+	end
+
+	-- 2. Plant if below 3 active planters
+	const refreshed = if harvested_any then get_active_planters() else active
+	if #refreshed < MAX_ACTIVE_PLANTERS then
+		const deployed, occupied_fields = build_occupied(refreshed)
+		local disp: string?, fname: string?
+		if method == "Manual" then
+			disp, fname = pick_manual_plan(cache, deployed, occupied_fields)
+		elseif method == "Nectar" then
+			disp, fname = pick_nectar_plan(cache, deployed, occupied_fields)
+		elseif method == "Cycles" then
+			disp, fname = pick_cycle_plan(cache, deployed, occupied_fields)
+		end
+
+		if disp and fname then
+			plant_in_field(disp, fname)
+		end
+	end
+
+	return true
+end)
+
+if StateConfig["planters_enabled"] == true then
+	Manager.EnabledTasks.planters = true
+end
+
+return {
+	PlanterDisplayToKey = PLANTER_DISPLAY_TO_KEY,
+	ShouldHarvest = should_harvest,
+	PickManualPlan = pick_manual_plan,
+	PickNectarPlan = pick_nectar_plan,
+}

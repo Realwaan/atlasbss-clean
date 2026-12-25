@@ -161,4 +161,8 @@ Manager.Add("toys", function(_context)
 	return true
 end)
 
+if StateConfig["toys_enabled"] == true then
+	Manager.EnabledTasks.toys = true
+end
+
 return true

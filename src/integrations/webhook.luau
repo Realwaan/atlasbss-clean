@@ -157,6 +157,43 @@ const function build_status_fields(elapsed: number, gained: number): { EmbedFiel
 		end
 	end
 
+	if StateConfig.webhook_stickers and cache and type(cache.Stickers) == "table" then
+		const stickers = cache.Stickers
+		local book_count = 0
+		if type(stickers.Book) == "table" then
+			for _ in stickers.Book do
+				book_count += 1
+			end
+		end
+		const stack_count = if type(stickers.Stack) == "table" and type(stickers.Stack.IDs) == "table"
+			then #stickers.Stack.IDs
+			else 0
+		const book_cap = if type(stickers.BookSize) == "number" then stickers.BookSize else book_count
+		table.insert(
+			fields,
+			{ name = "Stickers", value = `Book: {book_count}/{book_cap} | Stack: {stack_count}`, inline = true }
+		)
+	end
+
+	if StateConfig.webhook_beequips and cache then
+		const bq = (cache :: any).Beequips
+		if type(bq) == "table" then
+			local stored = 0
+			for _ in bq do
+				stored += 1
+			end
+			table.insert(fields, { name = "Beequips", value = `Stored: {stored}`, inline = true })
+		end
+	end
+
+	if StateConfig.webhook_dappershop and cache and type(cache.ToyTimes) == "table" then
+		const last_samovar = cache.ToyTimes["Samovar"]
+		const dapper_status = if type(last_samovar) == "number"
+			then `Samovar last used {FormatTime(math.max(0, os.time() - last_samovar))} ago`
+			else "Shop tracked"
+		table.insert(fields, { name = "Dapper Shop", value = dapper_status, inline = true })
+	end
+
 	if StateConfig.webhook_console and State.Console and State.Console.GetRecentLines then
 		const ok, lines = pcall(State.Console.GetRecentLines, 8)
 		if ok and type(lines) == "table" and #lines > 0 then

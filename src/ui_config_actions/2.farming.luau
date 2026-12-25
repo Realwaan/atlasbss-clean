@@ -23,6 +23,12 @@ do -- Features
 		end
 	end)
 
+	OnChange("guiding", function(value: Types.ConfigValue?)
+		if not value then
+			EnabledTasks.guiding = nil
+		end
+	end)
+
 	do -- Face
 		const balloons = function(value: Types.ConfigValue?)
 			BalloonsToggle(value)

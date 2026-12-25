@@ -114,7 +114,8 @@ const function try_field_converter(
 		and (not times["Snowflake"] or now - times["Snowflake"] > 3)
 
 	const coconut = StateConfig.convert_coconut_stand
-		and bag_percentage >= StateConfig.convert_coconut_stand_at
+		and StateConfig.convert_coconut_use
+		and bag_percentage >= StateConfig.convert_coconut_use_at
 		and (not times["Coconut"] or now - times["Coconut"] > 10)
 
 	const field = State.FieldName

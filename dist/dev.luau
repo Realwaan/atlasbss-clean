@@ -33,7 +33,7 @@ end
 _G.dev = true
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.3.3"
+return "Atlas Clean v1.4.0"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -2119,6 +2119,43 @@ local function build_status_fields(elapsed, gained)
 		if #parts > 0 then
 			table.insert(fields, { name = "Digital Bee Drives", value = table.concat(parts, " | "), inline = false })
 		end
+	end
+
+	if StateConfig.webhook_stickers and cache and type(cache.Stickers) == "table" then
+		local stickers = cache.Stickers
+		local book_count = 0
+		if type(stickers.Book) == "table" then
+			for _ in stickers.Book do
+				book_count += 1
+			end
+		end
+		local stack_count = if type(stickers.Stack) == "table" and type(stickers.Stack.IDs) == "table"
+			then #stickers.Stack.IDs
+			else 0
+		local book_cap = if type(stickers.BookSize) == "number" then stickers.BookSize else book_count
+		table.insert(
+			fields,
+			{ name = "Stickers", value = `Book: {book_count}/{book_cap} | Stack: {stack_count}`, inline = true }
+		)
+	end
+
+	if StateConfig.webhook_beequips and cache then
+		local bq = (cache).Beequips
+		if type(bq) == "table" then
+			local stored = 0
+			for _ in bq do
+				stored += 1
+			end
+			table.insert(fields, { name = "Beequips", value = `Stored: {stored}`, inline = true })
+		end
+	end
+
+	if StateConfig.webhook_dappershop and cache and type(cache.ToyTimes) == "table" then
+		local last_samovar = cache.ToyTimes["Samovar"]
+		local dapper_status = if type(last_samovar) == "number"
+			then `Samovar last used {FormatTime(math.max(0, os.time() - last_samovar))} ago`
+			else "Shop tracked"
+		table.insert(fields, { name = "Dapper Shop", value = dapper_status, inline = true })
 	end
 
 	if StateConfig.webhook_console and State.Console and State.Console.GetRecentLines then
@@ -19436,6 +19473,261 @@ return {
 }
 end
 
+__ATLAS_MODS["@s/remotes/diagnostics"] = function()
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local Services = __ATLAS_REQUIRE("@s/services")
+local State = __ATLAS_REQUIRE("@s/state")
+local Title = __ATLAS_REQUIRE("@s/build_title")
+
+local Player = Services.LocalPlayer
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+local EXPECTED_FOLDERS = { "FlowerZones", "Toys", "MonsterSpawners", "Honeycombs", "NPCs" }
+local BOSS_SPAWNERS = { "Commando Chick", "CoconutCrab", "TunnelBear", "King Beetle Cave", "StumpSnail" }
+
+local last_report = nil
+
+local function count_keys(t)
+	if type(t) ~= "table" then
+		return 0
+	end
+	local n = 0
+	for _ in t do
+		n += 1
+	end
+	return n
+end
+
+local function has_identity_api()
+	local get_id = getthreadidentity or getidentity or (type(syn) == "table" and syn.get_thread_identity)
+	local set_id = setthreadidentity or setidentity or (type(syn) == "table" and syn.set_thread_identity)
+	return type(get_id) == "function" and type(set_id) == "function"
+end
+
+local function Run()
+	local results = {}
+
+	local function add(name, status, detail)
+		table.insert(results, { Name = name, Status = status, Detail = detail })
+	end
+
+	-- 1. ClientStatCache
+	local cache_ok, cache = pcall(Remotes.Cache)
+	if cache_ok and type(cache) == "table" then
+		local missing_keys = {}
+		for _, k in { "ToyTimes", "MonsterTimes", "Eggs", "Quests", "Honeycomb", "Stickers" } do
+			if type((cache)[k]) ~= "table" then
+				table.insert(missing_keys, k)
+			end
+		end
+		if #missing_keys == 0 then
+			add("ClientStatCache", "PASS", "All expected stat tables present")
+		else
+			add("ClientStatCache", "WARN", `Missing keys: {table.concat(missing_keys, ", ")}`)
+		end
+	else
+		add("ClientStatCache", "FAIL", `Cache() error: {tostring(cache)}`)
+	end
+
+	-- 2. BuffTile
+	local buff_ok = pcall(Remotes.GetBuffTile, "Comforting Nectar")
+	if buff_ok then
+		add("BuffTile", "PASS", "GetBuffTile / GetBuffInfo callable")
+	else
+		add("BuffTile", "FAIL", "GetBuffTile threw error")
+	end
+
+	-- 3. Activatables.Toys dry-check (ButtonText only — non-destructive)
+	local toys_folder = if workspace then workspace:FindFirstChild("Toys") else nil
+	local wc = if toys_folder then toys_folder:FindFirstChild("Wealth Clock") else nil
+	if wc then
+		local btn_ok, btn_text = pcall(Remotes.Button, "Toys", true, Player, wc)
+		if btn_ok and type(btn_text) == "string" then
+			add("Activatables.Toys", "PASS", `ButtonText ok ("{btn_text:sub(1, 36)}")`)
+		else
+			add("Activatables.Toys", "FAIL", `ButtonText failed: {tostring(btn_text)}`)
+		end
+	else
+		add("Activatables.Toys", "WARN", "workspace.Toys['Wealth Clock'] not found")
+	end
+
+	-- 4. LocalPlanters upvalue
+	if type(debug) == "table" and type(debug.getupvalue) == "function" and type(Remotes.LocalPlanters) == "function" then
+		local lp_ok, lp_val = pcall(debug.getupvalue, Remotes.LocalPlanters, 1)
+		if lp_ok and type(lp_val) == "table" then
+			add("LocalPlanters", "PASS", `Upvalue #1 ok ({#lp_val} active planter(s))`)
+		else
+			add("LocalPlanters", "FAIL", "LocalPlanters upvalue #1 missing or shifted")
+		end
+	else
+		add("LocalPlanters", "WARN", "debug.getupvalue or LocalPlanters unavailable")
+	end
+
+	-- 5. Boss spawner cooldowns
+	local boss_ok_count = 0
+	local boss_missing = {}
+	for _, spawner in BOSS_SPAWNERS do
+		local ok_cd, cd = pcall(Remotes.GetMobCooldown, spawner)
+		if ok_cd and type(cd) == "number" then
+			boss_ok_count += 1
+		else
+			table.insert(boss_missing, spawner)
+		end
+	end
+	if boss_ok_count == #BOSS_SPAWNERS then
+		add("Boss Spawners", "PASS", `{boss_ok_count}/{#BOSS_SPAWNERS} cooldowns readable`)
+	elseif boss_ok_count > 0 then
+		add("Boss Spawners", "WARN", `Missing: {table.concat(boss_missing, ", ")}`)
+	else
+		add("Boss Spawners", "FAIL", "Unable to read any boss spawner cooldown")
+	end
+
+	-- 6. Workspace folders
+	local missing_folders = {}
+	if workspace then
+		for _, fname in EXPECTED_FOLDERS do
+			if not workspace:FindFirstChild(fname) then
+				table.insert(missing_folders, fname)
+			end
+		end
+	end
+	if #missing_folders == 0 then
+		add("Workspace Layout", "PASS", `{#EXPECTED_FOLDERS}/{#EXPECTED_FOLDERS} core folders present`)
+	else
+		add("Workspace Layout", "FAIL", `Missing workspace folders: {table.concat(missing_folders, ", ")}`)
+	end
+
+	-- 7. BSS GUI Hierarchy
+	local pgui_ok, has_sg, detail_str = pcall(function()
+		local sg = Player.PlayerGui:FindFirstChild("ScreenGui")
+		if not sg then
+			return false, "PlayerGui.ScreenGui missing"
+		end
+		local npc = sg:FindFirstChild("NPC")
+		local mg = sg:FindFirstChild("MinigameLayer")
+		if not npc or not mg then
+			return false, `Missing: {if not npc then "NPC " else ""}{if not mg then "MinigameLayer" else ""}`
+		end
+		return true, "ScreenGui.NPC + MinigameLayer present"
+	end)
+	if pgui_ok and has_sg then
+		add("BSS GUI Paths", "PASS", tostring(detail_str))
+	else
+		add("BSS GUI Paths", "WARN", tostring(detail_str or has_sg))
+	end
+
+	-- 8. Static game data tables
+	local q_n = count_keys(Remotes.QuestData)
+	local npc_n = count_keys(Remotes.NPCData)
+	local col_n = count_keys(Remotes.Collectors)
+	local st_n = count_keys(Remotes.StickerTypes)
+	if q_n > 0 and npc_n > 0 and col_n > 0 then
+		add("Game Data Tables", "PASS", `Quests={q_n}, NPCs={npc_n}, Collectors={col_n}, Stickers={st_n}`)
+	else
+		add("Game Data Tables", "WARN", `Low/empty table(s): Quests={q_n}, NPCs={npc_n}, Collectors={col_n}, Stickers={st_n}`)
+	end
+
+	-- 9. Executor APIs
+	local missing_apis = {}
+	if type(debug) ~= "table" or type(debug.getupvalue) ~= "function" then
+		table.insert(missing_apis, "debug.getupvalue")
+	end
+	if type(getconnections) ~= "function" then
+		table.insert(missing_apis, "getconnections")
+	end
+	if type(hookfunction) ~= "function" then
+		table.insert(missing_apis, "hookfunction")
+	end
+	if type(getrenv) ~= "function" then
+		table.insert(missing_apis, "getrenv")
+	end
+	if not has_identity_api() then
+		table.insert(missing_apis, "threadidentity")
+	end
+	if #missing_apis == 0 then
+		add("Executor APIs", "PASS", "All required Level-8 APIs available")
+	else
+		add("Executor APIs", "FAIL", `Missing: {table.concat(missing_apis, ", ")}`)
+	end
+
+	-- 10. Filesystem
+	if type(isfolder) == "function" and type(isfile) == "function" and type(writefile) == "function" then
+		local ok_f, has_f = pcall(isfolder, "atlas")
+		if ok_f and has_f then
+			add("Filesystem", "PASS", "atlas/ config folder accessible")
+		else
+			add("Filesystem", "WARN", "atlas/ folder not created yet")
+		end
+	else
+		add("Filesystem", "WARN", "File APIs unavailable (configs won't persist)")
+	end
+
+	local passed, warned, failed = 0, 0, 0
+	local lines = { `=== {Title} BSS Self-Test ===` }
+	for _, r in results do
+		if r.Status == "PASS" then
+			passed += 1
+		elseif r.Status == "WARN" then
+			warned += 1
+		else
+			failed += 1
+		end
+		local line = `[{r.Status}] {r.Name}: {r.Detail}`
+		table.insert(lines, line)
+		if State.Console then
+			if r.Status == "PASS" then
+				State.Console.Log(line)
+			elseif r.Status == "WARN" then
+				State.Console.Warn(line)
+			else
+				State.Console.Error(line)
+			end
+		end
+	end
+
+	if type(Remotes.HealthIssues) == "table" and #Remotes.HealthIssues > 0 then
+		table.insert(lines, `Boot Issues ({#Remotes.HealthIssues}): {table.concat(Remotes.HealthIssues, "; ")}`)
+	end
+	table.insert(lines, `Summary: {passed}/{#results} PASS | {warned} WARN | {failed} FAIL`)
+
+	local report = {
+		Results = results,
+		Passed = passed,
+		Warned = warned,
+		Failed = failed,
+		Total = #results,
+		Text = table.concat(lines, "\n"),
+	}
+	last_report = report
+	return report
+end
+
+local function GetLastReport()
+	return last_report
+end
+
+return {
+	Run = Run,
+	GetLastReport = GetLastReport,
+}
+end
+
 __ATLAS_MODS["@s/remotes/secure_call"] = function()
 --!nocheck
 --dont ask me to explain this, I don't know how it works and don't have time to learn, credits go to semtex: https://v3rmillion.net/threads/release-secure_call.29648/
@@ -19773,7 +20065,15 @@ local Player = Services.LocalPlayer
 local RunService = Services.RunService
 
 local TASK_ERROR_INTERVAL = 1
+local CIRCUIT_BREAKER_LIMIT = 3
+local CIRCUIT_BREAKER_WINDOW = 30
+local CORE_TASKS = {
+	movetofield = true,
+	convert = true,
+	setfield = true,
+}
 local last_task_error = {}
+local task_error_streak = {}
 
 local function should_skip(skip_conditions)
 	for _, v in skip_conditions do
@@ -19815,10 +20115,34 @@ local function run_task(data, fallback)
 	end
 
 	if ok then
+		task_error_streak[data.Name] = nil
 		return result
 	end
 
 	local now = os.clock()
+	local prev = task_error_streak[data.Name]
+	local count = if prev and (now - prev.Last) <= CIRCUIT_BREAKER_WINDOW then prev.Count + 1 else 1
+	task_error_streak[data.Name] = { Count = count, Last = now }
+
+	if count >= CIRCUIT_BREAKER_LIMIT then
+		task_error_streak[data.Name] = nil
+		if not CORE_TASKS[data.Name] then
+			EnabledTasks[data.Name] = nil
+			local msg = `Paused broken task '{data.Name}' after {CIRCUIT_BREAKER_LIMIT} consecutive errors: {tostring(result)}`
+			if State.Console then
+				State.Console.Error(msg)
+			else
+				warn(`[Atlas Clean] {msg}`)
+			end
+			if State.Notify then
+				State.Notify(`Task Paused: {data.Name}`, "3 consecutive errors — check Console / Run BSS Self-Test", { Type = "error" })
+			end
+			return nil
+		else
+			task.wait(5)
+		end
+	end
+
 	local last = last_task_error[data.Name]
 
 	if not last or now - last >= TASK_ERROR_INTERVAL then
@@ -20033,7 +20357,8 @@ local function try_field_converter(
 		and (not times["Snowflake"] or now - times["Snowflake"] > 3)
 
 	local coconut = StateConfig.convert_coconut_stand
-		and bag_percentage >= StateConfig.convert_coconut_stand_at
+		and StateConfig.convert_coconut_use
+		and bag_percentage >= StateConfig.convert_coconut_use_at
 		and (not times["Coconut"] or now - times["Coconut"] > 10)
 
 	local field = State.FieldName
@@ -23558,6 +23883,366 @@ end)
 return nil
 end
 
+__ATLAS_MODS["@s/tasks/main/16.guiding"] = function()
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Field = __ATLAS_REQUIRE("@s/movement/field")
+local FindField = Field.Find
+
+local function is_field_allowed(field_name)
+	local bl = StateConfig.guidingfieldsbl
+	if type(bl) == "table" and bl[field_name] == true then
+		return false
+	end
+	return true
+end
+
+local function get_guiding_field()
+	for inst in Items.Guiding do
+		if not inst or not inst.Parent then
+			Items.Guiding[inst] = nil
+			continue
+		end
+		local pos = if inst:IsA("BasePart")
+			then inst.Position
+			elseif inst.Parent and inst.Parent:IsA("BasePart") then inst.Parent.Position
+			else nil
+		if pos then
+			local fname = FindField(pos)
+			if fname and is_field_allowed(fname) then
+				return fname
+			end
+		end
+	end
+	return nil
+end
+
+Manager.Add("guiding", function()
+	if StateConfig.guiding ~= true then
+		Manager.EnabledTasks.guiding = nil
+		return true
+	end
+
+	local field_name = get_guiding_field()
+	if not field_name then
+		Manager.EnabledTasks.guiding = nil
+		return true
+	end
+
+	if field_name ~= State.FieldName then
+		Field.Set(field_name, true, true)
+	end
+
+	if State.Console then
+		State.Console.Status(true, `Farming Guiding Star ({field_name})`)
+	end
+	return "farm"
+end)
+
+return true
+end
+
+__ATLAS_MODS["@s/tasks/main/18.combat"] = function()
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
+
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local Field = __ATLAS_REQUIRE("@s/movement/field")
+local Move = __ATLAS_REQUIRE("@s/movement").Move
+local WalkTo = __ATLAS_REQUIRE("@s/movement/walk").WalkTo
+
+
+
+
+
+
+
+
+-- Verified verbatim against BSS workspace.MonsterSpawners (23 spawners)
+local BUG_RUN_LIST = {
+	{ ConfigKey = "ladybug", Label = "Ladybug", Spawner = "Ladybug Bush", Field = "Clover Field" },
+	{ ConfigKey = "ladybug", Label = "Ladybug", Spawner = "Ladybug Bush 2", Field = "Strawberry Field" },
+	{ ConfigKey = "ladybug", Label = "Ladybug", Spawner = "Ladybug Bush 3", Field = "Strawberry Field" },
+	{ ConfigKey = "ladybug", Label = "Ladybug", Spawner = "MushroomBush", Field = "Mushroom Field" },
+
+	{ ConfigKey = "beetle", Label = "Rhino Beetle", Spawner = "Rhino Bush", Field = "Clover Field" },
+	{ ConfigKey = "beetle", Label = "Rhino Beetle", Spawner = "Rhino Cave 1", Field = "Blue Flower Field" },
+	{ ConfigKey = "beetle", Label = "Rhino Beetle", Spawner = "Rhino Cave 2", Field = "Bamboo Field" },
+	{ ConfigKey = "beetle", Label = "Rhino Beetle", Spawner = "Rhino Cave 3", Field = "Bamboo Field" },
+	{ ConfigKey = "beetle", Label = "Rhino Beetle", Spawner = "PineappleBeetle", Field = "Pineapple Patch" },
+
+	{ ConfigKey = "spider", Label = "Spider", Spawner = "Spider Cave", Field = "Spider Field" },
+
+	{ ConfigKey = "mantis", Label = "Mantis", Spawner = "ForestMantis1", Field = "Pine Tree Forest" },
+	{ ConfigKey = "mantis", Label = "Mantis", Spawner = "ForestMantis2", Field = "Pine Tree Forest" },
+	{ ConfigKey = "mantis", Label = "Mantis", Spawner = "PineappleMantis1", Field = "Pineapple Patch" },
+
+	{ ConfigKey = "scorpion", Label = "Scorpion", Spawner = "RoseBush", Field = "Rose Field" },
+	{ ConfigKey = "scorpion", Label = "Scorpion", Spawner = "RoseBush2", Field = "Rose Field" },
+
+	{ ConfigKey = "werewolf", Label = "Werewolf", Spawner = "WerewolfCave", Field = "Cactus Field" },
+}
+
+local COMBAT_KEYS = {
+	"ladybug",
+	"beetle",
+	"spider",
+	"mantis",
+	"scorpion",
+	"werewolf",
+	"tunnel_bear",
+	"king_beetle",
+	"crab",
+	"snail",
+	"mondo",
+}
+
+local TUNNEL_START = Vector3.new(507, 5, -45)
+local TUNNEL_MID = Vector3.new(470, 5, -45)
+local TUNNEL_END = Vector3.new(410, 5, -45)
+local KING_BEETLE_ARENA = Vector3.new(187, 4, 140)
+
+local last_stinger = 0
+local last_oil = 0
+
+local function any_combat_enabled()
+	for _, k in COMBAT_KEYS do
+		if StateConfig[k] == true then
+			return true
+		end
+	end
+	return false
+end
+
+local function maybe_use_combat_buffs(boss_label)
+	local now = os.clock()
+	if StateConfig["stingers"] == true and (now - last_stinger) >= 28 then
+		local wl = StateConfig["stingers_wl"]
+		if type(wl) ~= "table" or not next(wl) or wl[boss_label] == true then
+			if not Remotes.GetBuffInfo("Stinger") then
+				last_stinger = now
+				pcall(Remotes.Event.PlayerActivesCommand, { Name = "Stinger" })
+			end
+		end
+	end
+	if boss_label == "Coconut Crab" and StateConfig["crab_oil"] == true and (now - last_oil) >= 30 then
+		if not Remotes.GetBuffInfo("Oil") then
+			last_oil = now
+			pcall(Remotes.Event.PlayerActivesCommand, { Name = "Oil" })
+		end
+	end
+end
+
+local function find_field_part(field_name)
+	local zones = if workspace then workspace:FindFirstChild("FlowerZones") else nil
+	local zone = if zones then zones:FindFirstChild(field_name) else nil
+	if zone and zone:IsA("BasePart") then
+		return zone
+	end
+	return nil
+end
+
+local function circle_fight(spawner, center, radius, max_sec, boss_label)
+	local deadline = os.clock() + max_sec
+	local angle = 0
+	while os.clock() < deadline and State.Active and not Context.Cancelled do
+		if not Remotes.IsMobReady(spawner) then
+			task.wait(0.8)
+			return true
+		end
+		if boss_label then
+			maybe_use_combat_buffs(boss_label)
+		end
+		angle += 0.9
+		local target = center + Vector3.new(math.cos(angle) * radius, 0, math.sin(angle) * radius)
+		WalkTo(State.Humanoid, State.Root, target, 4)
+		task.wait(0.25)
+	end
+	return not Remotes.IsMobReady(spawner)
+end
+
+local function run_tunnel_bear()
+	if StateConfig["tunnel_bear"] ~= true or not Remotes.IsMobReady("TunnelBear") then
+		return false
+	end
+	if State.Console then
+		State.Console.Status(true, "Fighting Tunnel Bear")
+	end
+	if not Move(TUNNEL_START, "Tunnel Bear") then
+		return false
+	end
+
+	local deadline = os.clock() + 35
+	local waypoints = { TUNNEL_MID, TUNNEL_END }
+	local wp_idx = 1
+	while os.clock() < deadline and State.Active and not Context.Cancelled do
+		if not Remotes.IsMobReady("TunnelBear") then
+			task.wait(1.2)
+			return true
+		end
+		maybe_use_combat_buffs("Tunnel Bear")
+		WalkTo(State.Humanoid, State.Root, waypoints[wp_idx], 4)
+		if wp_idx < #waypoints then
+			wp_idx += 1
+		end
+		task.wait(0.6)
+	end
+	return true
+end
+
+local function run_king_beetle()
+	if StateConfig["king_beetle"] ~= true or not Remotes.IsMobReady("King Beetle Cave") then
+		return false
+	end
+	if State.Console then
+		State.Console.Status(true, "Fighting King Beetle")
+	end
+	if not Move(KING_BEETLE_ARENA, "King Beetle") then
+		return false
+	end
+	return circle_fight("King Beetle Cave", KING_BEETLE_ARENA, 16, 45, "King Beetle")
+end
+
+local function run_coconut_crab()
+	if StateConfig["crab"] ~= true or not Remotes.IsMobReady("CoconutCrab") then
+		return false
+	end
+	local zone = find_field_part("Coconut Field")
+	if not zone then
+		return false
+	end
+	if State.Console then
+		State.Console.Status(true, "Fighting Coconut Crab")
+	end
+	if not Move(zone.Position + Vector3.new(0, 3, 18), "Coconut Crab") then
+		return false
+	end
+	return circle_fight("CoconutCrab", zone.Position + Vector3.new(0, 3, 12), 14, 180, "Coconut Crab")
+end
+
+local function run_mondo_chick()
+	if StateConfig["mondo"] ~= true then
+		return false
+	end
+	local now_t = os.date("!*t")
+	local max_min = if type(StateConfig["mondo_time"]) == "number" then StateConfig["mondo_time"] else 15
+	local prep = StateConfig["mondo_prep"] == true
+	local prep_sec = if type(StateConfig["mondo_prep_time"]) == "number" then StateConfig["mondo_prep_time"] else 20
+
+	local in_window = now_t.min < max_min or (prep and now_t.min == 59 and (60 - now_t.sec) <= prep_sec)
+	if not in_window then
+		return false
+	end
+
+	local monsters_folder = if workspace then workspace:FindFirstChild("Monsters") else nil
+	local mondo_alive = false
+	if monsters_folder then
+		for _, m in monsters_folder:GetChildren() do
+			if string.find(m.Name, "Mondo Chick", 1, true) then
+				mondo_alive = true
+				break
+			end
+		end
+	end
+	if not mondo_alive and not (prep and now_t.min == 59) then
+		return false
+	end
+
+	local zone = find_field_part("Mountain Top Field")
+	if not zone then
+		return false
+	end
+	if State.Console then
+		State.Console.Status(true, "Fighting Mondo Chick")
+	end
+	if not Move(zone.Position + Vector3.new(0, 3, 0), "Mountain Top Field") then
+		return false
+	end
+
+	maybe_use_combat_buffs("Mondo Chick")
+	task.wait(1)
+	return true
+end
+
+local function run_bug_run()
+	for _, bug in BUG_RUN_LIST do
+		if Context.Cancelled or not State.Active then
+			return false
+		end
+		if StateConfig[bug.ConfigKey] ~= true then
+			continue
+		end
+		if not Remotes.IsMobReady(bug.Spawner) then
+			continue
+		end
+		local zone = find_field_part(bug.Field)
+		if not zone then
+			continue
+		end
+
+		if State.Console then
+			State.Console.Status(true, `Killing {bug.Label} ({bug.Field})`)
+		end
+		if not Move(zone.Position + Vector3.new(0, 3, 0), bug.Field) then
+			continue
+		end
+
+		circle_fight(bug.Spawner, zone.Position + Vector3.new(0, 3, 0), 12, 18, nil)
+		return true
+	end
+	return false
+end
+
+Manager.Add("combat", function()
+	if not any_combat_enabled() then
+		Manager.EnabledTasks.combat = nil
+		return true
+	end
+
+	if run_mondo_chick() then
+		return true
+	end
+	if run_tunnel_bear() then
+		return true
+	end
+	if run_king_beetle() then
+		return true
+	end
+	if run_coconut_crab() then
+		return true
+	end
+	if run_bug_run() then
+		return true
+	end
+
+	-- Stump Snail AFK training delegates to field farming inside Stump Field
+	if StateConfig["snail"] == true and Remotes.IsMobReady("StumpSnail") then
+		if State.FieldName ~= "Stump Field" then
+			Field.Set("Stump Field", true, true)
+		end
+		if State.Console then
+			State.Console.Status(true, "Training Stump Snail")
+		end
+		return "farm"
+	end
+
+	return true
+end)
+
+if any_combat_enabled() then
+	Manager.EnabledTasks.combat = true
+end
+
+return {
+	BugRunList = BUG_RUN_LIST,
+	AnyCombatEnabled = any_combat_enabled,
+}
+end
+
 __ATLAS_MODS["@s/tasks/main/2.menus"] = function()
 local Types = __ATLAS_REQUIRE("@s/types")
 local Manager = __ATLAS_REQUIRE("@s/core/manager")
@@ -23714,6 +24399,633 @@ Manager.EnabledTasks.menus = true
 return {
 	Dialog = Dialog,
 	DoDialog = DoDialog,
+}
+end
+
+__ATLAS_MODS["@s/tasks/main/20.quests"] = function()
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local ConfigValues = __ATLAS_REQUIRE("@s/core/config").Values
+
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local SecureCall = Remotes.SecureCall
+local Services = __ATLAS_REQUIRE("@s/services")
+local Player = Services.LocalPlayer
+local ReplicatedStorage = Services.ReplicatedStorage
+
+local Quests = __ATLAS_REQUIRE("@s/features/quests")
+local StateQuests = Quests.State
+local Field = __ATLAS_REQUIRE("@s/movement/field")
+local Move = __ATLAS_REQUIRE("@s/movement").Move
+local Menus = __ATLAS_REQUIRE("@s/tasks/main/2.menus")
+local Webhook = __ATLAS_REQUIRE("@s/integrations/webhook")
+
+local DEFAULT_COLOR_FIELDS = {
+	Blue = "Pine Tree Forest",
+	Red = "Rose Field",
+	White = "Spider Field",
+}
+
+local REFRESH_INTERVAL = 5
+local last_refresh = 0
+local last_gumdrop_use = 0
+
+local function resolve_quest_field(quest)
+	if type(quest.Field) == "string" and Field.FieldNames[quest.Field] then
+		return quest.Field
+	end
+	if type(quest.Color) == "string" then
+		local col = quest.Color
+		local pref = nil
+		if col == "Blue" then
+			pref = ConfigValues["quest_best_blue_field"]
+		elseif col == "Red" then
+			pref = ConfigValues["quest_best_red_field"]
+		elseif col == "White" then
+			pref = ConfigValues["quest_best_white_field"]
+		end
+		if type(pref) == "string" and pref ~= "Auto" and Field.FieldNames[pref] then
+			return pref
+		end
+		return DEFAULT_COLOR_FIELDS[col]
+	end
+	return nil
+end
+
+local function has_any_claim_enabled()
+	local claim = StateConfig.quest_claim
+	return type(claim) == "table" and next(claim) ~= nil
+end
+
+local function is_quest_complete(progress)
+	if type(progress) ~= "table" or #progress == 0 then
+		return false
+	end
+	for _, p in progress do
+		if type(p) ~= "table" or type(p[1]) ~= "number" or p[1] < 1 then
+			return false
+		end
+	end
+	return true
+end
+
+local function try_claim_completed_quests()
+	local claim_map = StateConfig.quest_claim
+	if type(claim_map) ~= "table" or not next(claim_map) then
+		return false
+	end
+
+	local ok, cache = pcall(Remotes.Cache)
+	if not ok or type(cache) ~= "table" or type(cache.Quests) ~= "table" or type(cache.Quests.Active) ~= "table" then
+		return false
+	end
+
+	local npcs_folder = if workspace then workspace:FindFirstChild("NPCs") else nil
+	if not npcs_folder then
+		return false
+	end
+
+	for _, active_q in cache.Quests.Active do
+		if Context.Cancelled or not State.Active then
+			return false
+		end
+
+		local qdata = Remotes.QuestData[active_q.Name]
+		if not qdata or type(qdata.NPC) ~= "string" or claim_map[qdata.NPC] ~= true then
+			continue
+		end
+
+		local tasks = qdata.Tasks
+		local prog_ok, progress = pcall(Remotes.QuestProgress, tasks, cache, active_q.StartValues, qdata.Name)
+		if not prog_ok or not is_quest_complete(progress) then
+			continue
+		end
+
+		local npc_obj = npcs_folder:FindFirstChild(qdata.NPC)
+		local platform = if npc_obj then npc_obj:FindFirstChild("Platform") else nil
+		if not npc_obj or not platform or not platform:IsA("BasePart") then
+			continue
+		end
+
+		if State.Console then
+			State.Console.Status(true, `Claiming quest: {qdata.Name} ({qdata.NPC})`)
+		end
+
+		if not Move(platform.Position + Vector3.new(0, 3, 0), qdata.NPC) then
+			continue
+		end
+		if Context.Cancelled or not State.Active then
+			return false
+		end
+
+		task.wait(0.25)
+		pcall(Remotes.Button, "NPCs", false, Player, npc_obj)
+		task.wait(0.4)
+		if type(Menus.DoDialog) == "function" then
+			pcall(Menus.DoDialog)
+		end
+
+		local title = qdata.Name
+		if type(qdata.DisplayName) == "string" then
+			title = qdata.DisplayName
+		elseif type(qdata.DisplayName) == "function" then
+			local tok, tval = pcall(SecureCall, qdata.DisplayName, ReplicatedStorage.Gui.QuestMenu.QuestMenuData, cache)
+			if tok and type(tval) == "string" then
+				title = tval
+			end
+		end
+
+		if type(Webhook.NotifyQuestDone) == "function" then
+			task.spawn(Webhook.NotifyQuestDone, title, qdata.NPC)
+		end
+		last_refresh = 0
+		return true
+	end
+
+	return false
+end
+
+local function pick_farm_quest()
+	local best = nil
+	local prio_xmas = StateConfig.quest_xmas_prio == true
+
+	for _, q in StateQuests.List do
+		if q.Type == "Farm" or q.Type == "Goo" or q.Type == "Blooms" or q.Type == "Duped" then
+			if resolve_quest_field(q) then
+				if prio_xmas and q.Theme == "Xmas" then
+					return q
+				end
+				if not best then
+					best = q
+				end
+			end
+		end
+	end
+	return best
+end
+
+Manager.Add("quests", function()
+	local enabled = StateConfig.quest_enabled == true
+	local can_claim = has_any_claim_enabled()
+
+	if not enabled and not can_claim then
+		Manager.EnabledTasks.quests = nil
+		return true
+	end
+
+	-- 1. Claim completed quests first
+	if can_claim and try_claim_completed_quests() then
+		return true
+	end
+
+	if not enabled then
+		return true
+	end
+
+	-- 2. Refresh parsed quest objectives periodically
+	local now = os.clock()
+	if now - last_refresh >= REFRESH_INTERVAL then
+		last_refresh = now
+		pcall(Quests.Refresh)
+	end
+
+	-- 3. Override farming field for active Farm/Goo/Blooms/Duped quest objective
+	local quest = pick_farm_quest()
+	if not quest then
+		return true
+	end
+
+	local target_field = resolve_quest_field(quest)
+	if not target_field then
+		return true
+	end
+
+	if target_field ~= State.FieldName then
+		Field.Set(target_field, true, true)
+	end
+
+	if
+		quest.Type == "Goo"
+		and ConfigValues["quest_goo_method"] == "Gumdrops"
+		and (now - last_gumdrop_use) >= 4
+		and Field.Find(State.Root.Position) == target_field
+	then
+		last_gumdrop_use = now
+		pcall(Remotes.Event.PlayerActivesCommand, { Name = "Gumdrops" })
+	end
+
+	if State.Console then
+		State.Console.Status(true, `Quest: {quest.Title} ({target_field})`)
+	end
+	return "farm"
+end)
+
+if StateConfig.quest_enabled == true or has_any_claim_enabled() then
+	Manager.EnabledTasks.quests = true
+end
+
+return {
+	ResolveQuestField = resolve_quest_field,
+	IsQuestComplete = is_quest_complete,
+	PickFarmQuest = pick_farm_quest,
+}
+end
+
+__ATLAS_MODS["@s/tasks/main/22.planters"] = function()
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
+
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local Field = __ATLAS_REQUIRE("@s/movement/field")
+local FindField = Field.Find
+local Move = __ATLAS_REQUIRE("@s/movement").Move
+
+local MAX_ACTIVE_PLANTERS = 3
+local NECTAR_MAX_DUR = 86400
+
+-- Verified against BSS ReplicatedStorage/PlanterTypes.luau & EggTypes/init.luau
+local PLANTER_DISPLAY_TO_KEY = {
+	["Paper Planter"] = "Paper",
+	["Ticket Planter"] = "Ticket",
+	["Sticker Planter"] = "Sticker",
+	["Festive Planter"] = "Festive",
+	["Plastic Planter"] = "Plastic",
+	["Candy Planter"] = "Candy",
+	["Red Clay Planter"] = "Red Clay",
+	["Blue Clay Planter"] = "Blue Clay",
+	["Tacky Planter"] = "Tacky",
+	["Pesticide Planter"] = "Pesticide",
+	["Petal Planter"] = "Petal",
+	["Heat-Treated Planter"] = "Heat-Treated",
+	["Hydroponic Planter"] = "Hydroponic",
+	["The Planter Of Plenty"] = "Plenty",
+}
+
+local KEY_TO_DISPLAY = {}
+for disp, key in PLANTER_DISPLAY_TO_KEY do
+	KEY_TO_DISPLAY[key] = disp
+end
+
+local NECTAR_FIELDS = {
+	comforting = { "Dandelion Field", "Bamboo Field", "Pine Tree Forest" },
+	motivating = { "Mushroom Field", "Blue Flower Field", "Spider Field", "Stump Field", "Rose Field" },
+	satisfying = { "Sunflower Field", "Pineapple Patch", "Pumpkin Patch" },
+	refreshing = { "Blue Flower Field", "Strawberry Field", "Coconut Field" },
+	invigorating = { "Clover Field", "Cactus Field", "Mountain Top Field", "Pepper Patch" },
+}
+
+local NECTAR_KEYS = { "comforting", "motivating", "satisfying", "refreshing", "invigorating" }
+
+local NECTAR_BUFF_NAMES = {
+	comforting = "Comforting Nectar",
+	motivating = "Motivating Nectar",
+	satisfying = "Satisfying Nectar",
+	refreshing = "Refreshing Nectar",
+	invigorating = "Invigorating Nectar",
+}
+
+local planted_seen_at = {}
+local active_cycle_idx = 1
+
+local function get_active_planters()
+	local out = {}
+	if type(debug) ~= "table" or type(debug.getupvalue) ~= "function" then
+		return out
+	end
+	local ok, list = pcall(debug.getupvalue, Remotes.LocalPlanters, 1)
+	if not ok or type(list) ~= "table" then
+		return out
+	end
+	local now = os.time()
+	for _, p in list do
+		if type(p) == "table" and p.Type and p.Active ~= false and not p.Collected then
+			if type(p.ActorID) == "number" and not planted_seen_at[p.ActorID] then
+				planted_seen_at[p.ActorID] = now
+			end
+			table.insert(out, p)
+		end
+	end
+	return out
+end
+
+local function is_smoking(planter)
+	if type(planter) ~= "table" or not planter.PotModel then
+		return false
+	end
+	local ok, found = pcall(function()
+		for _, desc in planter.PotModel:GetDescendants() do
+			if desc:IsA("ParticleEmitter") and desc.Enabled then
+				local n = desc.Name:lower()
+				if n:find("smoke", 1, true) or n:find("puff", 1, true) then
+					return true
+				end
+			end
+		end
+		return false
+	end)
+	return ok and found == true
+end
+
+local function has_planter_in_inventory(cache, planter_key)
+	if type(cache) ~= "table" or type(cache.Eggs) ~= "table" then
+		return false
+	end
+	local egg_key = planter_key .. "Planter"
+	local count = cache.Eggs[egg_key]
+	return type(count) == "number" and count > 0
+end
+
+local function find_field_part(field_name)
+	local zones = if workspace then workspace:FindFirstChild("FlowerZones") else nil
+	local zone = if zones then zones:FindFirstChild(field_name) else nil
+	if zone and zone:IsA("BasePart") then
+		return zone
+	end
+	return nil
+end
+
+local function should_harvest(planter, method, slot_idx)
+	local growth = if type(planter.GrowthPercent) == "number" then planter.GrowthPercent * 100 else 0
+	local now = os.time()
+	local seen = if type(planter.ActorID) == "number" then planted_seen_at[planter.ActorID] or now else now
+	local elapsed_hours = (now - seen) / 3600
+
+	local ignore_smoking = false
+	local use_pct = true
+	local target_pct = 100
+	local use_time = false
+	local target_hours = 4
+
+	if method == "Manual" then
+		local prefix = `planters_manual_planter{slot_idx}_`
+		if StateConfig[prefix .. "harvest"] ~= true then
+			return false
+		end
+		ignore_smoking = StateConfig[prefix .. "ignore_smoking"] == true
+		use_pct = StateConfig[prefix .. "harvest_at_percentage"] == true
+		target_pct = if type(StateConfig[prefix .. "harvest_at"]) == "number" then StateConfig[prefix .. "harvest_at"] else 100
+		use_time = StateConfig[prefix .. "harvest_after_time"] == true
+		target_hours = if type(StateConfig[prefix .. "time_to_harvest"]) == "number" then StateConfig[prefix .. "time_to_harvest"] else 4
+	elseif method == "Nectar" then
+		ignore_smoking = StateConfig["planters_nectar_ignore_smoking"] == true
+		use_pct = StateConfig["planters_nectar_harvest_atpercentage"] == true
+		target_pct = if type(StateConfig["planters_nectar_harvest_at"]) == "number" then StateConfig["planters_nectar_harvest_at"] else 100
+		use_time = StateConfig["planters_nectar_harvest_after_time"] == true
+		target_hours = if type(StateConfig["planters_nectar_time_to_harvest"]) == "number" then StateConfig["planters_nectar_time_to_harvest"] else 2
+	elseif method == "Cycles" then
+		local prefix = `planters_cycles_cycle{active_cycle_idx}_`
+		ignore_smoking = StateConfig[prefix .. "ignore_smoking"] == true
+		use_pct = StateConfig[prefix .. "harvest_at_percentage"] == true
+		target_pct = if type(StateConfig[prefix .. "harvest_at"]) == "number" then StateConfig[prefix .. "harvest_at"] else 100
+		use_time = StateConfig[prefix .. "harvest_after_time"] == true
+		target_hours = if type(StateConfig[prefix .. "time_to_harvest"]) == "number" then StateConfig[prefix .. "time_to_harvest"] else 2
+	end
+
+	if ignore_smoking and is_smoking(planter) then
+		return false
+	end
+	if use_pct and growth >= target_pct then
+		return true
+	end
+	if use_time and elapsed_hours >= target_hours then
+		return true
+	end
+	return false
+end
+
+local function harvest_planter(planter)
+	if not planter.Pos or type(planter.ActorID) ~= "number" then
+		return false
+	end
+	if State.Console then
+		State.Console.Status(true, `Harvesting {tostring(planter.Type)} Planter`)
+	end
+	if not Move(planter.Pos, `Planter {tostring(planter.Type)}`) then
+		return false
+	end
+	if Context.Cancelled or not State.Active then
+		return false
+	end
+
+	task.wait(0.25)
+	local ok = pcall(Remotes.Event.PlanterModelCollect, planter.ActorID)
+	if ok then
+		planted_seen_at[planter.ActorID] = nil
+		task.wait(0.8)
+	end
+	return ok
+end
+
+local function plant_in_field(display_name, field_name)
+	local zone = find_field_part(field_name)
+	if not zone then
+		return false
+	end
+	if State.Console then
+		State.Console.Status(true, `Planting {display_name} in {field_name}`)
+	end
+	if not Move(zone.Position + Vector3.new(0, 3, 0), field_name) then
+		return false
+	end
+	if Context.Cancelled or not State.Active then
+		return false
+	end
+
+	task.wait(0.25)
+	local ok = pcall(Remotes.Event.PlayerActivesCommand, { Name = display_name })
+	task.wait(0.6)
+	return ok
+end
+
+local function get_nectar_remaining_hours(key)
+	local buff_name = NECTAR_BUFF_NAMES[key]
+	if not buff_name then
+		return 0
+	end
+	local ok, tile = pcall(Remotes.GetBuffTile, buff_name)
+	if not ok or type(tile) ~= "table" then
+		return 0
+	end
+	if type(tile.TimerStart) == "number" and type(tile.TimerDur) == "number" then
+		local now = if workspace and type(workspace.GetServerTimeNow) == "function"
+			then workspace:GetServerTimeNow()
+			else os.time()
+		local rem = math.clamp((tile.TimerStart + tile.TimerDur) - now, 0, NECTAR_MAX_DUR)
+		return rem / 3600
+	end
+	return 0
+end
+
+local function build_occupied(active)
+	local deployed_types = {}
+	local occupied_fields = {}
+	for _, p in active do
+		deployed_types[tostring(p.Type)] = true
+		if p.Pos then
+			local fname = FindField(p.Pos)
+			if fname then
+				occupied_fields[fname] = true
+			end
+		end
+	end
+	return deployed_types, occupied_fields
+end
+
+local function pick_manual_plan(cache, deployed, occupied_fields)
+	for i = 1, 3 do
+		local prefix = `planters_manual_planter{i}_`
+		if StateConfig[prefix .. "plant"] ~= true then
+			continue
+		end
+		local disp = StateConfig[prefix .. "planter"]
+		if type(disp) ~= "string" then
+			continue
+		end
+		local pkey = PLANTER_DISPLAY_TO_KEY[disp]
+		if not pkey or deployed[pkey] or not has_planter_in_inventory(cache, pkey) then
+			continue
+		end
+		for f = 1, 4 do
+			local fname = StateConfig[prefix .. "field" .. tostring(f)]
+			if type(fname) == "string" and fname ~= "None" and not occupied_fields[fname] then
+				return disp, fname
+			end
+		end
+	end
+	return nil, nil
+end
+
+local function pick_nectar_plan(cache, deployed, occupied_fields)
+	local candidates = {}
+	for _, key in NECTAR_KEYS do
+		if StateConfig[`planters_nectar_{key}`] ~= true then
+			continue
+		end
+		local min_hrs = if type(StateConfig[`planters_nectar_{key}_min`]) == "number" then StateConfig[`planters_nectar_{key}_min`] else 16
+		local rem_hrs = get_nectar_remaining_hours(key)
+		if rem_hrs < min_hrs then
+			local prio = if type(StateConfig[`planters_nectar_{key}_p`]) == "number" then StateConfig[`planters_nectar_{key}_p`] else 5
+			table.insert(candidates, { Key = key, Prio = prio, Remaining = rem_hrs })
+		end
+	end
+	table.sort(candidates, function(a, b)
+		if a.Prio == b.Prio then
+			return a.Remaining < b.Remaining
+		end
+		return a.Prio < b.Prio
+	end)
+
+	local allowed_planters = StateConfig["planters_nectar_allowed_planters"]
+	local fields_bl = StateConfig["planters_nectar_fields_bl"]
+
+	local chosen_disp = nil
+	for disp, pkey in PLANTER_DISPLAY_TO_KEY do
+		if deployed[pkey] or not has_planter_in_inventory(cache, pkey) then
+			continue
+		end
+		if type(allowed_planters) == "table" and next(allowed_planters) and allowed_planters[disp] ~= true then
+			continue
+		end
+		chosen_disp = disp
+		break
+	end
+	if not chosen_disp then
+		return nil, nil
+	end
+
+	for _, c in candidates do
+		local field_list = NECTAR_FIELDS[c.Key]
+		if field_list then
+			for _, fname in field_list do
+				if not occupied_fields[fname] and not (type(fields_bl) == "table" and fields_bl[fname] == true) then
+					return chosen_disp, fname
+				end
+			end
+		end
+	end
+	return nil, nil
+end
+
+local function pick_cycle_plan(cache, deployed, occupied_fields)
+	local prefix = `planters_cycles_cycle{active_cycle_idx}_`
+	for i = 1, 3 do
+		local disp = StateConfig[prefix .. "planter" .. tostring(i)]
+		local fname = StateConfig[prefix .. "field" .. tostring(i)]
+		if type(disp) == "string" and disp ~= "None" and type(fname) == "string" and fname ~= "None" then
+			local pkey = PLANTER_DISPLAY_TO_KEY[disp]
+			if pkey and not deployed[pkey] and not occupied_fields[fname] and has_planter_in_inventory(cache, pkey) then
+				return disp, fname
+			end
+		end
+	end
+	return nil, nil
+end
+
+Manager.Add("planters", function(_context)
+	if StateConfig["planters_enabled"] ~= true then
+		Manager.EnabledTasks.planters = nil
+		return true
+	end
+
+	local ok, cache = pcall(Remotes.Cache)
+	if not ok or type(cache) ~= "table" then
+		return true
+	end
+
+	local method = if type(StateConfig["planters_method"]) == "string" then StateConfig["planters_method"] else "Manual"
+	local active = get_active_planters()
+
+	-- 1. Harvest any planter meeting threshold
+	local harvested_any = false
+	for idx, planter in active do
+		if Context.Cancelled or not State.Active or StateConfig["planters_enabled"] ~= true then
+			return false
+		end
+		if should_harvest(planter, method, math.min(idx, 3)) then
+			if harvest_planter(planter) then
+				harvested_any = true
+			end
+		end
+	end
+
+	if harvested_any and method == "Cycles" then
+		active_cycle_idx = (active_cycle_idx % 5) + 1
+	end
+
+	-- 2. Plant if below 3 active planters
+	local refreshed = if harvested_any then get_active_planters() else active
+	if #refreshed < MAX_ACTIVE_PLANTERS then
+		local deployed, occupied_fields = build_occupied(refreshed)
+		local disp, fname
+		if method == "Manual" then
+			disp, fname = pick_manual_plan(cache, deployed, occupied_fields)
+		elseif method == "Nectar" then
+			disp, fname = pick_nectar_plan(cache, deployed, occupied_fields)
+		elseif method == "Cycles" then
+			disp, fname = pick_cycle_plan(cache, deployed, occupied_fields)
+		end
+
+		if disp and fname then
+			plant_in_field(disp, fname)
+		end
+	end
+
+	return true
+end)
+
+if StateConfig["planters_enabled"] == true then
+	Manager.EnabledTasks.planters = true
+end
+
+return {
+	PlanterDisplayToKey = PLANTER_DISPLAY_TO_KEY,
+	ShouldHarvest = should_harvest,
+	PickManualPlan = pick_manual_plan,
+	PickNectarPlan = pick_nectar_plan,
 }
 end
 
@@ -23881,6 +25193,10 @@ Manager.Add("toys", function(_context)
 	return true
 end)
 
+if StateConfig["toys_enabled"] == true then
+	Manager.EnabledTasks.toys = true
+end
+
 return true
 end
 
@@ -23958,12 +25274,17 @@ __ATLAS_MODS["@s/tasks/setup"] = function()
 __ATLAS_REQUIRE("@s/tasks/tabs/1.home")
 __ATLAS_REQUIRE("@s/tasks/tabs/2.farming")
 __ATLAS_REQUIRE("@s/tasks/tabs/3.combat")
+__ATLAS_REQUIRE("@s/tasks/tabs/5.planters")
 __ATLAS_REQUIRE("@s/tasks/tabs/10.config")
 
 -- main
 __ATLAS_REQUIRE("@s/tasks/main/2.menus")
 __ATLAS_REQUIRE("@s/tasks/main/13.sprouts")
 __ATLAS_REQUIRE("@s/tasks/main/15.passives")
+__ATLAS_REQUIRE("@s/tasks/main/16.guiding")
+__ATLAS_REQUIRE("@s/tasks/main/18.combat")
+__ATLAS_REQUIRE("@s/tasks/main/20.quests")
+__ATLAS_REQUIRE("@s/tasks/main/22.planters")
 __ATLAS_REQUIRE("@s/tasks/main/25.toys")
 __ATLAS_REQUIRE("@s/tasks/main/30.follow")
 __ATLAS_REQUIRE("@s/tasks/main/39.setfield")
@@ -24151,6 +25472,58 @@ Tasks.Add("combat_timers", function()
 				entry.Update(`{entry.Label}: {FormatTime(remaining)}`)
 			end
 		end
+		task.wait(1)
+	end
+end)
+
+return true
+end
+
+__ATLAS_MODS["@s/tasks/tabs/5.planters"] = function()
+local Tasks = __ATLAS_REQUIRE("@s/core/tasks")
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local GetUpdateEvent = Config.GetUpdateEvent
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+
+local updaters = {
+	GetUpdateEvent("planter_timer_1"),
+	GetUpdateEvent("planter_timer_2"),
+	GetUpdateEvent("planter_timer_3"),
+}
+
+if not updaters[1] and not updaters[2] and not updaters[3] then
+	return false
+end
+
+Tasks.Add("planter_timers", function()
+	while true do
+		local active = {}
+		if type(debug) == "table" and type(debug.getupvalue) == "function" then
+			local ok, list = pcall(debug.getupvalue, Remotes.LocalPlanters, 1)
+			if ok and type(list) == "table" then
+				for _, p in list do
+					if type(p) == "table" and p.Type and p.Active ~= false and not p.Collected then
+						table.insert(active, p)
+					end
+				end
+			end
+		end
+
+		for i = 1, 3 do
+			local update = updaters[i]
+			if update then
+				local p = active[i]
+				if p then
+					local pct = if type(p.GrowthPercent) == "number"
+						then `{math.clamp(math.floor(p.GrowthPercent * 100), 0, 100)}%`
+						else "?"
+					update(`Planter {i}: {tostring(p.Type)} ({pct})`)
+				else
+					update(`Planter {i}: Empty`)
+				end
+			end
+		end
+
 		task.wait(1)
 	end
 end)
@@ -24520,6 +25893,12 @@ do -- Features
 		end
 	end)
 
+	OnChange("guiding", function(value)
+		if not value then
+			EnabledTasks.guiding = nil
+		end
+	end)
+
 	do -- Face
 		local balloons = function(value)
 			BalloonsToggle(value)
@@ -24573,9 +25952,40 @@ end
 __ATLAS_MODS["@s/ui_config_actions/3.combat"] = function()
 local Config = __ATLAS_REQUIRE("@s/core/config")
 local OnChange = Config.OnChange
+local StateConfig = Config.Values
 local Manager = __ATLAS_REQUIRE("@s/core/manager")
 local EnabledTasks = Manager.EnabledTasks
+local State = __ATLAS_REQUIRE("@s/state")
 local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+
+local COMBAT_KEYS = {
+	"ladybug",
+	"beetle",
+	"spider",
+	"mantis",
+	"scorpion",
+	"werewolf",
+	"tunnel_bear",
+	"king_beetle",
+	"crab",
+	"snail",
+	"mondo",
+}
+
+local function sync_combat_task()
+	local any_on = false
+	for _, k in COMBAT_KEYS do
+		if StateConfig[k] == true then
+			any_on = true
+			break
+		end
+	end
+	Manager.Cancel("combat", any_on, State.Task1, "Cancelled", true)
+end
+
+for _, k in COMBAT_KEYS do
+	OnChange(k, sync_combat_task)
+end
 
 OnChange("avoid_mobs", function(value)
 	if not value then
@@ -24603,10 +26013,63 @@ return true
 end
 
 __ATLAS_MODS["@s/ui_config_actions/4.quests"] = function()
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local OnChange = Config.OnChange
+local StateConfig = Config.State
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
+
+local function sync_quests_task()
+	local claim = StateConfig.quest_claim
+	local active = StateConfig.quest_enabled == true or (type(claim) == "table" and next(claim) ~= nil)
+	Manager.Cancel("quests", active, State.Task1, "Cancelled", true)
+end
+
+OnChange("quest_enabled", sync_quests_task)
+OnChange("quest_claim", sync_quests_task)
+
 return true
 end
 
 __ATLAS_MODS["@s/ui_config_actions/5.planters"] = function()
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local OnChange = Config.OnChange
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+
+OnChange("planters_enabled", function(value)
+	if type(value) == "boolean" then
+		Manager.Cancel("planters", value, State.Task1, "Cancelled", true)
+	end
+end)
+
+OnChange("planters_rewards_print_timers", function()
+	local notify = State.Notify
+	local lines = {}
+	if type(debug) == "table" and type(debug.getupvalue) == "function" then
+		local ok, list = pcall(debug.getupvalue, Remotes.LocalPlanters, 1)
+		if ok and type(list) == "table" then
+			for _, p in list do
+				if type(p) == "table" and p.Type and p.Active ~= false and not p.Collected then
+					local pct = if type(p.GrowthPercent) == "number"
+						then `{math.clamp(math.floor(p.GrowthPercent * 100), 0, 100)}%`
+						else "?"
+					table.insert(lines, `{tostring(p.Type)}: {pct}`)
+				end
+			end
+		end
+	end
+
+	local summary = if #lines > 0 then table.concat(lines, " | ") else "No active planters deployed"
+	if State.Console then
+		State.Console.Log(`Planters: {summary}`)
+	end
+	if notify then
+		notify("Active Planters", summary, { Type = "info" })
+	end
+end)
+
 return true
 end
 
@@ -24849,6 +26312,8 @@ local Players = Services.Players
 local Player = Services.LocalPlayer
 local Listeners = __ATLAS_REQUIRE("@s/core/listeners")
 local Websocket = __ATLAS_REQUIRE("@s/integrations/websocket")
+local Diagnostics = __ATLAS_REQUIRE("@s/remotes/diagnostics")
+local State = __ATLAS_REQUIRE("@s/state")
 
 local function apply_color(value)
 	if type(value) ~= "string" then
@@ -24989,6 +26454,32 @@ end
 OnChange("enable_websocket", function(value)
 	if type(value) == "boolean" then
 		Websocket(value)
+	end
+end)
+
+OnChange("run_self_test", function()
+	local report = Diagnostics.Run()
+	local notify = State.Notify
+	if notify then
+		local ntype = if report.Failed > 0 then "error" elseif report.Warned > 0 then "warning" else "success"
+		notify(
+			"BSS Self-Test",
+			`{report.Passed}/{report.Total} PASS | {report.Warned} WARN | {report.Failed} FAIL (see Console)`,
+			{ Type = ntype }
+		)
+	end
+end)
+
+OnChange("copy_diagnostics", function()
+	local report = Diagnostics.GetLastReport() or Diagnostics.Run()
+	local notify = State.Notify
+	local ok, err = pcall(setclipboard, report.Text)
+	if notify then
+		if ok then
+			notify("Diagnostics", "Copied BSS Self-Test report to clipboard", { Type = "success" })
+		else
+			notify("Diagnostics", `Clipboard unavailable: {tostring(err)}`, { Type = "error" })
+		end
 	end
 end)
 
@@ -25558,6 +27049,17 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.4.0 (Atlas Clean)",
+		Changes = {
+			"Added 1-click Run BSS Self-Test & Copy Diagnostics Report buttons in Settings (probes 10 live BSS subsystems read-only and logs PASS/WARN/FAIL to Console)",
+			"Added per-task circuit breaker in tasks/init.luau: isolates and pauses any broken non-core task after 3 consecutive errors instead of stalling farming",
+			"Implemented full Planters engine (Manual slots, Nectar auto-rotation, Cycles + live Planter 1-3 timers) using exact BSS PlanterTypes & PlanterModelCollect/PlayerActivesCommand bindings",
+			"Implemented Quests execution & NPC auto-claim runner (reuses features/quests.luau, supports best blue/red/white fields, Gumdrops Goo, NPC claiming + Quest Done webhooks)",
+			"Implemented Core Bug Run (Ladybug, Rhino Beetle, Spider, Mantis, Scorpion, Werewolf) & Boss combat runners (Tunnel Bear, King Beetle, Coconut Crab, Stump Snail, Mondo Chick + Stingers/Oil)",
+			"Implemented Guiding Star task respecting guidingfieldsbl, fixed upstream convert_coconut_use bug (no longer wastes Coconuts when Use Coconuts is off), fixed sprouts_amount persistence, and completed Webhook tab 22/22 (Stickers, Beequips, Dapper Shop)",
+		},
+	},
 	{
 		Version = "v1.3.3 (Atlas Clean)",
 		Changes = {
@@ -26431,7 +27933,7 @@ return UI.Tab("Farming", "rbxassetid://10723407389", {
 			UI.Switch("Day Only", "sprouts_plant_day", false, { Indent = true, ShowIf = { Id = "sprouts_plant" } }),
 			UI.Switch("Night Only", "sprouts_plant_night", false, { Indent = true, ShowIf = { Id = "sprouts_plant" } }),
 			UI.Switch("Collect Tokens", "sprouts_collect", true, { Indent = true, ShowIf = { Id = "sprouts_plant" } }),
-			UI.TextBox("Amount To Plant", "sprouts_amount", nil, {
+			UI.TextBox("Amount To Plant", "sprouts_amount", "1", {
 				Number = true,
 				Width = 178,
 				Indent = true,
@@ -26880,9 +28382,9 @@ return UI.Tab("Planters", "rbxassetid://10747362748", {
 	}, { Enabled = true }),
 
 	UI.Folder("Planter Timers", {
-		UI.Label("Planter 1: 0?"),
-		UI.Label("Planter 2: 0?"),
-		UI.Label("Planter 3: 0?"),
+		UI.Label("Planter 1: Empty", "planter_timer_1"),
+		UI.Label("Planter 2: Empty", "planter_timer_2"),
+		UI.Label("Planter 3: Empty", "planter_timer_3"),
 	}, { Right = true, Enabled_D = true }),
 
 	UI.Folder(
@@ -27414,6 +28916,8 @@ return UI.Tab("Settings", Utils.SettingsIcon, {
 			Confirm = "This connects to an external WebSocket server (ws://88.99.190.15:8080) for graphs and follow sync.",
 			ConfirmOn = "Enable",
 		}),
+		UI.Button("Run BSS Self-Test", "run_self_test"),
+		UI.Button("Copy Diagnostics Report", "copy_diagnostics"),
 		UI.Button("Open Changelogs", "changelogs_open"),
 	}, { Enabled_D = true }),
 

@@ -17,7 +17,15 @@ const Player = Services.LocalPlayer
 const RunService = Services.RunService
 
 const TASK_ERROR_INTERVAL = 1
+const CIRCUIT_BREAKER_LIMIT = 3
+const CIRCUIT_BREAKER_WINDOW = 30
+const CORE_TASKS: { [string]: boolean? } = {
+	movetofield = true,
+	convert = true,
+	setfield = true,
+}
 const last_task_error: { [string]: number? } = {}
+const task_error_streak: { [string]: { Count: number, Last: number }? } = {}
 
 const function should_skip(skip_conditions: { Types.TaskSkipCondition? }): boolean
 	for _, v in skip_conditions do
@@ -59,10 +67,34 @@ const function run_task(data: Types.Task, fallback: boolean): (boolean | string)
 	end
 
 	if ok then
+		task_error_streak[data.Name] = nil
 		return result
 	end
 
 	const now = os.clock()
+	const prev = task_error_streak[data.Name]
+	const count = if prev and (now - prev.Last) <= CIRCUIT_BREAKER_WINDOW then prev.Count + 1 else 1
+	task_error_streak[data.Name] = { Count = count, Last = now }
+
+	if count >= CIRCUIT_BREAKER_LIMIT then
+		task_error_streak[data.Name] = nil
+		if not CORE_TASKS[data.Name] then
+			EnabledTasks[data.Name] = nil
+			const msg = `Paused broken task '{data.Name}' after {CIRCUIT_BREAKER_LIMIT} consecutive errors: {tostring(result)}`
+			if State.Console then
+				State.Console.Error(msg)
+			else
+				warn(`[Atlas Clean] {msg}`)
+			end
+			if State.Notify then
+				State.Notify(`Task Paused: {data.Name}`, "3 consecutive errors — check Console / Run BSS Self-Test", { Type = "error" })
+			end
+			return nil
+		else
+			task.wait(5)
+		end
+	end
+
 	const last = last_task_error[data.Name]
 
 	if not last or now - last >= TASK_ERROR_INTERVAL then

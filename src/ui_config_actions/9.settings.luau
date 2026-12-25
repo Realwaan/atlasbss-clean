@@ -7,6 +7,8 @@ const Players = Services.Players
 const Player = Services.LocalPlayer
 const Listeners = require("@s/core/listeners")
 const Websocket = require("@s/integrations/websocket")
+const Diagnostics = require("@s/remotes/diagnostics")
+const State = require("@s/state")
 
 const function apply_color(value: Config.ConfigValue?)
 	if type(value) ~= "string" then
@@ -147,6 +149,32 @@ end
 OnChange("enable_websocket", function(value)
 	if type(value) == "boolean" then
 		Websocket(value)
+	end
+end)
+
+OnChange("run_self_test", function()
+	const report = Diagnostics.Run()
+	const notify = State.Notify
+	if notify then
+		const ntype = if report.Failed > 0 then "error" elseif report.Warned > 0 then "warning" else "success"
+		notify(
+			"BSS Self-Test",
+			`{report.Passed}/{report.Total} PASS | {report.Warned} WARN | {report.Failed} FAIL (see Console)`,
+			{ Type = ntype }
+		)
+	end
+end)
+
+OnChange("copy_diagnostics", function()
+	const report = Diagnostics.GetLastReport() or Diagnostics.Run()
+	const notify = State.Notify
+	const ok, err = pcall(setclipboard, report.Text)
+	if notify then
+		if ok then
+			notify("Diagnostics", "Copied BSS Self-Test report to clipboard", { Type = "success" })
+		else
+			notify("Diagnostics", `Clipboard unavailable: {tostring(err)}`, { Type = "error" })
+		end
 	end
 end)
 

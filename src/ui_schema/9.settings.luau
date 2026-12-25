@@ -17,6 +17,8 @@ return UI.Tab("Settings", Utils.SettingsIcon, {
 			Confirm = "This connects to an external WebSocket server (ws://88.99.190.15:8080) for graphs and follow sync.",
 			ConfirmOn = "Enable",
 		}),
+		UI.Button("Run BSS Self-Test", "run_self_test"),
+		UI.Button("Copy Diagnostics Report", "copy_diagnostics"),
 		UI.Button("Open Changelogs", "changelogs_open"),
 	}, { Enabled_D = true }),
 

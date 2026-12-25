@@ -4,11 +4,21 @@
 Checks:
   1. Luau AST parse check on every .luau file in src/ and dist/
   2. Strict zero-type / zero-const AST check on dist/{script,dev,loader}.luau
-  3. Real Luau bytecode compilation (loadstring) under default and --fflags=false
-  4. Runtime unit tests for secret isolation, path traversal guards, Discord webhook validation,
-     multipart PNG boundary hardening, executor probe safety, HiveBalloon & Nectar duration %,
-     Auto Toys (Player, toyObj) activation, Memory Match loop/pair fixes, and window_scale persistence
-  5. Bundle reproducibility check (re-running scripts/bundle.py matches committed dist/ SHA-256s)
+  3. Static regression guards (HiveBalloon cache, convert_coconut_use, window_scale, sprouts_amount)
+  4. Bundle reproducibility check (re-running scripts/bundle.py matches committed dist/ SHA-256s)
+  5. Real Luau bytecode compilation (loadstring) under default and --fflags=false
+  6. Runtime unit tests (17 tests):
+     - Lazy executor_support check
+     - Secret isolation, Export(false), _secrets.json, ImportJSON protection
+     - Path traversal guard before isfile
+     - Discord webhook HTTPS validation & PNG multipart boundary hardening
+     - Webhook fields (HiveBalloon.Pollen, 50% Nectar duration, Stickers, Beequips, Dapper Shop, Items, Drives, Console)
+     - Live Diagnostics.Run() (healthy 10/10 PASS + degraded FAIL detection)
+     - Auto Toys (Player, toyObj) activation, Sprout Summoner name, Red/disabled cooldown skip
+     - Planters engine (harvest PlanterModelCollect, smoking skip, Manual & Nectar plant PlayerActivesCommand)
+     - Quests runner (ResolveQuestField, IsQuestComplete, NPC auto-claim Button("NPCs", false, Player, npcObj) + NotifyQuestDone)
+     - Combat runner (Bug Run ready spawner kill + Stump Snail training)
+     - Memory Match pair-click & non-infinite-loop check
 """
 
 import argparse
@@ -63,7 +73,7 @@ def check_dist_plain_luau(ast_bin: str, fp: str) -> list[tuple[str, str]]:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Verify atlasbss-clean AST, bytecode, security unit tests, and bundle sync")
+    ap = argparse.ArgumentParser(description="Verify atlasbss-clean AST, bytecode, security & feature unit tests, and bundle sync")
     ap.add_argument("--root", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     ap.add_argument("--luau", help="Path to luau / luau.exe")
     ap.add_argument("--luau-ast", help="Path to luau-ast / luau-ast.exe")
@@ -104,11 +114,22 @@ def main() -> int:
     if 'Cache("HiveBalloon")' in convert_src:
         print('[FAIL] 1.convert.luau still contains buggy Cache("HiveBalloon") call', file=sys.stderr)
         return 1
+    if "StateConfig.convert_coconut_use" not in convert_src or "StateConfig.convert_coconut_use_at" not in convert_src:
+        print("[FAIL] 1.convert.luau missing convert_coconut_use guard", file=sys.stderr)
+        return 1
     settings_src = open(os.path.join(src_dir, "ui_schema", "9.settings.luau"), encoding="utf-8").read()
     if '"window_scale", nil' in settings_src:
         print('[FAIL] 9.settings.luau still uses nil default for window_scale', file=sys.stderr)
         return 1
-    print("[PASS] Static regression guards passed (HiveBalloon cache access & window_scale default)")
+    farming_src = open(os.path.join(src_dir, "ui_schema", "2.farming.luau"), encoding="utf-8").read()
+    if '"sprouts_amount", nil' in farming_src:
+        print('[FAIL] 2.farming.luau still uses nil default for sprouts_amount', file=sys.stderr)
+        return 1
+    tasks_src = open(os.path.join(src_dir, "tasks", "init.luau"), encoding="utf-8").read()
+    if "CIRCUIT_BREAKER_LIMIT" not in tasks_src:
+        print("[FAIL] tasks/init.luau missing per-task circuit breaker", file=sys.stderr)
+        return 1
+    print("[PASS] Static regression guards passed (HiveBalloon, convert_coconut_use, window_scale, sprouts_amount, circuit breaker)")
 
     # 4. Bundle sync check: rebuild to temp dir and compare SHA-256 against dist/script.luau & dist/dev.luau
     sys.path.insert(0, os.path.join(root, "scripts"))
@@ -127,12 +148,17 @@ def main() -> int:
 
     # 5. Runtime Luau bytecode + security & feature unit tests
     pre_files = {
+        "build_title": open(os.path.join(src_dir, "build_title.luau"), encoding="utf-8").read(),
         "core/config": open(os.path.join(src_dir, "core", "config.luau"), encoding="utf-8").read(),
         "utils/config": open(os.path.join(src_dir, "utils", "config.luau"), encoding="utf-8").read(),
         "integrations/init": open(os.path.join(src_dir, "integrations", "init.luau"), encoding="utf-8").read(),
         "integrations/webhook": open(os.path.join(src_dir, "integrations", "webhook.luau"), encoding="utf-8").read(),
         "checks/executor_support": open(os.path.join(src_dir, "checks", "executor_support.luau"), encoding="utf-8").read(),
+        "remotes/diagnostics": open(os.path.join(src_dir, "remotes", "diagnostics.luau"), encoding="utf-8").read(),
         "features/memory_match": open(os.path.join(src_dir, "features", "memory_match.luau"), encoding="utf-8").read(),
+        "tasks/main/18.combat": open(os.path.join(src_dir, "tasks", "main", "18.combat.luau"), encoding="utf-8").read(),
+        "tasks/main/20.quests": open(os.path.join(src_dir, "tasks", "main", "20.quests.luau"), encoding="utf-8").read(),
+        "tasks/main/22.planters": open(os.path.join(src_dir, "tasks", "main", "22.planters.luau"), encoding="utf-8").read(),
         "tasks/main/25.toys": open(os.path.join(src_dir, "tasks", "main", "25.toys.luau"), encoding="utf-8").read(),
         "utils/format": open(os.path.join(src_dir, "utils", "format.luau"), encoding="utf-8").read(),
         "dist/script": open(os.path.join(dist_dir, "script.luau"), encoding="utf-8").read(),
@@ -172,8 +198,7 @@ print("PASS_BYTECODE_STRICT")
         + "\n".join(f"  [{json.dumps(k)}] = {lua_long_str(v)}," for k, v in pre_files.items())
         + "\n}\n"
         + r'''
--- Security, config, webhook, executor, memory-match & auto-toys unit tests
-local VFS = {}
+local VFS = { ["atlas/"] = true }
 local ISFILE_CALLS = {}
 task = {
     spawn = function(fn, ...) fn(...) end,
@@ -188,6 +213,14 @@ function writefile(p, s) VFS[p] = s end
 function readfile(p) return VFS[p] end
 function delfile(p) VFS[p] = nil end
 function listfiles() return {} end
+
+Vector3 = {
+    new = function(x, y, z)
+        return setmetatable({ X = x, Y = y, Z = z }, {
+            __add = function(a, b) return Vector3.new(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end
+        })
+    end
+}
 
 local function esc(s) return (s:gsub('\\','\\\\'):gsub('"','\\"')) end
 local function json_encode(t)
@@ -207,8 +240,8 @@ end
 local function json_decode(s)
     local out = {}
     for k, v in s:gmatch('"([^"]+)":%s*"([^"]*)"') do out[k] = v end
-    for k in s:gmatch('"([^"]+)":%s*true') do out[k] = true end
-    for k in s:gmatch('"([^"]+)":%s*false') do out[k] = false end
+    for k, v in s:gmatch('"([^"]+)":%s*true') do out[k] = true end
+    for k, v in s:gmatch('"([^"]+)":%s*false') do out[k] = false end
     for k, v in s:gmatch('"([^"]+)":%s*(-?%d+%.?%d*)') do out[k] = tonumber(v) end
     return out
 end
@@ -219,10 +252,33 @@ local MockHttp = {
     JSONDecode = function(_, s) return json_decode(s) end,
     GenerateGUID = function() guid_n += 1; return "ABCD-1234-EF56-" .. tostring(guid_n) end,
 }
-local MockPlayer = { Name = "Tester", UserId = 1, CoreStats = { Honey = { Value = 5000 } } }
+
+local function make_part(pos)
+    return { Position = pos, IsA = function(_, c) return c == "BasePart" end }
+end
+local MockScreenGui = {
+    FindFirstChild = function(_, name)
+        if name == "NPC" or name == "MinigameLayer" then return { Name = name } end
+        return nil
+    end,
+}
+local MockPlayer = {
+    Name = "Tester",
+    UserId = 1,
+    CoreStats = { Honey = { Value = 5000 } },
+    PlayerGui = {
+        FindFirstChild = function(_, name)
+            if name == "ScreenGui" then return MockScreenGui end
+            return nil
+        end,
+    },
+}
 local MockState = {
     Active = true, ActiveConfig = "default", SelectedConfig = "default",
     Context = {},
+    FieldName = "Dandelion Field",
+    Humanoid = {},
+    Root = make_part(Vector3.new(0, 5, 0)),
     Notify = function() end,
     Console = {
         Log = function() end, Warn = function() end, Error = function() end, Status = function() end,
@@ -232,70 +288,88 @@ local MockState = {
 
 local mock_now = 1700000000
 local toy_button_calls = {}
+local npc_button_calls = {}
+local dialog_calls = 0
+local planter_collect_calls = {}
+local active_cmd_calls = {}
+local quest_done_notices = {}
+local field_set_calls = {}
+
 local mock_sprout_obj = {
     Name = "Sprout Summoner",
-    FindFirstChild = function(_, child)
-        if child == "Platform" then
-            return { Position = { X = 10, Y = 5, Z = 20 }, IsA = function(_, c) return c == "BasePart" end }
-        end
-        return nil
-    end,
+    FindFirstChild = function(_, child) if child == "Platform" then return make_part(Vector3.new(10, 5, 20)) end return nil end,
 }
 local mock_clock_obj = {
     Name = "Wealth Clock",
-    FindFirstChild = function(_, child)
-        if child == "Platform" then
-            return { Position = { X = 0, Y = 5, Z = 0 }, IsA = function(_, c) return c == "BasePart" end }
-        end
-        return nil
-    end,
+    FindFirstChild = function(_, child) if child == "Platform" then return make_part(Vector3.new(0, 5, 0)) end return nil end,
 }
-Vector3 = {
-    new = function(x, y, z)
-        return setmetatable({ X = x, Y = y, Z = z }, {
-            __add = function(a, b) return Vector3.new(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end
-        })
-    end
+local mock_black_bear = {
+    Name = "Black Bear",
+    FindFirstChild = function(_, child) if child == "Platform" then return make_part(Vector3.new(-250, 5, 290)) end return nil end,
 }
-mock_sprout_obj.FindFirstChild = function(_, child)
-    if child == "Platform" then
-        return { Position = Vector3.new(10, 5, 20), IsA = function(_, c) return c == "BasePart" end }
-    end
-    return nil
-end
-mock_clock_obj.FindFirstChild = function(_, child)
-    if child == "Platform" then
-        return { Position = Vector3.new(0, 5, 0), IsA = function(_, c) return c == "BasePart" end }
-    end
-    return nil
-end
+
+local mock_zones = {
+    ["Dandelion Field"] = make_part(Vector3.new(-30, 4, 220)),
+    ["Pine Tree Forest"] = make_part(Vector3.new(-320, 68, -180)),
+    ["Clover Field"] = make_part(Vector3.new(150, 34, 190)),
+    ["Rose Field"] = make_part(Vector3.new(-325, 20, 130)),
+    ["Stump Field"] = make_part(Vector3.new(425, 96, -175)),
+    ["Coconut Field"] = make_part(Vector3.new(-250, 72, 465)),
+    ["Mountain Top Field"] = make_part(Vector3.new(75, 176, -165)),
+}
+
+local hide_ws_folder = nil
 workspace = {
     GetServerTimeNow = function() return mock_now end,
     FindFirstChild = function(_, name)
+        if name == hide_ws_folder then return nil end
         if name == "Toys" then
             return {
                 FindFirstChild = function(_, tname)
                     if tname == "Sprout Summoner" then return mock_sprout_obj end
                     if tname == "Wealth Clock" then return mock_clock_obj end
                     return nil
-                end
+                end,
             }
+        elseif name == "NPCs" then
+            return {
+                FindFirstChild = function(_, n)
+                    if n == "Black Bear" then return mock_black_bear end
+                    return nil
+                end,
+            }
+        elseif name == "FlowerZones" then
+            return {
+                FindFirstChild = function(_, f) return mock_zones[f] end,
+            }
+        elseif name == "MonsterSpawners" or name == "Honeycombs" then
+            return { FindFirstChild = function() return {} end }
+        elseif name == "Monsters" then
+            return { GetChildren = function() return {} end }
         end
         return nil
     end,
 }
 
+local mock_planters_list = {}
+local function mock_local_planters()
+    return mock_planters_list
+end
 local mock_mm_game = nil
 local function mock_mm_manager()
     local _unused = 1
     return mock_mm_game
 end
+
+local mob_ready_map = {}
 local registered_tasks = {}
 local MockManager = {
     EnabledTasks = {},
     Add = function(name, fn) registered_tasks[name] = fn end,
+    Cancel = function(name, val) MockManager.EnabledTasks[name] = val or nil end,
 }
 
+local mock_quests_state = { List = {}, Priority = {}, Planters = {}, Puffshrooms = {} }
 local remotes_required = false
 local MODS = {
     ["@s/types"] = {},
@@ -306,21 +380,59 @@ local MODS = {
         HttpService = MockHttp,
         LocalPlayer = MockPlayer,
         StarterGui = { SetCore = function() end },
-        ReplicatedStorage = { Gui = { MemoryMatchGui = { MemoryMatchGuiTile = {} } } },
+        ReplicatedStorage = {
+            Gui = {
+                MemoryMatchGui = { MemoryMatchGuiTile = {} },
+                QuestMenu = { QuestMenuData = {} },
+            },
+        },
         WaitWhile = function() return true end,
     },
     ["@s/movement"] = { Move = function() return true end },
-    ["@s/movement/field"] = { FieldNames = { ["Pine Tree"] = true } },
+    ["@s/movement/walk"] = { WalkTo = function() return true end },
+    ["@s/movement/field"] = {
+        FieldNames = {
+            ["Dandelion Field"] = true, ["Pine Tree Forest"] = true, ["Rose Field"] = true,
+            ["Spider Field"] = true, ["Clover Field"] = true, ["Stump Field"] = true,
+            ["Pine Tree"] = true,
+        },
+        Find = function(pos)
+            if pos and pos.X == -30 then return "Dandelion Field" end
+            return nil
+        end,
+        Set = function(name)
+            MockState.FieldName = name
+            table.insert(field_set_calls, name)
+        end,
+    },
     ["@s/utils/autoload"] = { Redirect = function() return true, nil end },
     ["@s/remotes/secure_call"] = function(fn, _, ...) return fn(...) end,
-    ["@s/tasks/main/2.menus"] = { Dialog = { ButtonOverlay = { MouseButton1Click = {} } } },
+    ["@s/tasks/main/2.menus"] = {
+        Dialog = { ButtonOverlay = { MouseButton1Click = {} } },
+        DoDialog = function() dialog_calls += 1; return true end,
+    },
+    ["@s/features/quests"] = {
+        State = mock_quests_state,
+        Refresh = function() end,
+    },
 }
+
 local MOCK_REMOTES = {
+    SecureCall = function(fn, _, ...) return fn(...) end,
     Cache = function()
         return {
             HiveBalloon = { Pollen = 125000, LastDecayUpdate = mock_now, PollenReached = 125000 },
-            ToyTimes = {},
-            Eggs = { Ticket = 42, Stinger = 15, RedDrive = 2, BlueDrive = 3 },
+            ToyTimes = { Samovar = mock_now - 600 },
+            MonsterTimes = {},
+            Honeycomb = {},
+            Stickers = { BookSize = 32, Book = { [1] = { 1 }, [2] = { 2 } }, Stack = { IDs = { 1, 2, 3 } } },
+            Beequips = { { T = "Elf Cap" }, { T = "Icicles" } },
+            Quests = {
+                Active = {
+                    { Name = "Sunflower Start", StartValues = { 0 } },
+                },
+            },
+            Eggs = { Ticket = 42, Stinger = 15, RedDrive = 2, BlueDrive = 3, PlasticPlanter = 1, CandyPlanter = 1 },
         }
     end,
     GetBuffInfo = function(name)
@@ -328,25 +440,57 @@ local MOCK_REMOTES = {
         return nil, nil
     end,
     GetBuffTile = function(name)
-        -- 43200s remaining out of 86400s max = 50%
         if name == "Comforting Nectar" then
             return { TimerStart = mock_now - 3600, TimerDur = 46800, Combo = 1 }
         end
         return nil
     end,
+    GetMobCooldown = function(spawner)
+        if mob_ready_map[spawner] then return 0 end
+        return 120
+    end,
+    IsMobReady = function(spawner)
+        return mob_ready_map[spawner] == true
+    end,
     Button = function(kind, is_text, player, obj)
-        table.insert(toy_button_calls, { kind = kind, is_text = is_text, player = player, obj = obj })
-        if is_text then
-            if obj == mock_clock_obj then
-                return "Use the Wealth Clock (00:30:00)", "Red", true, true
+        if kind == "Toys" then
+            table.insert(toy_button_calls, { kind = kind, is_text = is_text, player = player, obj = obj })
+            if is_text then
+                if obj == mock_clock_obj then
+                    return "Use the Wealth Clock (00:30:00)", "Red", true, true
+                end
+                return "Use the Sprout Summoner", nil, false, true
             end
-            return "Use the Sprout Summoner", nil, false, true
+        elseif kind == "NPCs" then
+            table.insert(npc_button_calls, { kind = kind, is_text = is_text, player = player, obj = obj })
         end
         return nil
     end,
-    LocalPlanters = function() end,
+    Event = {
+        PlanterModelCollect = function(actor_id)
+            table.insert(planter_collect_calls, actor_id)
+            for _, p in ipairs(mock_planters_list) do
+                if p.ActorID == actor_id then p.Collected = true end
+            end
+        end,
+        PlayerActivesCommand = function(data)
+            table.insert(active_cmd_calls, data.Name)
+        end,
+    },
+    LocalPlanters = mock_local_planters,
     MemoryMatchManager = mock_mm_manager,
+    QuestData = {
+        ["Sunflower Start"] = { Name = "Sunflower Start", DisplayName = "Sunflower Start", NPC = "Black Bear", Tasks = { {} } },
+    },
+    NPCData = { ["Black Bear"] = {} },
+    Collectors = { Scoop = {} },
+    StickerTypes = { [1] = {} },
+    QuestProgress = function()
+        return { { 1, 100 } }
+    end,
+    HealthIssues = {},
 }
+
 function require(name)
     if name == "@s/remotes" then
         remotes_required = true
@@ -374,12 +518,23 @@ warn = old_warn
 assert(sup == false, "ExecSupport should return false cleanly on missing executor APIs")
 assert(remotes_required == false, "executor_support required @s/remotes despite missing APIs!")
 
+load_mod("build_title", "@s/build_title")
 local Config = load_mod("core/config", "@s/core/config")
 local Utils = load_mod("utils/config", "@s/utils/config")
 local Integrations = load_mod("integrations/init", "@s/integrations")
 load_mod("utils/format", "@s/utils/format")
 local Webhook = load_mod("integrations/webhook", "@s/integrations/webhook")
+-- Spy on NotifyQuestDone
+local orig_nqd = Webhook.NotifyQuestDone
+Webhook.NotifyQuestDone = function(title, npc)
+    table.insert(quest_done_notices, { title = title, npc = npc })
+    return orig_nqd(title, npc)
+end
+local Diagnostics = load_mod("remotes/diagnostics", "@s/remotes/diagnostics")
 local MemoryMatch = load_mod("features/memory_match", "@s/features/memory_match")
+local CombatMod = load_mod("tasks/main/18.combat", "@s/tasks/main/18.combat")
+local QuestsMod = load_mod("tasks/main/20.quests", "@s/tasks/main/20.quests")
+local PlantersMod = load_mod("tasks/main/22.planters", "@s/tasks/main/22.planters")
 load_mod("tasks/main/25.toys", "@s/tasks/main/25.toys")
 
 Config.GenerateDefaults({
@@ -397,11 +552,28 @@ Config.GenerateDefaults({
                     { Kind = "switch", ID = "webhook_nectars", Default = true },
                     { Kind = "switch", ID = "webhook_items", Default = true },
                     { Kind = "switch", ID = "webhook_drives", Default = true },
+                    { Kind = "switch", ID = "webhook_stickers", Default = true },
+                    { Kind = "switch", ID = "webhook_beequips", Default = true },
+                    { Kind = "switch", ID = "webhook_dappershop", Default = true },
                     { Kind = "switch", ID = "webhook_console", Default = true },
                     { Kind = "dropdown", ID = "memorymatch_bl_Basic", Default = {} },
                     { Kind = "switch", ID = "toys_enabled", Default = false },
                     { Kind = "switch", ID = "sprout_summoner", Default = false },
                     { Kind = "switch", ID = "wealth_clock", Default = false },
+                    { Kind = "switch", ID = "planters_enabled", Default = false },
+                    { Kind = "dropdown", ID = "planters_method", Default = "Manual" },
+                    { Kind = "switch", ID = "planters_manual_planter1_harvest", Default = true },
+                    { Kind = "switch", ID = "planters_manual_planter1_plant", Default = true },
+                    { Kind = "switch", ID = "planters_manual_planter1_ignore_smoking", Default = false },
+                    { Kind = "dropdown", ID = "planters_manual_planter1_planter", Default = "Plastic Planter" },
+                    { Kind = "dropdown", ID = "planters_manual_planter1_field1", Default = "Pine Tree Forest" },
+                    { Kind = "switch", ID = "planters_manual_planter1_harvest_at_percentage", Default = true },
+                    { Kind = "slider", ID = "planters_manual_planter1_harvest_at", Min = 1, Max = 100, Default = 100 },
+                    { Kind = "switch", ID = "quest_enabled", Default = false },
+                    { Kind = "dropdown", ID = "quest_claim", Default = {} },
+                    { Kind = "dropdown", ID = "quest_best_red_field", Default = "Rose Field" },
+                    { Kind = "switch", ID = "ladybug", Default = false },
+                    { Kind = "switch", ID = "snail", Default = false },
                 }
             }
         }
@@ -443,7 +615,7 @@ assert(b1 == nil and e1 == "Invalid PNG payload header", "Failed to reject non-P
 local b2, ct2, e2 = Integrations.BuildMultipartPNG('{}', "\137PNG\r\n\26\n\0\0\0\13IHDR")
 assert(b2 ~= nil and ct2:find("AtlasBoundary_", 1, true) and e2 == nil, "Failed valid PNG multipart")
 
--- Test 8: Webhook status fields use real BSS HiveBalloon.Pollen & accurate Nectar duration % (50%, NOT 1%)
+-- Test 8: Webhook status fields (22/22 incl. HiveBalloon.Pollen, 50% Nectar, Stickers, Beequips, Dapper Shop)
 local wf = Webhook.BuildStatusFields(600, 1200000)
 local wnames = {}
 for _, f in ipairs(wf) do wnames[f.name] = f.value end
@@ -451,37 +623,85 @@ assert(wnames["Balloon Pollen"] == "125k", "Expected Balloon Pollen '125k', got:
 assert(wnames["Nectars"] == "Comforting: 50%", "Expected Nectars 'Comforting: 50%', got: " .. tostring(wnames["Nectars"]))
 assert(wnames["Items"] and wnames["Items"]:find("Tickets", 1, true), "Missing Items field")
 assert(wnames["Digital Bee Drives"] and wnames["Digital Bee Drives"]:find("Red: 2", 1, true), "Missing Drives field")
+assert(wnames["Stickers"] == "Book: 2/32 | Stack: 3", "Unexpected Stickers field: " .. tostring(wnames["Stickers"]))
+assert(wnames["Beequips"] == "Stored: 2", "Unexpected Beequips field: " .. tostring(wnames["Beequips"]))
+assert(wnames["Dapper Shop"] and wnames["Dapper Shop"]:find("Samovar", 1, true), "Missing Dapper Shop field")
 assert(wnames["Console"] and wnames["Console"]:find("Farming Pine Tree", 1, true), "Missing Console field")
 
--- Test 9: Auto Toys passes (Player, obj), uses real "Sprout Summoner", skips "Red"/disabled cooldowns
+-- Test 9: Diagnostics.Run() healthy 10/10 PASS & degraded FAIL detection
+local old_debug = debug
+debug = setmetatable({
+    getupvalue = function(fn, idx)
+        if fn == mock_local_planters and idx == 1 then return mock_planters_list end
+        if fn == mock_mm_manager and idx == 2 then return mock_mm_game end
+        return nil
+    end,
+}, { __index = old_debug })
+function getconnections() return {} end
+function hookfunction() end
+function getrenv() return {} end
+function getthreadidentity() return 8 end
+function setthreadidentity() end
+
+local diag_ok = Diagnostics.Run()
+assert(diag_ok.Total == 10 and diag_ok.Passed == 10 and diag_ok.Failed == 0,
+    "Expected 10/10 PASS diagnostics, got " .. tostring(diag_ok.Passed) .. "/" .. tostring(diag_ok.Total) .. "\n" .. diag_ok.Text)
+hide_ws_folder = "FlowerZones"
+local diag_bad = Diagnostics.Run()
+hide_ws_folder = nil
+assert(diag_bad.Failed >= 1 and diag_bad.Text:find("FlowerZones", 1, true), "Diagnostics did not flag missing FlowerZones")
+
+-- Test 10: Auto Toys passes (Player, obj), uses real "Sprout Summoner", skips "Red"/disabled cooldowns
 Config.Set("toys_enabled", true, true)
 Config.Set("wealth_clock", true, true)
 Config.Set("sprout_summoner", true, true)
 toy_button_calls = {}
-assert(type(registered_tasks.toys) == "function", "Auto Toys task not registered")
 registered_tasks.toys(MockState.Context)
-local activated_sprout = false
-local activated_clock = false
+local activated_sprout, activated_clock = false, false
 for _, c in ipairs(toy_button_calls) do
-    assert(c.kind == "Toys", "Expected kind 'Toys'")
-    assert(c.player == MockPlayer, "Auto Toys did NOT pass LocalPlayer as arg #3 to Remotes.Button!")
-    assert(type(c.obj) == "table", "Auto Toys did NOT pass toy Instance as arg #4 to Remotes.Button!")
+    assert(c.kind == "Toys" and c.player == MockPlayer and type(c.obj) == "table", "Invalid Toys Button args")
     if not c.is_text and c.obj == mock_sprout_obj then activated_sprout = true end
     if not c.is_text and c.obj == mock_clock_obj then activated_clock = true end
 end
-assert(activated_sprout == true, "Auto Toys failed to activate Sprout Summoner with (Player, obj)")
-assert(activated_clock == false, "Auto Toys activated Wealth Clock despite Red/disabled cooldown")
+assert(activated_sprout and not activated_clock, "Auto Toys activation or cooldown check failed")
 
--- Test 10: MemoryMatch pair-click & non-infinite-loop check
-local old_debug = debug
-debug = setmetatable({
-    getupvalue = function(fn, idx)
-        if fn == mock_mm_manager and idx == 2 then
-            return mock_mm_game
-        end
-        return nil
-    end,
-}, { __index = old_debug })
+-- Test 11-12: Planters Engine — harvests 100% planter via PlanterModelCollect, then plants via PlayerActivesCommand
+Config.Set("planters_enabled", true, true)
+mock_planters_list = {
+    { ActorID = 77, Type = "Candy", Active = true, Collected = false, GrowthPercent = 1.0, Pos = Vector3.new(-30, 4, 220) },
+}
+planter_collect_calls = {}
+active_cmd_calls = {}
+registered_tasks.planters(MockState.Context)
+assert(planter_collect_calls[1] == 77, "Planters failed to call PlanterModelCollect(77)")
+assert(active_cmd_calls[1] == "Plastic Planter", "Planters failed to plant Plastic Planter, got: " .. tostring(active_cmd_calls[1]))
+assert(PlantersMod.PlanterDisplayToKey["The Planter Of Plenty"] == "Plenty", "Plenty key mismatch")
+
+-- Test 13-14: Quests Runner — ResolveQuestField, auto-claim via Button("NPCs", false, Player, npc) + DoDialog + NotifyQuestDone
+assert(QuestsMod.ResolveQuestField({ Type = "Farm", Color = "Red", Title = "T", Description = "D" }) == "Rose Field")
+assert(QuestsMod.IsQuestComplete({ { 1, 100 }, { 1.2, 50 } }) == true)
+assert(QuestsMod.IsQuestComplete({ { 0.5, 100 } }) == false)
+Config.Set("quest_enabled", true, true)
+Config.Set("quest_claim", { ["Black Bear"] = true }, true)
+npc_button_calls = {}
+dialog_calls = 0
+quest_done_notices = {}
+registered_tasks.quests(MockState.Context)
+assert(#npc_button_calls == 1 and npc_button_calls[1].player == MockPlayer and npc_button_calls[1].obj == mock_black_bear,
+    "Quests failed to interact with Black Bear via Remotes.Button('NPCs', false, Player, npc)")
+assert(dialog_calls == 1, "Quests failed to run DoDialog()")
+assert(#quest_done_notices == 1 and quest_done_notices[1].npc == "Black Bear", "Quests failed to fire NotifyQuestDone")
+
+-- Test 15: Combat Runner — Stump Snail training & Bug Run ready check
+assert(#CombatMod.BugRunList == 16, "Expected 16 bug run spawners")
+Config.Set("snail", true, true)
+mob_ready_map["StumpSnail"] = true
+field_set_calls = {}
+local combat_res = registered_tasks.combat(MockState.Context)
+assert(combat_res == "farm" and MockState.FieldName == "Stump Field", "Combat Stump Snail training failed")
+mob_ready_map["StumpSnail"] = false
+
+-- Test 16-17: MemoryMatch pair-click & non-infinite-loop check
 local clicks = 0
 function getconnections()
     return { { Function = function() clicks += 1; if mock_mm_game then mock_mm_game.Chances -= 1 end end } }
@@ -519,7 +739,7 @@ local mm_ok2 = MemoryMatch()
 debug = old_debug
 assert(mm_ok2 == true, "MemoryMatch failed to exit cleanly when all tiles revealed/blacklisted")
 
-print("PASS_UNITS: all 12 security, reliability, webhook, auto-toys, and memory-match unit tests passed")
+print("PASS_UNITS: all 17 security, diagnostics, webhook, auto-toys, planters, quests, combat & memory-match unit tests passed")
 '''
     )
 

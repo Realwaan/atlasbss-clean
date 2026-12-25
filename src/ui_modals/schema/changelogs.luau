@@ -1,5 +1,16 @@
 return {
 	{
+		Version = "v1.4.0 (Atlas Clean)",
+		Changes = {
+			"Added 1-click Run BSS Self-Test & Copy Diagnostics Report buttons in Settings (probes 10 live BSS subsystems read-only and logs PASS/WARN/FAIL to Console)",
+			"Added per-task circuit breaker in tasks/init.luau: isolates and pauses any broken non-core task after 3 consecutive errors instead of stalling farming",
+			"Implemented full Planters engine (Manual slots, Nectar auto-rotation, Cycles + live Planter 1-3 timers) using exact BSS PlanterTypes & PlanterModelCollect/PlayerActivesCommand bindings",
+			"Implemented Quests execution & NPC auto-claim runner (reuses features/quests.luau, supports best blue/red/white fields, Gumdrops Goo, NPC claiming + Quest Done webhooks)",
+			"Implemented Core Bug Run (Ladybug, Rhino Beetle, Spider, Mantis, Scorpion, Werewolf) & Boss combat runners (Tunnel Bear, King Beetle, Coconut Crab, Stump Snail, Mondo Chick + Stingers/Oil)",
+			"Implemented Guiding Star task respecting guidingfieldsbl, fixed upstream convert_coconut_use bug (no longer wastes Coconuts when Use Coconuts is off), fixed sprouts_amount persistence, and completed Webhook tab 22/22 (Stickers, Beequips, Dapper Shop)",
+		},
+	},
+	{
 		Version = "v1.3.3 (Atlas Clean)",
 		Changes = {
 			"Bundler now performs AST-exact stripping of all Luau type annotations (type, read, index<>, typeof, ::) and lowers const -> local for universal Roblox executor compatibility",

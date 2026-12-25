@@ -4,12 +4,17 @@
 require("@s/tasks/tabs/1.home")
 require("@s/tasks/tabs/2.farming")
 require("@s/tasks/tabs/3.combat")
+require("@s/tasks/tabs/5.planters")
 require("@s/tasks/tabs/10.config")
 
 -- main
 require("@s/tasks/main/2.menus")
 require("@s/tasks/main/13.sprouts")
 require("@s/tasks/main/15.passives")
+require("@s/tasks/main/16.guiding")
+require("@s/tasks/main/18.combat")
+require("@s/tasks/main/20.quests")
+require("@s/tasks/main/22.planters")
 require("@s/tasks/main/25.toys")
 require("@s/tasks/main/30.follow")
 require("@s/tasks/main/39.setfield")
