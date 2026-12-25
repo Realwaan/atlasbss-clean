@@ -202,6 +202,28 @@ const function Run(): DiagnosticsReport
 		add("Filesystem", "WARN", "File APIs unavailable (configs won't persist)")
 	end
 
+	-- 11. BSS HiveView anti-cheat detection (Tween / WalkSpeed risk)
+	local hive_view_active = false
+	if type(Remotes.IsHiveViewActive) == "function" then
+		const hv_ok, hv_val = pcall(Remotes.IsHiveViewActive)
+		hive_view_active = hv_ok and hv_val == true
+	else
+		const rs = Services.ReplicatedStorage
+		if rs and type(rs.FindFirstChild) == "function" then
+			const hv_ok, hv_obj = pcall(rs.FindFirstChild, rs, "HiveView")
+			hive_view_active = hv_ok and hv_obj ~= nil
+		end
+	end
+	if hive_view_active then
+		add(
+			"HiveView Anti-Cheat",
+			"WARN",
+			"ReplicatedStorage.HiveView detected — avoid Tween & Custom WalkSpeed (use walk-only A*)"
+		)
+	else
+		add("HiveView Anti-Cheat", "PASS", "ReplicatedStorage.HiveView absent (legacy movement checks)")
+	end
+
 	local passed, warned, failed = 0, 0, 0
 	const lines = { `=== {Title} BSS Self-Test ===` }
 	for _, r in results do

@@ -1,22 +1,46 @@
 const UI = require("@s/ui_schema/builder")
 const Utils = require("@s/library/utils")
+const Services = require("@s/services")
+
+const function movement_risk_confirm(): string
+	const rs = Services.ReplicatedStorage
+	local hive_view = false
+	if rs and type(rs.FindFirstChild) == "function" then
+		const ok, found = pcall(rs.FindFirstChild, rs, "HiveView")
+		hive_view = ok and found ~= nil
+	end
+	if hive_view then
+		return "WARNING: ReplicatedStorage.HiveView detected! Tween & WalkSpeed are reportedly detected on this BSS version. Click again within 4s to enable anyway."
+	end
+	return "Tween & Custom WalkSpeed may be detected after BSS updates (HiveView). Click again within 4s to enable."
+end
 
 return UI.Tab("Settings", Utils.SettingsIcon, {
 	UI.Folder("Movement", {
 		UI.Switch("Use Red Cannon", "cannon", false),
 		UI.Switch("Use Jump Shortcuts", "jump_shortcuts", false),
 		UI.Switch("Enable Tween Movement", "tween_enabled", false, {
-			Tooltip = "Tweens directly to fields, hive, toys, and NPCs instead of A* walking",
+			Tooltip = "Tweens directly to fields, hive, toys, and NPCs instead of A* walking (avoid when HiveView is active)",
+			Confirm = movement_risk_confirm,
+			ConfirmOn = "Enable",
 		}),
 		UI.Switch("Tween In-Field (Tokens)", "tween_farm", false, {
 			Indent = true,
-			Tooltip = "Also tweens to tokens and flowers while farming inside a field",
+			Tooltip = "Also tweens to tokens and flowers while farming inside a field (avoid when HiveView is active)",
+			Confirm = movement_risk_confirm,
+			ConfirmOn = "Enable",
 		}),
 		UI.Slider("Tween Speed (studs/s)", "tween_speed", 20, 150, 65, {
 			Indent = true,
 		}),
-		UI.Button("Tween To Selected Field", "tween_to_field"),
-		UI.Switch("Custom WalkSpeed", "walkspeed_enabled", false),
+		UI.Button("Tween To Selected Field", "tween_to_field", {
+			Confirm = movement_risk_confirm,
+		}),
+		UI.Switch("Custom WalkSpeed", "walkspeed_enabled", false, {
+			Tooltip = "Enforces custom Humanoid.WalkSpeed on Heartbeat (avoid when HiveView is active)",
+			Confirm = movement_risk_confirm,
+			ConfirmOn = "Enable",
+		}),
 		UI.Slider("WalkSpeed", "walkspeed_value", 16, 120, 60, {
 			Indent = true,
 		}),

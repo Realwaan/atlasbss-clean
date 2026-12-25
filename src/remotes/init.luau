@@ -179,6 +179,14 @@ const function CreateLocalFlyingEntity(
 	return SecureCall(LocalFlyingEntity, ReplicatedStorage.LocalFlyingEntity, id, pos, facing, data)
 end
 
+const function IsHiveViewActive(): boolean
+	if not ReplicatedStorage or type(ReplicatedStorage.FindFirstChild) ~= "function" then
+		return false
+	end
+	const ok, found = pcall(ReplicatedStorage.FindFirstChild, ReplicatedStorage, "HiveView")
+	return ok and found ~= nil
+end
+
 const EXPECTED_FOLDERS = { "FlowerZones", "Toys", "MonsterSpawners", "Honeycombs" }
 const EXPECTED_TOYS = { "Wealth Clock", "Sprout Summoner", "Field Booster" }
 const EXPECTED_SPAWNERS = { "Commando Chick", "CoconutCrab", "TunnelBear", "King Beetle Cave", "StumpSnail" }
@@ -237,6 +245,7 @@ return {
 
 	HealthIssues = HealthIssues,
 	CheckCompatibility = CheckCompatibility,
+	IsHiveViewActive = IsHiveViewActive,
 
 	--for rbc mobs
 	LocalAnimation = ReplicatedStorage.LocalAnimation,

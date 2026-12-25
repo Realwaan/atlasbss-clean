@@ -33,7 +33,7 @@ end
 _G.dev = true
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.4.2"
+return "Atlas Clean v1.4.3"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -19874,6 +19874,14 @@ local function CreateLocalFlyingEntity(
 	return SecureCall(LocalFlyingEntity, ReplicatedStorage.LocalFlyingEntity, id, pos, facing, data)
 end
 
+local function IsHiveViewActive()
+	if not ReplicatedStorage or type(ReplicatedStorage.FindFirstChild) ~= "function" then
+		return false
+	end
+	local ok, found = pcall(ReplicatedStorage.FindFirstChild, ReplicatedStorage, "HiveView")
+	return ok and found ~= nil
+end
+
 local EXPECTED_FOLDERS = { "FlowerZones", "Toys", "MonsterSpawners", "Honeycombs" }
 local EXPECTED_TOYS = { "Wealth Clock", "Sprout Summoner", "Field Booster" }
 local EXPECTED_SPAWNERS = { "Commando Chick", "CoconutCrab", "TunnelBear", "King Beetle Cave", "StumpSnail" }
@@ -19932,6 +19940,7 @@ return {
 
 	HealthIssues = HealthIssues,
 	CheckCompatibility = CheckCompatibility,
+	IsHiveViewActive = IsHiveViewActive,
 
 	--for rbc mobs
 	LocalAnimation = ReplicatedStorage.LocalAnimation,
@@ -20169,6 +20178,28 @@ local function Run()
 		end
 	else
 		add("Filesystem", "WARN", "File APIs unavailable (configs won't persist)")
+	end
+
+	-- 11. BSS HiveView anti-cheat detection (Tween / WalkSpeed risk)
+	local hive_view_active = false
+	if type(Remotes.IsHiveViewActive) == "function" then
+		local hv_ok, hv_val = pcall(Remotes.IsHiveViewActive)
+		hive_view_active = hv_ok and hv_val == true
+	else
+		local rs = Services.ReplicatedStorage
+		if rs and type(rs.FindFirstChild) == "function" then
+			local hv_ok, hv_obj = pcall(rs.FindFirstChild, rs, "HiveView")
+			hive_view_active = hv_ok and hv_obj ~= nil
+		end
+	end
+	if hive_view_active then
+		add(
+			"HiveView Anti-Cheat",
+			"WARN",
+			"ReplicatedStorage.HiveView detected — avoid Tween & Custom WalkSpeed (use walk-only A*)"
+		)
+	else
+		add("HiveView Anti-Cheat", "PASS", "ReplicatedStorage.HiveView absent (legacy movement checks)")
 	end
 
 	local passed, warned, failed = 0, 0, 0
@@ -27808,6 +27839,14 @@ end
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
 	{
+		Version = "v1.4.3 (Atlas Clean)",
+		Changes = {
+			"Added automatic ReplicatedStorage.HiveView anti-cheat detection (Remotes.IsHiveViewActive) with startup Console warning and toast if Tween/WalkSpeed is enabled on a HiveView BSS server",
+			"Added Self-Test Probe #11 (HiveView Anti-Cheat) in Settings -> Run BSS Self-Test",
+			"Added double-click Confirm guardrails (4s window) to Enable Tween Movement, Tween In-Field (Tokens), Tween To Selected Field, and Custom WalkSpeed (disabling remains 1-click)",
+		},
+	},
+	{
 		Version = "v1.4.2 (Atlas Clean)",
 		Changes = {
 			"Made all Movement controls always visible in Settings -> Movement (no hidden ShowIf sliders): Enable Tween Movement, Tween In-Field (Tokens), Tween Speed slider, 1-click Tween To Selected Field button, Custom WalkSpeed, and WalkSpeed slider",
@@ -29678,23 +29717,47 @@ end
 __ATLAS_MODS["@s/ui_schema/9.settings"] = function()
 local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
 local Utils = __ATLAS_REQUIRE("@s/library/utils")
+local Services = __ATLAS_REQUIRE("@s/services")
+
+local function movement_risk_confirm()
+	local rs = Services.ReplicatedStorage
+	local hive_view = false
+	if rs and type(rs.FindFirstChild) == "function" then
+		local ok, found = pcall(rs.FindFirstChild, rs, "HiveView")
+		hive_view = ok and found ~= nil
+	end
+	if hive_view then
+		return "WARNING: ReplicatedStorage.HiveView detected! Tween & WalkSpeed are reportedly detected on this BSS version. Click again within 4s to enable anyway."
+	end
+	return "Tween & Custom WalkSpeed may be detected after BSS updates (HiveView). Click again within 4s to enable."
+end
 
 return UI.Tab("Settings", Utils.SettingsIcon, {
 	UI.Folder("Movement", {
 		UI.Switch("Use Red Cannon", "cannon", false),
 		UI.Switch("Use Jump Shortcuts", "jump_shortcuts", false),
 		UI.Switch("Enable Tween Movement", "tween_enabled", false, {
-			Tooltip = "Tweens directly to fields, hive, toys, and NPCs instead of A* walking",
+			Tooltip = "Tweens directly to fields, hive, toys, and NPCs instead of A* walking (avoid when HiveView is active)",
+			Confirm = movement_risk_confirm,
+			ConfirmOn = "Enable",
 		}),
 		UI.Switch("Tween In-Field (Tokens)", "tween_farm", false, {
 			Indent = true,
-			Tooltip = "Also tweens to tokens and flowers while farming inside a field",
+			Tooltip = "Also tweens to tokens and flowers while farming inside a field (avoid when HiveView is active)",
+			Confirm = movement_risk_confirm,
+			ConfirmOn = "Enable",
 		}),
 		UI.Slider("Tween Speed (studs/s)", "tween_speed", 20, 150, 65, {
 			Indent = true,
 		}),
-		UI.Button("Tween To Selected Field", "tween_to_field"),
-		UI.Switch("Custom WalkSpeed", "walkspeed_enabled", false),
+		UI.Button("Tween To Selected Field", "tween_to_field", {
+			Confirm = movement_risk_confirm,
+		}),
+		UI.Switch("Custom WalkSpeed", "walkspeed_enabled", false, {
+			Tooltip = "Enforces custom Humanoid.WalkSpeed on Heartbeat (avoid when HiveView is active)",
+			Confirm = movement_risk_confirm,
+			ConfirmOn = "Enable",
+		}),
 		UI.Slider("WalkSpeed", "walkspeed_value", 16, 120, 60, {
 			Indent = true,
 		}),
@@ -30995,6 +31058,23 @@ local init_ok, init_err = pcall(function()
 					{ Type = "warning" }
 				)
 			end
+		end
+	end
+
+	-- Warn immediately if BSS HiveView anti-cheat update is live
+	if type(Remotes.IsHiveViewActive) == "function" and Remotes.IsHiveViewActive() then
+		local hv_msg = "ReplicatedStorage.HiveView detected — Tween & WalkSpeed are reportedly detected; prefer walk-only A*"
+		warn(`[Atlas Clean] {hv_msg}`)
+		if State.Console then
+			State.Console.Warn(`Anti-Cheat: {hv_msg}`)
+		end
+		local vals = Config.Values
+		if State.Notify and (vals["tween_enabled"] == true or vals["tween_farm"] == true or vals["walkspeed_enabled"] == true) then
+			State.Notify(
+				"BSS HiveView Warning",
+				"Tween or WalkSpeed is ON while HiveView is active — disable in Settings -> Movement to stay walk-only safe",
+				{ Type = "warning" }
+			)
 		end
 	end
 

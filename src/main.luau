@@ -60,6 +60,23 @@ const init_ok, init_err = pcall(function()
 		end
 	end
 
+	-- Warn immediately if BSS HiveView anti-cheat update is live
+	if type(Remotes.IsHiveViewActive) == "function" and Remotes.IsHiveViewActive() then
+		const hv_msg = "ReplicatedStorage.HiveView detected — Tween & WalkSpeed are reportedly detected; prefer walk-only A*"
+		warn(`[Atlas Clean] {hv_msg}`)
+		if State.Console then
+			State.Console.Warn(`Anti-Cheat: {hv_msg}`)
+		end
+		const vals = Config.Values
+		if State.Notify and (vals["tween_enabled"] == true or vals["tween_farm"] == true or vals["walkspeed_enabled"] == true) then
+			State.Notify(
+				"BSS HiveView Warning",
+				"Tween or WalkSpeed is ON while HiveView is active — disable in Settings -> Movement to stay walk-only safe",
+				{ Type = "warning" }
+			)
+		end
+	end
+
 	const ClaimHive = require("@s/checks/hive")
 	ClaimHive()
 

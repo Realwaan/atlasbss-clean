@@ -1,5 +1,13 @@
 return {
 	{
+		Version = "v1.4.3 (Atlas Clean)",
+		Changes = {
+			"Added automatic ReplicatedStorage.HiveView anti-cheat detection (Remotes.IsHiveViewActive) with startup Console warning and toast if Tween/WalkSpeed is enabled on a HiveView BSS server",
+			"Added Self-Test Probe #11 (HiveView Anti-Cheat) in Settings -> Run BSS Self-Test",
+			"Added double-click Confirm guardrails (4s window) to Enable Tween Movement, Tween In-Field (Tokens), Tween To Selected Field, and Custom WalkSpeed (disabling remains 1-click)",
+		},
+	},
+	{
 		Version = "v1.4.2 (Atlas Clean)",
 		Changes = {
 			"Made all Movement controls always visible in Settings -> Movement (no hidden ShowIf sliders): Enable Tween Movement, Tween In-Field (Tokens), Tween Speed slider, 1-click Tween To Selected Field button, Custom WalkSpeed, and WalkSpeed slider",

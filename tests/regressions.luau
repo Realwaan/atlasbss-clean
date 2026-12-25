@@ -448,4 +448,29 @@ check("Mock Heartbeat checks WalkSpeed update and restoration", function()
 	settings.RestoreVisuals()
 end)
 
+check("HiveView anti-cheat guardrail warns on Tween & WalkSpeed Confirm prompts", function()
+	local services = MODS["@s/services"]
+	local has_hv = false
+	local old_find = services.ReplicatedStorage.FindFirstChild
+	services.ReplicatedStorage.FindFirstChild = function(_, name)
+		if name == "HiveView" and has_hv then return { Name = "HiveView" } end
+		return if old_find then old_find(services.ReplicatedStorage, name) else nil
+	end
+	local schema = load_mod("ui_schema/9.settings", "@s/ui_schema/9.settings")
+	local movement_folder = schema.Children[1]
+	local guarded = {}
+	for _, item in movement_folder.Children do
+		if item.ID == "tween_enabled" or item.ID == "tween_farm" or item.ID == "tween_to_field" or item.ID == "walkspeed_enabled" then
+			assert(item.Options and type(item.Options.Confirm) == "function", "Missing Confirm guard on " .. item.ID)
+			guarded[item.ID] = item.Options.Confirm
+		end
+	end
+	assert(guarded.tween_enabled and guarded.tween_farm and guarded.tween_to_field and guarded.walkspeed_enabled)
+	has_hv = false
+	assert(not guarded.tween_enabled():find("WARNING: ReplicatedStorage.HiveView", 1, true))
+	has_hv = true
+	assert(guarded.tween_enabled():find("WARNING: ReplicatedStorage.HiveView", 1, true))
+	services.ReplicatedStorage.FindFirstChild = old_find
+end)
+
 print("PASS_UNITS: original suite and regression checks passed")

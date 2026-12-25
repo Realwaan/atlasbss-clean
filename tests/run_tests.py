@@ -691,8 +691,13 @@ function getthreadidentity() return 8 end
 function setthreadidentity() end
 
 local diag_ok = Diagnostics.Run()
-assert(diag_ok.Total == 10 and diag_ok.Passed == 10 and diag_ok.Failed == 0,
-    "Expected 10/10 PASS diagnostics, got " .. tostring(diag_ok.Passed) .. "/" .. tostring(diag_ok.Total) .. "\n" .. diag_ok.Text)
+assert(diag_ok.Total == 11 and diag_ok.Passed == 11 and diag_ok.Failed == 0,
+    "Expected 11/11 PASS diagnostics, got " .. tostring(diag_ok.Passed) .. "/" .. tostring(diag_ok.Total) .. "\n" .. diag_ok.Text)
+MOCK_REMOTES.IsHiveViewActive = function() return true end
+local diag_hv = Diagnostics.Run()
+MOCK_REMOTES.IsHiveViewActive = nil
+assert(diag_hv.Total == 11 and diag_hv.Warned >= 1 and diag_hv.Text:find("HiveView Anti-Cheat", 1, true),
+    "Diagnostics did not warn when HiveView is active")
 hide_ws_folder = "FlowerZones"
 local diag_bad = Diagnostics.Run()
 hide_ws_folder = nil
