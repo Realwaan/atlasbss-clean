@@ -6,6 +6,7 @@ const State = require("@s/state")
 const Integrations = require("@s/integrations")
 const IsValidDiscordWebhook = Integrations.IsValidDiscordWebhook
 const Webhook = require("@s/integrations/webhook")
+const Dashboard = require("@s/integrations/dashboard")
 
 OnChange("webhook", function(value)
 	if State.Console and type(value) == "boolean" then
@@ -54,6 +55,25 @@ OnChange("webhook_graph_test", function()
 		notify("Graph Webhook", "Discord accepted the test message. Graph relay untested.", { Type = "success" })
 	else
 		notify("Graph Webhook", err or "Failed to send test message", { Type = "error" })
+	end
+end)
+
+OnChange("dashboard", function(value)
+	const enabled = value == true
+	if enabled then
+		const key = StateConfig.dashboard_key
+		if type(key) ~= "string" or key == "" then
+			if State.Notify then
+				State.Notify("Dashboard", "Enter an API Key before enabling Dashboard sync", { Type = "warning" })
+			end
+		end
+	end
+	Dashboard.SetEnabled(enabled)
+end)
+
+OnChange("dashboard_key", function(value)
+	if StateConfig.dashboard == true and type(value) == "string" and value ~= "" then
+		Dashboard.SetEnabled(true)
 	end
 end)
 

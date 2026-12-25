@@ -600,4 +600,44 @@ check("Milestone C: Stickers safety, Beequips real potential/wax, Hive RJ/Mutati
 	assert(not ok_imp)
 end)
 
+check("Milestone D: RBC drafting/presets/Cog Amulet and Dashboard telemetry circuit breaker", function()
+	local rbc = load_mod("features/rbc", "@s/features/rbc")
+	rbc.ApplyPreset("Blue")
+	assert(Config.Values.rbc_best_blue_field == "Pine Tree Forest" and Config.Values.rbc_blue_mask == "Diamond Mask")
+
+	Config.Set("rbc_reroll_bees", true, true)
+	Config.Set("rbc_reroll_bees_max", 2, true)
+	local b_idx, b_reroll = rbc.PickBestBeeIndex({ { Type = "Basic" }, { Type = "Cool" } }, 0)
+	assert(b_idx == nil and b_reroll == true)
+	local b_idx2, b_reroll2 = rbc.PickBestBeeIndex({ { Type = "Basic" }, { Type = "Digital" } }, 0)
+	assert(b_idx2 == 2 and b_reroll2 == false)
+
+	Config.Set("rbc_preset", "Red", true)
+	Config.Set("rbc_highest_cog", true, true)
+	Config.Set("rbc_cog_convert", false, true)
+	Config.Set("rbc_cog_max_round", 9, true)
+	local q_idx, q_reroll = rbc.PickBestQuestIndex({
+		{ Color = "Blue", Cogs = 20, HasConvert = true },
+		{ Color = "Red", Cogs = 15, HasConvert = false },
+	}, 5)
+	assert(q_idx == 2 and q_reroll == false)
+
+	Config.Set("rbc_cog_upgrades", true, true)
+	assert(rbc.PickUpgradeIndex({ { "Firewall", 5 }, { "Cog Boost", 8 } }, 10) == 2)
+
+	local amulets = load_mod("features/amulets", "@s/features/amulets")
+	Config.Set("amulet_cog_old", true, true)
+	assert(not amulets.EvaluateOffer("cog", { Type = "Supreme Cog Amulet", Stats = { Pollen = 10 } }))
+
+	local dash = load_mod("integrations/dashboard", "@s/integrations/dashboard")
+	Config.Set("dashboard", true, true)
+	Config.Set("dashboard_key", "TEST_KEY", true)
+	response = { Success = false, StatusCode = 503 }
+	assert(not dash.SendTelemetry())
+	assert(not dash.SendTelemetry())
+	assert(not dash.SendTelemetry())
+	assert(Config.Values.dashboard == false, "Dashboard circuit breaker did not pause after 3 failures")
+	response = { Success = true, StatusCode = 204 }
+end)
+
 print("PASS_UNITS: original suite and regression checks passed")

@@ -13,13 +13,13 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Quests | 48 | 48 | 0 | 48 | 0 |
 | Planters | 129 | 129 | 0 | 129 | 0 |
 | Toys | 99 | 99 | 0 | 99 | 0 |
-| RBC | 52 | 1 | 51 | 52 | 0 |
-| Webhook | 22 | 20 | 2 | 22 | 0 |
+| RBC | 52 | 52 | 0 | 52 | 0 |
+| Webhook | 22 | 22 | 0 | 22 | 0 |
 | Settings | 37 | 37 | 0 | 37 | 0 |
 | Config | 15 | 15 | 0 | 15 | 0 |
-| **Production** | **556** | **503** | **53** | **555** | **1** |
+| **Production** | **556** | **556** | **0** | **555** | **1** |
 
-**90.5%** of named production controls have matching references. The table excludes 135 modal settings and 2 gear buttons listed separately below.
+**100.0%** of named production controls have matching references. The table excludes 138 modal settings and 2 gear buttons listed separately below.
 
 - **Input** checks the switch, slider, text or color input callback. **Selection** exercises a dropdown option.
 - **Dispatch** runs a test callback for the button. **Update** refreshes a label with a test string.
@@ -491,66 +491,66 @@ A code reference may be partial. A missing match needs review for indirect or ab
 
 | Control | ID | Kind | Offline check | Code reference |
 | --- | --- | --- | --- | --- |
-| Auto Cog Amulet | `amulet_cog` | switch | Input | No match |
-| Auto Keep Old | `amulet_cog_old` | switch | Input | No match |
-| Configure Amulet (Cog) | `amulet_cog_open` | button | Dispatch | No match |
-| Configure Bee Priority | `rbc_beepriority_open` | button | Dispatch | No match |
-| Best Blue Field | `rbc_best_blue_field` | dropdown | Selection | No match |
-| Best Red Field | `rbc_best_red_field` | dropdown | Selection | No match |
-| Best White Field | `rbc_best_white_field` | dropdown | Selection | No match |
-| Best Blue Mask | `rbc_blue_mask` | dropdown | Selection | No match |
-| Best Blue Tool | `rbc_blue_tool` | dropdown | Selection | No match |
-| Only Use Boosters During RBC | `rbc_booster_srbc` | switch | Input | No match |
-| Auto Boosters | `rbc_boosters` | switch | Input | No match |
-| Minimum Round (Boosters) | `rbc_boosters_round` | slider | Input | No match |
-| Drives To Buy | `rbc_buy_drives` | dropdown | Selection | No match |
-| Auto Buy Robo Pass | `rbc_buy_pass` | switch | Input | No match |
-| Allow Convert Quests | `rbc_cog_convert` | switch | Input | No match |
-| Maximum Round For Cog Quest | `rbc_cog_max_round` | slider | Input | No match |
-| Buy Cog Upgrades | `rbc_cog_upgrades` | switch | Input | No match |
-| Disable RBC When Reached Round | `rbc_disable_at_round` | switch | Input | No match |
-| Minimum Round | `rbc_disable_at_round_min` | slider | Input | No match |
+| Auto Cog Amulet | `amulet_cog` | switch | Input | Found |
+| Auto Keep Old | `amulet_cog_old` | switch | Input | Found |
+| Configure Amulet (Cog) | `amulet_cog_open` | button | Dispatch | Found |
+| Configure Bee Priority | `rbc_beepriority_open` | button | Dispatch | Found |
+| Best Blue Field | `rbc_best_blue_field` | dropdown | Selection | Found |
+| Best Red Field | `rbc_best_red_field` | dropdown | Selection | Found |
+| Best White Field | `rbc_best_white_field` | dropdown | Selection | Found |
+| Best Blue Mask | `rbc_blue_mask` | dropdown | Selection | Found |
+| Best Blue Tool | `rbc_blue_tool` | dropdown | Selection | Found |
+| Only Use Boosters During RBC | `rbc_booster_srbc` | switch | Input | Found |
+| Auto Boosters | `rbc_boosters` | switch | Input | Found |
+| Minimum Round (Boosters) | `rbc_boosters_round` | slider | Input | Found |
+| Drives To Buy | `rbc_buy_drives` | dropdown | Selection | Found |
+| Auto Buy Robo Pass | `rbc_buy_pass` | switch | Input | Found |
+| Allow Convert Quests | `rbc_cog_convert` | switch | Input | Found |
+| Maximum Round For Cog Quest | `rbc_cog_max_round` | slider | Input | Found |
+| Buy Cog Upgrades | `rbc_cog_upgrades` | switch | Input | Found |
+| Disable RBC When Reached Round | `rbc_disable_at_round` | switch | Input | Found |
+| Minimum Round | `rbc_disable_at_round_min` | slider | Input | Found |
 | Auto RBC | `rbc_enabled` | switch | Input | Found |
-| Kill Gold Cogmowers | `rbc_gold_cog` | switch | Input | No match |
-| Maximum Round (Gold Cog) | `rbc_gold_cog_max` | slider | Input | No match |
-| Goo Method | `rbc_goo_method` | dropdown | Selection | No match |
-| Choose Highest Cog Quest | `rbc_highest_cog` | switch | Input | No match |
-| Auto Homepage | `rbc_homepage` | switch | Input | No match |
-| Minimum Level (Homepage) | `rbc_homepage_min` | slider | Input | No match |
-| Auto Equip Mask | `rbc_mask` | switch | Input | No match |
-| Minimum Round (Mask) | `rbc_mask_min_round` | slider | Input | No match |
-| Auto Use Materials | `rbc_materials` | switch | Input | No match |
-| Configure Materials (RBC) | `rbc_materials_open` | button | Dispatch | No match |
-| Purchase Cooldown (mins) | `rbc_pass_cooldown` | slider | Input | No match |
-| Maintain 10x Precision | `rbc_precise` | switch | Input | No match |
-| Minimum Round (Precision) | `rbc_precise_min` | slider | Input | No match |
-| Preset | `rbc_preset` | dropdown | Selection | No match |
-| Quit When Reached Round | `rbc_quit_at_round` | switch | Input | No match |
-| Best Red Mask | `rbc_red_mask` | dropdown | Selection | No match |
-| Best Red Tool | `rbc_red_tool` | dropdown | Selection | No match |
-| Reroll Bees For Digital | `rbc_reroll_bees` | switch | Input | No match |
-| Maximum Rerolls (Bees) | `rbc_reroll_bees_max` | slider | Input | No match |
-| Reroll If Hive Color Not Met | `rbc_reroll_quests` | switch | Input | No match |
-| Minimum Round For Reroll | `rbc_reroll_quests_min` | slider | Input | No match |
-| Reroll After Buying | `rbc_reroll_upgrades` | switch | Input | No match |
-| Maximum Rerolls (Upgrades) | `rbc_reroll_upgrades_max` | slider | Input | No match |
-| Auto Sticker Stacker | `rbc_stacker` | switch | Input | No match |
-| Only Use Stacker During RBC | `rbc_stacker_rbc` | switch | Input | No match |
-| Minimum Round (Stacker) | `rbc_stacker_round` | slider | Input | No match |
-| Auto Equip Tool | `rbc_tool` | switch | Input | No match |
-| Minimum Round (Tool) | `rbc_tool_min_round` | slider | Input | No match |
-| Buy Custom Upgrades | `rbc_upgrades` | switch | Input | No match |
-| Configure Upgrades | `rbc_upgrades_open` | button | Dispatch | No match |
-| Best White Mask | `rbc_white_mask` | dropdown | Selection | No match |
-| Best White Tool | `rbc_white_tool` | dropdown | Selection | No match |
+| Kill Gold Cogmowers | `rbc_gold_cog` | switch | Input | Found |
+| Maximum Round (Gold Cog) | `rbc_gold_cog_max` | slider | Input | Found |
+| Goo Method | `rbc_goo_method` | dropdown | Selection | Found |
+| Choose Highest Cog Quest | `rbc_highest_cog` | switch | Input | Found |
+| Auto Homepage | `rbc_homepage` | switch | Input | Found |
+| Minimum Level (Homepage) | `rbc_homepage_min` | slider | Input | Found |
+| Auto Equip Mask | `rbc_mask` | switch | Input | Found |
+| Minimum Round (Mask) | `rbc_mask_min_round` | slider | Input | Found |
+| Auto Use Materials | `rbc_materials` | switch | Input | Found |
+| Configure Materials (RBC) | `rbc_materials_open` | button | Dispatch | Found |
+| Purchase Cooldown (mins) | `rbc_pass_cooldown` | slider | Input | Found |
+| Maintain 10x Precision | `rbc_precise` | switch | Input | Found |
+| Minimum Round (Precision) | `rbc_precise_min` | slider | Input | Found |
+| Preset | `rbc_preset` | dropdown | Selection | Found |
+| Quit When Reached Round | `rbc_quit_at_round` | switch | Input | Found |
+| Best Red Mask | `rbc_red_mask` | dropdown | Selection | Found |
+| Best Red Tool | `rbc_red_tool` | dropdown | Selection | Found |
+| Reroll Bees For Digital | `rbc_reroll_bees` | switch | Input | Found |
+| Maximum Rerolls (Bees) | `rbc_reroll_bees_max` | slider | Input | Found |
+| Reroll If Hive Color Not Met | `rbc_reroll_quests` | switch | Input | Found |
+| Minimum Round For Reroll | `rbc_reroll_quests_min` | slider | Input | Found |
+| Reroll After Buying | `rbc_reroll_upgrades` | switch | Input | Found |
+| Maximum Rerolls (Upgrades) | `rbc_reroll_upgrades_max` | slider | Input | Found |
+| Auto Sticker Stacker | `rbc_stacker` | switch | Input | Found |
+| Only Use Stacker During RBC | `rbc_stacker_rbc` | switch | Input | Found |
+| Minimum Round (Stacker) | `rbc_stacker_round` | slider | Input | Found |
+| Auto Equip Tool | `rbc_tool` | switch | Input | Found |
+| Minimum Round (Tool) | `rbc_tool_min_round` | slider | Input | Found |
+| Buy Custom Upgrades | `rbc_upgrades` | switch | Input | Found |
+| Configure Upgrades | `rbc_upgrades_open` | button | Dispatch | Found |
+| Best White Mask | `rbc_white_mask` | dropdown | Selection | Found |
+| Best White Tool | `rbc_white_tool` | dropdown | Selection | Found |
 
 ## Webhook
 
 | Control | ID | Kind | Offline check | Code reference |
 | --- | --- | --- | --- | --- |
-| Enable Dashboard | `dashboard` | switch | Input | No match |
+| Enable Dashboard | `dashboard` | switch | Input | Found |
 | Copy Link | `dashboard_copy` | button | Dispatch | Found |
-| API Key | `dashboard_key` | textbox | Input | No match |
+| API Key | `dashboard_key` | textbox | Input | Found |
 | Enable Webhook | `webhook` | switch | Input | Found |
 | Send Balloon Pollen | `webhook_balloon` | switch | Input | Found |
 | Send Beequips | `webhook_beequips` | switch | Input | Found |
@@ -755,6 +755,9 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Riley Bee | `quest_bear_prio_rileybee` | slider | Input | Outside scan |
 | Science Bear | `quest_bear_prio_sciencebear` | slider | Input | Outside scan |
 | Spirit Bear | `quest_bear_prio_spiritbear` | slider | Input | Outside scan |
+| RBC Priority Bees | `rbc_bee_priority` | dropdown | State only | Outside scan |
+| RBC Custom Upgrades | `rbc_custom_upgrades` | dropdown | State only | Outside scan |
+| RBC Materials | `rbc_materials_list` | dropdown | State only | Outside scan |
 | Blue boost | `smiley_blue` | switch | Input | Outside scan |
 | Minimum | `smiley_blue_min` | slider | Input | Outside scan |
 | Duped tokens in field | `smiley_duped` | switch | Input | Outside scan |

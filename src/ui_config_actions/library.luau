@@ -178,4 +178,20 @@ return function(library: Types.UI)
 	OnChange("hive_mutations_open", function()
 		Modals.Mutations(library)
 	end)
+
+	OnChange("rbc_beepriority_open", function()
+		Modals.RBC(library, "bees")
+	end)
+
+	OnChange("rbc_upgrades_open", function()
+		Modals.RBC(library, "upgrades")
+	end)
+
+	OnChange("rbc_materials_open", function()
+		Modals.RBC(library, "materials")
+	end)
+
+	OnChange("amulet_cog_open", function()
+		Modals.Amulet(library, "cog")
+	end)
 end

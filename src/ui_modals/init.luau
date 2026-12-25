@@ -14,6 +14,7 @@ return {
 	Beequips = require("@s/ui_modals/beequips"),
 	HiveSlot = require("@s/ui_modals/hive_slot"),
 	Mutations = require("@s/ui_modals/mutations"),
+	RBC = require("@s/ui_modals/rbc"),
 
 	Schemas = {
 		require("@s/ui_modals/schema/duped_tokens"),
@@ -27,5 +28,6 @@ return {
 		require("@s/ui_modals/schema/amulet"),
 		require("@s/ui_modals/schema/beequips"),
 		require("@s/ui_modals/schema/hive"),
+		require("@s/ui_modals/schema/rbc"),
 	},
 }

@@ -1,0 +1,329 @@
+const Config = require("@s/core/config")
+const StateConfig = Config.Values
+const State = require("@s/state")
+const Remotes = require("@s/remotes")
+const Field = require("@s/movement/field")
+const Shops = require("@s/movement/shops")
+const Move = require("@s/movement").Move
+const Equip = require("@s/features/equipment").Equip
+const Stickers = require("@s/features/stickers")
+
+const PRESET_DEFAULTS: { [string]: { BlueField: string, RedField: string, WhiteField: string, Mask: string, Tool: string } } = {
+	Blue = {
+		BlueField = "Pine Tree Forest",
+		RedField = "Rose Field",
+		WhiteField = "Spider Field",
+		Mask = "Diamond Mask",
+		Tool = "Tide Popper",
+	},
+	Red = {
+		BlueField = "Pine Tree Forest",
+		RedField = "Pepper Patch",
+		WhiteField = "Spider Field",
+		Mask = "Demon Mask",
+		Tool = "Dark Scythe",
+	},
+	White = {
+		BlueField = "Pine Tree Forest",
+		RedField = "Rose Field",
+		WhiteField = "Spider Field",
+		Mask = "Gummy Mask",
+		Tool = "Gummyballer",
+	},
+}
+
+const DRIVE_KEY_MAP: { [string]: string } = {
+	Blue = "BlueDrive",
+	Red = "RedDrive",
+	White = "WhiteDrive",
+	Glitched = "GlitchedDrive",
+}
+
+const COLOR_DEFAULT_FIELDS: { [string]: string } = {
+	Blue = "Pine Tree Forest",
+	Red = "Pepper Patch",
+	White = "Spider Field",
+}
+
+local last_pass_buy = 0
+
+const function ApplyPreset(preset_name: string)
+	const spec = PRESET_DEFAULTS[preset_name]
+	if not spec then
+		return
+	end
+	Config.Set("rbc_best_blue_field", spec.BlueField, true)
+	Config.Set("rbc_best_red_field", spec.RedField, true)
+	Config.Set("rbc_best_white_field", spec.WhiteField, true)
+	if preset_name == "Blue" then
+		Config.Set("rbc_blue_mask", spec.Mask, true)
+		Config.Set("rbc_blue_tool", spec.Tool, true)
+	elseif preset_name == "Red" then
+		Config.Set("rbc_red_mask", spec.Mask, true)
+		Config.Set("rbc_red_tool", spec.Tool, true)
+	elseif preset_name == "White" then
+		Config.Set("rbc_white_mask", spec.Mask, true)
+		Config.Set("rbc_white_tool", spec.Tool, true)
+	end
+end
+
+const function GetActiveChallenge(cache: any): any
+	if type(cache) ~= "table" or type(cache.RoboChallenges) ~= "table" then
+		return nil
+	end
+	return cache.RoboChallenges.ActiveChallenge
+end
+
+const function PickBestBeeIndex(options: { any }, rerolls_used: number): (number?, boolean)
+	if type(options) ~= "table" or #options == 0 then
+		return nil, false
+	end
+	const prio_map = StateConfig["rbc_bee_priority"]
+	const want_digital = StateConfig["rbc_reroll_bees"] == true
+	const max_rerolls = if type(StateConfig["rbc_reroll_bees_max"]) == "number" then StateConfig["rbc_reroll_bees_max"] else 2
+
+	local has_digital = false
+	local best_idx = 1
+	local best_score = -math.huge
+
+	for i, opt in options do
+		const name = if type(opt) == "table" then tostring(opt.Type or opt.Bee or opt.Name or "") else tostring(opt)
+		if name == "Digital" then
+			has_digital = true
+		end
+		local score = 10
+		if type(prio_map) == "table" and prio_map[name] == true then
+			score += 100
+		end
+		if name == "Digital" then
+			score += 250
+		elseif name == "Precise" or name == "Spicy" or name == "Buoyant" or name == "Tadpole" or name == "Vector" or name == "Fuzzy" then
+			score += 60
+		elseif name == "Music" or name == "Baby" or name == "Bear" or name == "Tabby" or name == "Vicious" then
+			score += 45
+		end
+		if score > best_score then
+			best_score = score
+			best_idx = i
+		end
+	end
+
+	if want_digital and not has_digital and rerolls_used < max_rerolls then
+		return nil, true
+	end
+	return best_idx, false
+end
+
+const function PickBestQuestIndex(options: { any }, round: number): (number?, boolean)
+	if type(options) ~= "table" or #options == 0 then
+		return nil, false
+	end
+	const preset = if type(StateConfig["rbc_preset"]) == "string" then StateConfig["rbc_preset"] else "Red"
+	const highest_cog = StateConfig["rbc_highest_cog"] == true
+	const allow_convert = StateConfig["rbc_cog_convert"] == true
+	const cog_max_round = if type(StateConfig["rbc_cog_max_round"]) == "number" then StateConfig["rbc_cog_max_round"] else 9
+	const reroll_color = StateConfig["rbc_reroll_quests"] == true
+	const reroll_min = if type(StateConfig["rbc_reroll_quests_min"]) == "number" then StateConfig["rbc_reroll_quests_min"] else 10
+
+	local best_idx = 1
+	local best_score = -math.huge
+	local matched_hive_color = false
+
+	for i, q in options do
+		local score = 0
+		const color = if type(q) == "table" and type(q.Color) == "string" then q.Color else ""
+		const cogs = if type(q) == "table" and type(q.Cogs) == "number" then q.Cogs else 10
+		const is_convert = type(q) == "table" and q.HasConvert == true
+
+		if color == preset then
+			score += 100
+			matched_hive_color = true
+		end
+		if highest_cog and round <= cog_max_round then
+			if not is_convert or allow_convert then
+				score += cogs * 5
+			else
+				score -= 80
+			end
+		elseif is_convert and not allow_convert then
+			score -= 60
+		end
+		if score > best_score then
+			best_score = score
+			best_idx = i
+		end
+	end
+
+	if reroll_color and round >= reroll_min and not matched_hive_color then
+		return nil, true
+	end
+	return best_idx, false
+end
+
+const function PickUpgradeIndex(options: { any }, cogs: number): number?
+	if type(options) ~= "table" or #options == 0 then
+		return nil
+	end
+	const buy_cog = StateConfig["rbc_cog_upgrades"] == true
+	const buy_custom = StateConfig["rbc_upgrades"] == true
+	const custom_map = StateConfig["rbc_custom_upgrades"]
+
+	for i, upg in options do
+		if type(upg) ~= "table" then
+			continue
+		end
+		const name = tostring(upg[1] or upg.Name or "")
+		const cost = if type(upg[2]) == "number" then upg[2] elseif type(upg.Cost) == "number" then upg.Cost else 999
+		if cost > cogs then
+			continue
+		end
+		if buy_cog and string.find(string.lower(name), "cog", 1, true) then
+			return i
+		end
+		if buy_custom and type(custom_map) == "table" and custom_map[name] == true then
+			return i
+		end
+	end
+	return nil
+end
+
+const function ResolveRBCField(color: string?): string
+	const c = color or (if type(StateConfig["rbc_preset"]) == "string" then StateConfig["rbc_preset"] else "Red")
+	local chosen: any = nil
+	if c == "Blue" then
+		chosen = StateConfig["rbc_best_blue_field"]
+	elseif c == "Red" then
+		chosen = StateConfig["rbc_best_red_field"]
+	elseif c == "White" then
+		chosen = StateConfig["rbc_best_white_field"]
+	end
+	if type(chosen) == "string" and chosen ~= "None" and Field.FieldNames[chosen] then
+		return chosen
+	end
+	return COLOR_DEFAULT_FIELDS[c] or "Rose Field"
+end
+
+const function ApplyRoundEquipment(round: number, color: string?)
+	const c = color or (if type(StateConfig["rbc_preset"]) == "string" then StateConfig["rbc_preset"] else "Red")
+	if StateConfig["rbc_mask"] == true then
+		const min_r = if type(StateConfig["rbc_mask_min_round"]) == "number" then StateConfig["rbc_mask_min_round"] else 5
+		if round >= min_r then
+			const mask = if c == "Blue"
+				then StateConfig["rbc_blue_mask"]
+				elseif c == "Red" then StateConfig["rbc_red_mask"]
+				else StateConfig["rbc_white_mask"]
+			if type(mask) == "string" then
+				pcall(Equip, mask)
+			end
+		end
+	end
+	if StateConfig["rbc_tool"] == true then
+		const min_r = if type(StateConfig["rbc_tool_min_round"]) == "number" then StateConfig["rbc_tool_min_round"] else 4
+		if round >= min_r then
+			const tool = if c == "Blue"
+				then StateConfig["rbc_blue_tool"]
+				elseif c == "Red" then StateConfig["rbc_red_tool"]
+				else StateConfig["rbc_white_tool"]
+			if type(tool) == "string" then
+				pcall(Equip, tool)
+			end
+		end
+	end
+end
+
+const function TryBuyDrivesAndPass(cache: any): boolean
+	const eggs = if type(cache) == "table" and type(cache.Eggs) == "table" then cache.Eggs else {}
+	const now = os.clock()
+
+	if StateConfig["rbc_buy_pass"] == true and (eggs.RoboPass or 0) <= 0 then
+		const cd_mins = if type(StateConfig["rbc_pass_cooldown"]) == "number" then StateConfig["rbc_pass_cooldown"] else 0
+		if (now - last_pass_buy) >= (cd_mins * 60) then
+			last_pass_buy = now
+			if Move(Shops.DigitalBeeShop, "Buy Robo Pass") then
+				pcall(Remotes.Event.ItemPackageEvent, "Purchase", { Category = "Eggs", Type = "RoboPass", Amount = 1 })
+				task.wait(0.4)
+				return true
+			end
+		end
+	end
+
+	const buy_drives = StateConfig["rbc_buy_drives"]
+	if type(buy_drives) == "table" and next(buy_drives) then
+		for color_name, enabled in buy_drives do
+			if enabled == true then
+				const dkey = DRIVE_KEY_MAP[color_name]
+				if dkey and (eggs[dkey] or 0) < 5 then
+					if Move(Shops.DigitalBeeShop, `Buy {color_name} Drive`) then
+						pcall(Remotes.Event.ItemPackageEvent, "Purchase", { Category = "Eggs", Type = dkey, Amount = 1 })
+						task.wait(0.35)
+						return true
+					end
+				end
+			end
+		end
+	end
+	return false
+end
+
+const function ApplyRoundBoosts(cache: any, round: number)
+	if StateConfig["rbc_stacker"] == true then
+		const min_r = if type(StateConfig["rbc_stacker_round"]) == "number" then StateConfig["rbc_stacker_round"] else 20
+		if round >= min_r then
+			Stickers.TryStickerStack(cache, true)
+		end
+	end
+	if StateConfig["rbc_boosters"] == true then
+		const min_r = if type(StateConfig["rbc_boosters_round"]) == "number" then StateConfig["rbc_boosters_round"] else 20
+		if round >= min_r and type(cache.Eggs) == "table" then
+			if (cache.Eggs.LoadedDice or 0) > 0 then
+				pcall(Remotes.Event.PlayerActivesCommand, { Name = "Loaded Dice" })
+			elseif (cache.Eggs.SmoothDice or 0) > 0 then
+				pcall(Remotes.Event.PlayerActivesCommand, { Name = "Smooth Dice" })
+			elseif (cache.Eggs.FieldDice or 0) > 0 then
+				pcall(Remotes.Event.PlayerActivesCommand, { Name = "Field Dice" })
+			end
+		end
+	end
+	if StateConfig["rbc_materials"] == true then
+		const mats = StateConfig["rbc_materials_list"]
+		if type(mats) == "table" then
+			for mat_name, on in mats do
+				if on == true and not Remotes.GetBuffInfo(mat_name) then
+					pcall(Remotes.Event.PlayerActivesCommand, { Name = mat_name })
+				end
+			end
+		end
+	end
+end
+
+const function ShouldSuppressOutsideRBC(kind: "boosters" | "stacker", in_rbc: boolean): boolean
+	if in_rbc then
+		return false
+	end
+	if kind == "boosters" then
+		return StateConfig["rbc_booster_srbc"] == true
+	end
+	return StateConfig["rbc_stacker_rbc"] == true
+end
+
+const function CheckHomepageReady(cache: any, round: number): boolean
+	if StateConfig["rbc_homepage"] ~= true then
+		return false
+	end
+	const min_lvl = if type(StateConfig["rbc_homepage_min"]) == "number" then StateConfig["rbc_homepage_min"] else 1
+	return round >= min_lvl and type(cache) == "table"
+end
+
+return {
+	ApplyPreset = ApplyPreset,
+	GetActiveChallenge = GetActiveChallenge,
+	PickBestBeeIndex = PickBestBeeIndex,
+	PickBestQuestIndex = PickBestQuestIndex,
+	PickUpgradeIndex = PickUpgradeIndex,
+	ResolveRBCField = ResolveRBCField,
+	ApplyRoundEquipment = ApplyRoundEquipment,
+	TryBuyDrivesAndPass = TryBuyDrivesAndPass,
+	ApplyRoundBoosts = ApplyRoundBoosts,
+	ShouldSuppressOutsideRBC = ShouldSuppressOutsideRBC,
+	CheckHomepageReady = CheckHomepageReady,
+}

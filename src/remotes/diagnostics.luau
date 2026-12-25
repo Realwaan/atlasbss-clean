@@ -224,6 +224,43 @@ const function Run(): DiagnosticsReport
 		add("HiveView Anti-Cheat", "PASS", "ReplicatedStorage.HiveView absent (legacy movement checks)")
 	end
 
+	-- 12. Extended BSS Modules (Badges, Amulets, Wind Shrine, Condenser, Hive, Shops, RBC, Puffshrooms)
+	const rs_ext = Services.ReplicatedStorage
+	const ext_targets = {
+		{ "Badges" },
+		{ "LocalNectarCondenser" },
+		{ "HoneycombTools" },
+		{ "LocalPuffshrooms" },
+		{ "Gui", "RewardsPopUp" },
+		{ "Gui", "WindShrineGui" },
+		{ "Gui", "RoboBearGui" },
+		{ "ShopTools", "CyclingShopTools" },
+	}
+	local ext_found = 0
+	const ext_missing = {}
+	for _, chain in ext_targets do
+		local cur: any = rs_ext
+		for _, seg in chain do
+			if cur and type(cur.FindFirstChild) == "function" then
+				cur = cur:FindFirstChild(seg)
+			elseif type(cur) == "table" then
+				cur = cur[seg]
+			else
+				cur = nil
+			end
+		end
+		if cur ~= nil then
+			ext_found += 1
+		else
+			table.insert(ext_missing, table.concat(chain, "."))
+		end
+	end
+	if ext_found == #ext_targets then
+		add("Extended BSS Modules", "PASS", `{ext_found}/{#ext_targets} extended modules present`)
+	else
+		add("Extended BSS Modules", "WARN", `Missing: {table.concat(ext_missing, ", ")}`)
+	end
+
 	local passed, warned, failed = 0, 0, 0
 	const lines = { `=== {Title} BSS Self-Test ===` }
 	for _, r in results do

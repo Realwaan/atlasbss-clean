@@ -46,6 +46,8 @@ const function is_keep_old(kind: AmuletKind): boolean
 		return StateConfig["amulet_snail_old"] == true
 	elseif kind == "ant" then
 		return StateConfig["amulet_ant_old"] == true
+	elseif kind == "cog" then
+		return StateConfig["amulet_cog_old"] == true
 	end
 	return false
 end

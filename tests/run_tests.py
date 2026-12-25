@@ -183,16 +183,16 @@ def run_luau_tests(args, root: str, luau_bin: str) -> int:
     for folder, modules in {
         "library/elements": ("switch", "slider", "textbox", "label", "button", "dropdown", "colorpicker", "tab"),
         "library": ("features/confirm", "show_if", "render_schema", "features/search/init", "features/search/prefabs"),
-        "ui_modals/schema": ("smiley", "duped_tokens", "materials", "memory_match", "stickers", "priority_tokens", "bear_priority", "planters_rewards", "amulet", "beequips", "hive"),
+        "ui_modals/schema": ("smiley", "duped_tokens", "materials", "memory_match", "stickers", "priority_tokens", "bear_priority", "planters_rewards", "amulet", "beequips", "hive", "rbc"),
         "utils/constants": ("duped_tokens", "smiley", "priority_tokens", "bees"),
         "movement/pathfinding": ("search", "nearest"),
-        "features": ("materials", "amulets", "wind_shrine", "stickers", "beequips", "hive", "progression"),
+        "features": ("materials", "amulets", "wind_shrine", "stickers", "beequips", "hive", "progression", "rbc"),
     }.items():
         for module in modules:
             key = f"{folder}/{module}"
             pre_files[key] = (Path(src_dir) / (key + ".luau")).read_text(encoding="utf-8")
-    for key in ("utils/autoload", "integrations/websocket", "ui_config_actions/8.webhook", "ui_config_actions/5.planters", "ui_config_actions/6.toys",
-                "tasks/main/13.sprouts", "tasks/main/14.puffshrooms", "tasks/main/17.vicious", "tasks/main/19.windy", "tasks/main/21.ant",
+    for key in ("utils/autoload", "integrations/websocket", "integrations/dashboard", "ui_config_actions/7.rbc", "ui_config_actions/8.webhook", "ui_config_actions/5.planters", "ui_config_actions/6.toys",
+                "tasks/main/12.rbc", "tasks/main/13.sprouts", "tasks/main/14.puffshrooms", "tasks/main/17.vicious", "tasks/main/19.windy", "tasks/main/21.ant",
                 "tasks/main/24.star_amulet", "tasks/main/26.hive", "tasks/main/27.badges", "tasks/main/28.progression",
                 "core/listeners", "ui_config_actions/9.settings", "movement/field", "movement/tween", "tasks/tabs/2.farming",
                 "listeners/events/clouds", "listeners/events/flowers", "listeners/events/sprouts"):
@@ -424,9 +424,17 @@ local MODS = {
         LocalPlayer = MockPlayer,
         StarterGui = { SetCore = function() end },
         ReplicatedStorage = {
+            Badges = {},
+            LocalNectarCondenser = {},
+            HoneycombTools = {},
+            LocalPuffshrooms = {},
+            ShopTools = { CyclingShopTools = {} },
             Gui = {
                 MemoryMatchGui = { MemoryMatchGuiTile = {} },
                 QuestMenu = { QuestMenuData = {} },
+                RewardsPopUp = {},
+                WindShrineGui = {},
+                RoboBearGui = {},
             },
         },
         WaitWhile = function() return true end,
@@ -439,8 +447,10 @@ local MODS = {
         RoyalJellyShop = Vector3.new(-298, 52, 68),
         DapperBeequipShop = Vector3.new(504, 139, -366),
         MasterRoomShop = Vector3.new(-487, 70, 1),
+        DigitalBeeShop = Vector3.new(-473, 61, 111),
     },
     ["@s/features/equipment"] = { Equip = function() return true end },
+    ["@s/listeners/events/rbc"] = function() end,
     ["@s/listeners/state"] = {
         Items = {
             Sprout = {}, Field = {}, Snowbear = {}, WindyMob = {},
@@ -593,6 +603,7 @@ end
 local Integrations = load_mod("integrations/init", "@s/integrations")
 load_mod("utils/format", "@s/utils/format")
 local Webhook = load_mod("integrations/webhook", "@s/integrations/webhook")
+load_mod("integrations/dashboard", "@s/integrations/dashboard")
 -- Spy on NotifyQuestDone
 local orig_nqd = Webhook.NotifyQuestDone
 Webhook.NotifyQuestDone = function(npc, title)
@@ -719,12 +730,12 @@ function getthreadidentity() return 8 end
 function setthreadidentity() end
 
 local diag_ok = Diagnostics.Run()
-assert(diag_ok.Total == 11 and diag_ok.Passed == 11 and diag_ok.Failed == 0,
-    "Expected 11/11 PASS diagnostics, got " .. tostring(diag_ok.Passed) .. "/" .. tostring(diag_ok.Total) .. "\n" .. diag_ok.Text)
+assert(diag_ok.Total == 12 and diag_ok.Passed == 12 and diag_ok.Failed == 0,
+    "Expected 12/12 PASS diagnostics, got " .. tostring(diag_ok.Passed) .. "/" .. tostring(diag_ok.Total) .. "\n" .. diag_ok.Text)
 MOCK_REMOTES.IsHiveViewActive = function() return true end
 local diag_hv = Diagnostics.Run()
 MOCK_REMOTES.IsHiveViewActive = nil
-assert(diag_hv.Total == 11 and diag_hv.Warned >= 1 and diag_hv.Text:find("HiveView Anti-Cheat", 1, true),
+assert(diag_hv.Total == 12 and diag_hv.Warned >= 1 and diag_hv.Text:find("HiveView Anti-Cheat", 1, true),
     "Diagnostics did not warn when HiveView is active")
 hide_ws_folder = "FlowerZones"
 local diag_bad = Diagnostics.Run()

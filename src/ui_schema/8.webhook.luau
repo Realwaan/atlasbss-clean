@@ -32,8 +32,8 @@ return UI.Tab("Webhook", "rbxassetid://10723426722", {
 	}),
 
 	UI.Folder("Dashboard", {
-		UI.Label("Dashboard sync is unavailable"),
-		UI.Switch("Enable Dashboard", "dashboard", false, { Tooltip = "Reserved for future dashboard sync" }),
+		UI.Label("Opt-in telemetry sync (pauses after 3 failed posts)"),
+		UI.Switch("Enable Dashboard", "dashboard", false, { Tooltip = "Syncs telemetry to api.gumtune.net using your API Key" }),
 		UI.TextBox("API Key", "dashboard_key", ""),
 		UI.Button("Copy Link", "dashboard_copy"),
 	}),

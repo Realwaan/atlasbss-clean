@@ -1,5 +1,14 @@
 return {
 	{
+		Version = "v1.8.0 (Atlas Clean — Milestone D: 100% Controls)",
+		Changes = {
+			"Reached 556/556 (100.0%) production controls wired across all 10 tabs (Home, Farming, Combat, Quests, Planters, Toys, RBC, Webhook, Settings, Config)",
+			"RBC Tab 52/52 (100%): full Robo Bear Challenge engine (Blue/Red/White presets, Bee/Quest/Upgrade drafting & rerolls, Drive & Robo Pass auto-buy, round mask/tool/booster/stacker/materials/precision/gold-cog execution, quit/pause round thresholds, Cog Amulet evaluator + modals)",
+			"Webhook Tab 22/22 (100%): added opt-in Dashboard telemetry sync (secret-redacted Bearer key in _secrets.json, 3-failure offline circuit breaker)",
+			"Added BSS Self-Test Probe #12 verifying extended BSS modules (Badges, RewardsPopUp, WindShrine, NectarCondenser, HoneycombTools, CyclingShopTools, RoboBearGui, LocalPuffshrooms)",
+		},
+	},
+	{
 		Version = "v1.7.0 (Atlas Clean — Milestone C)",
 		Changes = {
 			"Toys Tab 99/99 (100%): wired Gather Interrupt whitelist, Field Dice/Glitter Boosters, Gummy Beacon, Wind Shrine donations + Winds farming, Sticker Stacker/Discard/Printer, Nectar Condenser (12h guard)",

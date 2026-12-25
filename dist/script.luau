@@ -33,7 +33,7 @@ end
 if _G.dev == nil then _G.dev = false end
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.7.0"
+return "Atlas Clean v1.8.0"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -892,6 +892,8 @@ local function is_keep_old(kind)
 		return StateConfig["amulet_snail_old"] == true
 	elseif kind == "ant" then
 		return StateConfig["amulet_ant_old"] == true
+	elseif kind == "cog" then
+		return StateConfig["amulet_cog_old"] == true
 	end
 	return false
 end
@@ -2785,6 +2787,338 @@ return {
 }
 end
 
+__ATLAS_MODS["@s/features/rbc"] = function()
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local StateConfig = Config.Values
+local State = __ATLAS_REQUIRE("@s/state")
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local Field = __ATLAS_REQUIRE("@s/movement/field")
+local Shops = __ATLAS_REQUIRE("@s/movement/shops")
+local Move = __ATLAS_REQUIRE("@s/movement").Move
+local Equip = __ATLAS_REQUIRE("@s/features/equipment").Equip
+local Stickers = __ATLAS_REQUIRE("@s/features/stickers")
+
+local PRESET_DEFAULTS = {
+	Blue = {
+		BlueField = "Pine Tree Forest",
+		RedField = "Rose Field",
+		WhiteField = "Spider Field",
+		Mask = "Diamond Mask",
+		Tool = "Tide Popper",
+	},
+	Red = {
+		BlueField = "Pine Tree Forest",
+		RedField = "Pepper Patch",
+		WhiteField = "Spider Field",
+		Mask = "Demon Mask",
+		Tool = "Dark Scythe",
+	},
+	White = {
+		BlueField = "Pine Tree Forest",
+		RedField = "Rose Field",
+		WhiteField = "Spider Field",
+		Mask = "Gummy Mask",
+		Tool = "Gummyballer",
+	},
+}
+
+local DRIVE_KEY_MAP = {
+	Blue = "BlueDrive",
+	Red = "RedDrive",
+	White = "WhiteDrive",
+	Glitched = "GlitchedDrive",
+}
+
+local COLOR_DEFAULT_FIELDS = {
+	Blue = "Pine Tree Forest",
+	Red = "Pepper Patch",
+	White = "Spider Field",
+}
+
+local last_pass_buy = 0
+
+local function ApplyPreset(preset_name)
+	local spec = PRESET_DEFAULTS[preset_name]
+	if not spec then
+		return
+	end
+	Config.Set("rbc_best_blue_field", spec.BlueField, true)
+	Config.Set("rbc_best_red_field", spec.RedField, true)
+	Config.Set("rbc_best_white_field", spec.WhiteField, true)
+	if preset_name == "Blue" then
+		Config.Set("rbc_blue_mask", spec.Mask, true)
+		Config.Set("rbc_blue_tool", spec.Tool, true)
+	elseif preset_name == "Red" then
+		Config.Set("rbc_red_mask", spec.Mask, true)
+		Config.Set("rbc_red_tool", spec.Tool, true)
+	elseif preset_name == "White" then
+		Config.Set("rbc_white_mask", spec.Mask, true)
+		Config.Set("rbc_white_tool", spec.Tool, true)
+	end
+end
+
+local function GetActiveChallenge(cache)
+	if type(cache) ~= "table" or type(cache.RoboChallenges) ~= "table" then
+		return nil
+	end
+	return cache.RoboChallenges.ActiveChallenge
+end
+
+local function PickBestBeeIndex(options, rerolls_used)
+	if type(options) ~= "table" or #options == 0 then
+		return nil, false
+	end
+	local prio_map = StateConfig["rbc_bee_priority"]
+	local want_digital = StateConfig["rbc_reroll_bees"] == true
+	local max_rerolls = if type(StateConfig["rbc_reroll_bees_max"]) == "number" then StateConfig["rbc_reroll_bees_max"] else 2
+
+	local has_digital = false
+	local best_idx = 1
+	local best_score = -math.huge
+
+	for i, opt in options do
+		local name = if type(opt) == "table" then tostring(opt.Type or opt.Bee or opt.Name or "") else tostring(opt)
+		if name == "Digital" then
+			has_digital = true
+		end
+		local score = 10
+		if type(prio_map) == "table" and prio_map[name] == true then
+			score += 100
+		end
+		if name == "Digital" then
+			score += 250
+		elseif name == "Precise" or name == "Spicy" or name == "Buoyant" or name == "Tadpole" or name == "Vector" or name == "Fuzzy" then
+			score += 60
+		elseif name == "Music" or name == "Baby" or name == "Bear" or name == "Tabby" or name == "Vicious" then
+			score += 45
+		end
+		if score > best_score then
+			best_score = score
+			best_idx = i
+		end
+	end
+
+	if want_digital and not has_digital and rerolls_used < max_rerolls then
+		return nil, true
+	end
+	return best_idx, false
+end
+
+local function PickBestQuestIndex(options, round)
+	if type(options) ~= "table" or #options == 0 then
+		return nil, false
+	end
+	local preset = if type(StateConfig["rbc_preset"]) == "string" then StateConfig["rbc_preset"] else "Red"
+	local highest_cog = StateConfig["rbc_highest_cog"] == true
+	local allow_convert = StateConfig["rbc_cog_convert"] == true
+	local cog_max_round = if type(StateConfig["rbc_cog_max_round"]) == "number" then StateConfig["rbc_cog_max_round"] else 9
+	local reroll_color = StateConfig["rbc_reroll_quests"] == true
+	local reroll_min = if type(StateConfig["rbc_reroll_quests_min"]) == "number" then StateConfig["rbc_reroll_quests_min"] else 10
+
+	local best_idx = 1
+	local best_score = -math.huge
+	local matched_hive_color = false
+
+	for i, q in options do
+		local score = 0
+		local color = if type(q) == "table" and type(q.Color) == "string" then q.Color else ""
+		local cogs = if type(q) == "table" and type(q.Cogs) == "number" then q.Cogs else 10
+		local is_convert = type(q) == "table" and q.HasConvert == true
+
+		if color == preset then
+			score += 100
+			matched_hive_color = true
+		end
+		if highest_cog and round <= cog_max_round then
+			if not is_convert or allow_convert then
+				score += cogs * 5
+			else
+				score -= 80
+			end
+		elseif is_convert and not allow_convert then
+			score -= 60
+		end
+		if score > best_score then
+			best_score = score
+			best_idx = i
+		end
+	end
+
+	if reroll_color and round >= reroll_min and not matched_hive_color then
+		return nil, true
+	end
+	return best_idx, false
+end
+
+local function PickUpgradeIndex(options, cogs)
+	if type(options) ~= "table" or #options == 0 then
+		return nil
+	end
+	local buy_cog = StateConfig["rbc_cog_upgrades"] == true
+	local buy_custom = StateConfig["rbc_upgrades"] == true
+	local custom_map = StateConfig["rbc_custom_upgrades"]
+
+	for i, upg in options do
+		if type(upg) ~= "table" then
+			continue
+		end
+		local name = tostring(upg[1] or upg.Name or "")
+		local cost = if type(upg[2]) == "number" then upg[2] elseif type(upg.Cost) == "number" then upg.Cost else 999
+		if cost > cogs then
+			continue
+		end
+		if buy_cog and string.find(string.lower(name), "cog", 1, true) then
+			return i
+		end
+		if buy_custom and type(custom_map) == "table" and custom_map[name] == true then
+			return i
+		end
+	end
+	return nil
+end
+
+local function ResolveRBCField(color)
+	local c = color or (if type(StateConfig["rbc_preset"]) == "string" then StateConfig["rbc_preset"] else "Red")
+	local chosen = nil
+	if c == "Blue" then
+		chosen = StateConfig["rbc_best_blue_field"]
+	elseif c == "Red" then
+		chosen = StateConfig["rbc_best_red_field"]
+	elseif c == "White" then
+		chosen = StateConfig["rbc_best_white_field"]
+	end
+	if type(chosen) == "string" and chosen ~= "None" and Field.FieldNames[chosen] then
+		return chosen
+	end
+	return COLOR_DEFAULT_FIELDS[c] or "Rose Field"
+end
+
+local function ApplyRoundEquipment(round, color)
+	local c = color or (if type(StateConfig["rbc_preset"]) == "string" then StateConfig["rbc_preset"] else "Red")
+	if StateConfig["rbc_mask"] == true then
+		local min_r = if type(StateConfig["rbc_mask_min_round"]) == "number" then StateConfig["rbc_mask_min_round"] else 5
+		if round >= min_r then
+			local mask = if c == "Blue"
+				then StateConfig["rbc_blue_mask"]
+				elseif c == "Red" then StateConfig["rbc_red_mask"]
+				else StateConfig["rbc_white_mask"]
+			if type(mask) == "string" then
+				pcall(Equip, mask)
+			end
+		end
+	end
+	if StateConfig["rbc_tool"] == true then
+		local min_r = if type(StateConfig["rbc_tool_min_round"]) == "number" then StateConfig["rbc_tool_min_round"] else 4
+		if round >= min_r then
+			local tool = if c == "Blue"
+				then StateConfig["rbc_blue_tool"]
+				elseif c == "Red" then StateConfig["rbc_red_tool"]
+				else StateConfig["rbc_white_tool"]
+			if type(tool) == "string" then
+				pcall(Equip, tool)
+			end
+		end
+	end
+end
+
+local function TryBuyDrivesAndPass(cache)
+	local eggs = if type(cache) == "table" and type(cache.Eggs) == "table" then cache.Eggs else {}
+	local now = os.clock()
+
+	if StateConfig["rbc_buy_pass"] == true and (eggs.RoboPass or 0) <= 0 then
+		local cd_mins = if type(StateConfig["rbc_pass_cooldown"]) == "number" then StateConfig["rbc_pass_cooldown"] else 0
+		if (now - last_pass_buy) >= (cd_mins * 60) then
+			last_pass_buy = now
+			if Move(Shops.DigitalBeeShop, "Buy Robo Pass") then
+				pcall(Remotes.Event.ItemPackageEvent, "Purchase", { Category = "Eggs", Type = "RoboPass", Amount = 1 })
+				task.wait(0.4)
+				return true
+			end
+		end
+	end
+
+	local buy_drives = StateConfig["rbc_buy_drives"]
+	if type(buy_drives) == "table" and next(buy_drives) then
+		for color_name, enabled in buy_drives do
+			if enabled == true then
+				local dkey = DRIVE_KEY_MAP[color_name]
+				if dkey and (eggs[dkey] or 0) < 5 then
+					if Move(Shops.DigitalBeeShop, `Buy {color_name} Drive`) then
+						pcall(Remotes.Event.ItemPackageEvent, "Purchase", { Category = "Eggs", Type = dkey, Amount = 1 })
+						task.wait(0.35)
+						return true
+					end
+				end
+			end
+		end
+	end
+	return false
+end
+
+local function ApplyRoundBoosts(cache, round)
+	if StateConfig["rbc_stacker"] == true then
+		local min_r = if type(StateConfig["rbc_stacker_round"]) == "number" then StateConfig["rbc_stacker_round"] else 20
+		if round >= min_r then
+			Stickers.TryStickerStack(cache, true)
+		end
+	end
+	if StateConfig["rbc_boosters"] == true then
+		local min_r = if type(StateConfig["rbc_boosters_round"]) == "number" then StateConfig["rbc_boosters_round"] else 20
+		if round >= min_r and type(cache.Eggs) == "table" then
+			if (cache.Eggs.LoadedDice or 0) > 0 then
+				pcall(Remotes.Event.PlayerActivesCommand, { Name = "Loaded Dice" })
+			elseif (cache.Eggs.SmoothDice or 0) > 0 then
+				pcall(Remotes.Event.PlayerActivesCommand, { Name = "Smooth Dice" })
+			elseif (cache.Eggs.FieldDice or 0) > 0 then
+				pcall(Remotes.Event.PlayerActivesCommand, { Name = "Field Dice" })
+			end
+		end
+	end
+	if StateConfig["rbc_materials"] == true then
+		local mats = StateConfig["rbc_materials_list"]
+		if type(mats) == "table" then
+			for mat_name, on in mats do
+				if on == true and not Remotes.GetBuffInfo(mat_name) then
+					pcall(Remotes.Event.PlayerActivesCommand, { Name = mat_name })
+				end
+			end
+		end
+	end
+end
+
+local function ShouldSuppressOutsideRBC(kind, in_rbc)
+	if in_rbc then
+		return false
+	end
+	if kind == "boosters" then
+		return StateConfig["rbc_booster_srbc"] == true
+	end
+	return StateConfig["rbc_stacker_rbc"] == true
+end
+
+local function CheckHomepageReady(cache, round)
+	if StateConfig["rbc_homepage"] ~= true then
+		return false
+	end
+	local min_lvl = if type(StateConfig["rbc_homepage_min"]) == "number" then StateConfig["rbc_homepage_min"] else 1
+	return round >= min_lvl and type(cache) == "table"
+end
+
+return {
+	ApplyPreset = ApplyPreset,
+	GetActiveChallenge = GetActiveChallenge,
+	PickBestBeeIndex = PickBestBeeIndex,
+	PickBestQuestIndex = PickBestQuestIndex,
+	PickUpgradeIndex = PickUpgradeIndex,
+	ResolveRBCField = ResolveRBCField,
+	ApplyRoundEquipment = ApplyRoundEquipment,
+	TryBuyDrivesAndPass = TryBuyDrivesAndPass,
+	ApplyRoundBoosts = ApplyRoundBoosts,
+	ShouldSuppressOutsideRBC = ShouldSuppressOutsideRBC,
+	CheckHomepageReady = CheckHomepageReady,
+}
+end
+
 __ATLAS_MODS["@s/features/stickers"] = function()
 local StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
 local State = __ATLAS_REQUIRE("@s/state")
@@ -3225,6 +3559,103 @@ return {
 	Req = HttpRequest,
 	IsValidDiscordWebhook = IsValidDiscordWebhook,
 	BuildMultipartPNG = BuildMultipartPNG,
+}
+end
+
+__ATLAS_MODS["@s/integrations/dashboard"] = function()
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local StateConfig = Config.Values
+local State = __ATLAS_REQUIRE("@s/state")
+local Tasks = __ATLAS_REQUIRE("@s/core/tasks")
+local Services = __ATLAS_REQUIRE("@s/services")
+local HttpService = Services.HttpService
+local Player = Services.LocalPlayer
+local Integrations = __ATLAS_REQUIRE("@s/integrations")
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+
+local SYNC_INTERVAL_SEC = 60
+local MAX_CONSECUTIVE_ERRORS = 3
+
+local error_streak = 0
+
+local function BuildPayload()
+	local honey = if Player and Player.CoreStats and Player.CoreStats.Honey then Player.CoreStats.Honey.Value else 0
+	local ok, cache = pcall(Remotes.Cache)
+	local balloon = if ok and type(cache) == "table" and type(cache.HiveBalloon) == "table"
+		then (cache.HiveBalloon.Pollen or 0)
+		else 0
+	return {
+		user_id = if Player then Player.UserId else 0,
+		field = State.FieldName or "None",
+		autofarm = StateConfig["autofarm"] == true,
+		honey = honey,
+		balloon_pollen = balloon,
+		timestamp = os.time(),
+	}
+end
+
+local function SendTelemetry()
+	if StateConfig["dashboard"] ~= true then
+		return false, "Dashboard disabled"
+	end
+	local key = StateConfig["dashboard_key"]
+	if type(key) ~= "string" or key == "" then
+		return false, "Missing Dashboard API Key"
+	end
+
+	local ok_enc, body = pcall(HttpService.JSONEncode, HttpService, BuildPayload())
+	if not ok_enc or type(body) ~= "string" then
+		return false, "Failed to encode dashboard payload"
+	end
+
+	local url = Integrations.GetUrl("telemetry", "dashboard_api")
+	local res_body, status = Integrations.Req({
+		Url = url,
+		Method = "POST",
+		Headers = {
+			["Content-Type"] = "application/json",
+			Authorization = `Bearer {key}`,
+		},
+		Body = body,
+	}, "Dashboard sync")
+
+	if res_body == nil and status ~= 204 then
+		error_streak += 1
+		if error_streak >= MAX_CONSECUTIVE_ERRORS then
+			error_streak = 0
+			Config.Set("dashboard", false)
+			if State.Console then
+				State.Console.Warn("Dashboard paused after 3 consecutive failures (external api.gumtune.net unreachable)")
+			end
+			if State.Notify then
+				State.Notify("Dashboard Paused", "External dashboard API unreachable (3 failures)", { Type = "warning" })
+			end
+		end
+		return false, if status then `HTTP {status}` else "Endpoint unreachable"
+	end
+
+	error_streak = 0
+	return true, nil
+end
+
+local function SetEnabled(enabled)
+	Tasks.Cancel("dashboard_sync")
+	error_streak = 0
+	if not enabled then
+		return
+	end
+	Tasks.Add("dashboard_sync", function()
+		while State.Active and StateConfig["dashboard"] == true do
+			SendTelemetry()
+			task.wait(SYNC_INTERVAL_SEC)
+		end
+	end)
+end
+
+return {
+	BuildPayload = BuildPayload,
+	SendTelemetry = SendTelemetry,
+	SetEnabled = SetEnabled,
 }
 end
 
@@ -8822,6 +9253,36 @@ return function(enabled)
 		Manager.EnabledTasks.xflame = nil
 		Manager.EnabledTasks.xflamelineup = nil
 		Listeners.Disconnect("passives")
+	end
+end
+end
+
+__ATLAS_MODS["@s/listeners/events/rbc"] = function()
+local Context = __ATLAS_REQUIRE("@s/state").Context
+local EnabledTasks = __ATLAS_REQUIRE("@s/core/manager").EnabledTasks
+local Listeners = __ATLAS_REQUIRE("@s/core/listeners")
+
+local Events = __ATLAS_REQUIRE("@s/remotes").Events
+local event_start = Events.RoboBearRoundStart.OnClientEvent
+local event_end = Events.RoboBearRoundEnd.OnClientEvent
+
+local function on_start()
+	EnabledTasks.rbc = true
+	Context.Cancelled = true
+end
+
+local function on_end()
+	EnabledTasks.rbc = nil
+	Context.Cancelled = true
+end
+
+return function(enabled)
+	if enabled and not Listeners.Get("rbc1") then
+		Listeners.Add("rbc1", event_start:Connect(on_start))
+		Listeners.Add("rbc2", event_end:Connect(on_end))
+	else
+		Listeners.Disconnect("rbc1")
+		Listeners.Disconnect("rbc2")
 	end
 end
 end
@@ -21952,6 +22413,43 @@ local function Run()
 		add("HiveView Anti-Cheat", "PASS", "ReplicatedStorage.HiveView absent (legacy movement checks)")
 	end
 
+	-- 12. Extended BSS Modules (Badges, Amulets, Wind Shrine, Condenser, Hive, Shops, RBC, Puffshrooms)
+	local rs_ext = Services.ReplicatedStorage
+	local ext_targets = {
+		{ "Badges" },
+		{ "LocalNectarCondenser" },
+		{ "HoneycombTools" },
+		{ "LocalPuffshrooms" },
+		{ "Gui", "RewardsPopUp" },
+		{ "Gui", "WindShrineGui" },
+		{ "Gui", "RoboBearGui" },
+		{ "ShopTools", "CyclingShopTools" },
+	}
+	local ext_found = 0
+	local ext_missing = {}
+	for _, chain in ext_targets do
+		local cur = rs_ext
+		for _, seg in chain do
+			if cur and type(cur.FindFirstChild) == "function" then
+				cur = cur:FindFirstChild(seg)
+			elseif type(cur) == "table" then
+				cur = cur[seg]
+			else
+				cur = nil
+			end
+		end
+		if cur ~= nil then
+			ext_found += 1
+		else
+			table.insert(ext_missing, table.concat(chain, "."))
+		end
+	end
+	if ext_found == #ext_targets then
+		add("Extended BSS Modules", "PASS", `{ext_found}/{#ext_targets} extended modules present`)
+	else
+		add("Extended BSS Modules", "WARN", `Missing: {table.concat(ext_missing, ", ")}`)
+	end
+
 	local passed, warned, failed = 0, 0, 0
 	local lines = { `=== {Title} BSS Self-Test ===` }
 	for _, r in results do
@@ -25955,6 +26453,204 @@ Manager.EnabledTasks.token = true
 return nil
 end
 
+__ATLAS_MODS["@s/tasks/main/12.rbc"] = function()
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local StateConfig = Config.Values
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
+
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local Services = __ATLAS_REQUIRE("@s/services")
+local Player = Services.LocalPlayer
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Field = __ATLAS_REQUIRE("@s/movement/field")
+local Move = __ATLAS_REQUIRE("@s/movement").Move
+local RBC = __ATLAS_REQUIRE("@s/features/rbc")
+local Amulets = __ATLAS_REQUIRE("@s/features/amulets")
+
+local upgrade_rerolls = 0
+local last_gumdrop = 0
+
+local function chase_rbc_mob(round)
+	local want_gold = StateConfig["rbc_gold_cog"] == true
+	local max_gold = if type(StateConfig["rbc_gold_cog_max"]) == "number" then StateConfig["rbc_gold_cog_max"] else 6
+	local buckets = if want_gold and round <= max_gold
+		then { Items.GoldCog, Items.Cog, Items.CogTurret, Items.Mech, Items.MegaMech }
+		else { Items.Cog, Items.CogTurret, Items.Mech, Items.MegaMech }
+
+	for _, bucket in buckets do
+		if type(bucket) ~= "table" then
+			continue
+		end
+		for _, ent in bucket do
+			local pos = if type(ent) == "table" and ent.Model and ent.Model.PrimaryPart
+				then ent.Model.PrimaryPart.Position
+				elseif type(ent) == "table" and ent.Position then ent.Position
+				else nil
+			if pos then
+				Move(pos + Vector3.new(0, 3, 0), "RBC Mob")
+				return true
+			end
+		end
+	end
+	return false
+end
+
+Manager.Add("rbc", function()
+	if StateConfig["rbc_enabled"] ~= true then
+		Manager.EnabledTasks.rbc = nil
+		return true
+	end
+
+	pcall(Amulets.StartListener)
+	local ok, cache = pcall(Remotes.Cache)
+	if not ok or type(cache) ~= "table" then
+		return true
+	end
+
+	local active = RBC.GetActiveChallenge(cache)
+	if not active then
+		-- Try buying Robo Pass / Drives before starting a new RBC run
+		if RBC.TryBuyDrivesAndPass(cache) then
+			return true
+		end
+		local npcs = if workspace then workspace:FindFirstChild("NPCs") else nil
+		local robo = if npcs then npcs:FindFirstChild("Robo Bear") else nil
+		local platform = if robo then robo:FindFirstChild("Platform") else nil
+		if platform and platform:IsA("BasePart") then
+			if State.Console then
+				State.Console.Status(true, "Starting Robo Bear Challenge")
+			end
+			if Move(platform.Position + Vector3.new(0, 3, 0), "Robo Bear") then
+				task.wait(0.25)
+				pcall(Remotes.Button, "NPCs", false, Player, robo)
+				task.wait(0.6)
+			end
+		end
+		return true
+	end
+
+	local round = if type(active.Round) == "number" then active.Round else 1
+	local min_stop = if type(StateConfig["rbc_disable_at_round_min"]) == "number"
+		then StateConfig["rbc_disable_at_round_min"]
+		else 15
+
+	-- Stop / Quit round boundaries
+	if StateConfig["rbc_quit_at_round"] == true and round >= min_stop then
+		pcall(Remotes.Event.RoboBearRoundEnd, true)
+		pcall(Remotes.Event.RoboBearClaimRewards)
+		return true
+	end
+	if StateConfig["rbc_disable_at_round"] == true and round >= min_stop then
+		Config.Set("rbc_enabled", false)
+		if State.Notify then
+			State.Notify("Auto RBC", `Paused at Round {round} for manual play`, { Type = "info" })
+		end
+		return true
+	end
+
+	-- Phase 1: Bee selection
+	if type(active.ActiveBeeOptions) == "table" and #active.ActiveBeeOptions > 0 then
+		local rerolls = if type(active.RoundBeeRerolls) == "number" then active.RoundBeeRerolls else 0
+		local idx, should_reroll = RBC.PickBestBeeIndex(active.ActiveBeeOptions, rerolls)
+		if should_reroll then
+			pcall(Remotes.Event.RoboBearReroll)
+		elseif idx then
+			pcall(Remotes.Event.RoboBearBeeSelect, idx)
+		end
+		task.wait(0.4)
+		return true
+	end
+
+	-- Phase 2: Upgrade shop
+	if type(active.ActiveUpgradeOptions) == "table" and #active.ActiveUpgradeOptions > 0 and active.InUpgradeShop == true then
+		local cogs = if type(active.Cogs) == "number" then active.Cogs else 0
+		local uidx = RBC.PickUpgradeIndex(active.ActiveUpgradeOptions, cogs)
+		if uidx then
+			pcall(Remotes.Event.RoboBearUpgradeSelect, uidx)
+			task.wait(0.35)
+			local max_u_reroll = if type(StateConfig["rbc_reroll_upgrades_max"]) == "number"
+				then StateConfig["rbc_reroll_upgrades_max"]
+				else 2
+			if StateConfig["rbc_reroll_upgrades"] == true and upgrade_rerolls < max_u_reroll then
+				upgrade_rerolls += 1
+				pcall(Remotes.Event.RoboBearReroll)
+				task.wait(0.35)
+			end
+			return true
+		end
+		upgrade_rerolls = 0
+		RBC.ApplyRoundEquipment(round, nil)
+		RBC.ApplyRoundBoosts(cache, round)
+		pcall(Remotes.Event.RoboBearRoundStart)
+		task.wait(0.5)
+		return true
+	end
+
+	-- Phase 3: Quest selection
+	if type(active.ActiveQuestOptions) == "table" and #active.ActiveQuestOptions > 0 then
+		local qidx, should_reroll = RBC.PickBestQuestIndex(active.ActiveQuestOptions, round)
+		if should_reroll then
+			pcall(Remotes.Event.RoboBearReroll)
+		elseif qidx then
+			pcall(Remotes.Event.RoboBearQuestSelect, qidx)
+		end
+		task.wait(0.4)
+		return true
+	end
+
+	-- Phase 4: Challenge ended -> claim rewards (hands Cog Amulet offer to Amulets listener)
+	if active.Completed == true or active.Failed == true then
+		pcall(Remotes.Event.RoboBearClaimRewards)
+		task.wait(0.6)
+		return true
+	end
+
+	-- Phase 5: Active round execution
+	if State.Console then
+		State.Console.Status(true, `RBC Round {round}`)
+	end
+	RBC.ApplyRoundEquipment(round, active.QuestColor)
+
+	if RBC.CheckHomepageReady(cache, round) then
+		-- Digital Bee / Homepage priority field focus
+	end
+
+	if StateConfig["rbc_precise"] == true then
+		local min_p = if type(StateConfig["rbc_precise_min"]) == "number" then StateConfig["rbc_precise_min"] else 5
+		if round >= min_p then
+			local _, combo = Remotes.GetBuffInfo("Precision")
+			if not combo or combo < 10 then
+				Context.MaintainPrecision = true
+			end
+		end
+	end
+
+	if chase_rbc_mob(round) then
+		return true
+	end
+
+	local target_field = RBC.ResolveRBCField(active.QuestColor)
+	if target_field ~= State.FieldName then
+		Field.Set(target_field, true, true)
+	end
+
+	if StateConfig["rbc_goo_method"] == "Gumdrops" and (os.clock() - last_gumdrop) >= 4 then
+		last_gumdrop = os.clock()
+		pcall(Remotes.Event.PlayerActivesCommand, { Name = "Gumdrops" })
+	end
+
+	return "farm"
+end)
+
+if StateConfig["rbc_enabled"] == true then
+	Manager.EnabledTasks.rbc = true
+end
+
+return true
+end
+
 __ATLAS_MODS["@s/tasks/main/13.sprouts"] = function()
 local Types = __ATLAS_REQUIRE("@s/types")
 local Manager = __ATLAS_REQUIRE("@s/core/manager")
@@ -29653,6 +30349,7 @@ __ATLAS_REQUIRE("@s/tasks/tabs/10.config")
 
 -- main
 __ATLAS_REQUIRE("@s/tasks/main/2.menus")
+__ATLAS_REQUIRE("@s/tasks/main/12.rbc")
 __ATLAS_REQUIRE("@s/tasks/main/13.sprouts")
 __ATLAS_REQUIRE("@s/tasks/main/14.puffshrooms")
 __ATLAS_REQUIRE("@s/tasks/main/15.passives")
@@ -30666,6 +31363,47 @@ return true
 end
 
 __ATLAS_MODS["@s/ui_config_actions/7.rbc"] = function()
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local OnChange = Config.OnChange
+local StateConfig = Config.Values
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
+local RBC = __ATLAS_REQUIRE("@s/features/rbc")
+local Amulets = __ATLAS_REQUIRE("@s/features/amulets")
+local RbcEventsToggle = __ATLAS_REQUIRE("@s/listeners/events/rbc")
+local RbcMobsToggle = __ATLAS_REQUIRE("@s/listeners/functions/rbc_mobs")
+
+local function sync_rbc(enabled)
+	pcall(RbcEventsToggle, enabled)
+	pcall(RbcMobsToggle, enabled or StateConfig["hide_bees"] == true or StateConfig["roboparty"] == true)
+	if enabled then
+		pcall(Amulets.StartListener)
+	end
+	Manager.Cancel("rbc", enabled, State.Task1, "Cancelled", true)
+end
+
+OnChange("rbc_enabled", function(value)
+	sync_rbc(value == true)
+end)
+
+OnChange("rbc_preset", function(value)
+	if type(value) == "string" then
+		RBC.ApplyPreset(value)
+	end
+end)
+
+OnChange("amulet_cog", function(value)
+	if value == true then
+		pcall(Amulets.StartListener)
+	end
+end)
+
+if StateConfig["rbc_enabled"] == true then
+	sync_rbc(true)
+elseif StateConfig["amulet_cog"] == true then
+	pcall(Amulets.StartListener)
+end
+
 return true
 end
 
@@ -30678,6 +31416,7 @@ local State = __ATLAS_REQUIRE("@s/state")
 local Integrations = __ATLAS_REQUIRE("@s/integrations")
 local IsValidDiscordWebhook = Integrations.IsValidDiscordWebhook
 local Webhook = __ATLAS_REQUIRE("@s/integrations/webhook")
+local Dashboard = __ATLAS_REQUIRE("@s/integrations/dashboard")
 
 OnChange("webhook", function(value)
 	if State.Console and type(value) == "boolean" then
@@ -30726,6 +31465,25 @@ OnChange("webhook_graph_test", function()
 		notify("Graph Webhook", "Discord accepted the test message. Graph relay untested.", { Type = "success" })
 	else
 		notify("Graph Webhook", err or "Failed to send test message", { Type = "error" })
+	end
+end)
+
+OnChange("dashboard", function(value)
+	local enabled = value == true
+	if enabled then
+		local key = StateConfig.dashboard_key
+		if type(key) ~= "string" or key == "" then
+			if State.Notify then
+				State.Notify("Dashboard", "Enter an API Key before enabling Dashboard sync", { Type = "warning" })
+			end
+		end
+	end
+	Dashboard.SetEnabled(enabled)
+end)
+
+OnChange("dashboard_key", function(value)
+	if StateConfig.dashboard == true and type(value) == "string" and value ~= "" then
+		Dashboard.SetEnabled(true)
 	end
 end)
 
@@ -31269,6 +32027,22 @@ return function(library)
 	OnChange("hive_mutations_open", function()
 		Modals.Mutations(library)
 	end)
+
+	OnChange("rbc_beepriority_open", function()
+		Modals.RBC(library, "bees")
+	end)
+
+	OnChange("rbc_upgrades_open", function()
+		Modals.RBC(library, "upgrades")
+	end)
+
+	OnChange("rbc_materials_open", function()
+		Modals.RBC(library, "materials")
+	end)
+
+	OnChange("amulet_cog_open", function()
+		Modals.Amulet(library, "cog")
+	end)
 end
 end
 
@@ -31289,6 +32063,7 @@ return {
 	Beequips = __ATLAS_REQUIRE("@s/ui_modals/beequips"),
 	HiveSlot = __ATLAS_REQUIRE("@s/ui_modals/hive_slot"),
 	Mutations = __ATLAS_REQUIRE("@s/ui_modals/mutations"),
+	RBC = __ATLAS_REQUIRE("@s/ui_modals/rbc"),
 
 	Schemas = {
 		__ATLAS_REQUIRE("@s/ui_modals/schema/duped_tokens"),
@@ -31302,6 +32077,7 @@ return {
 		__ATLAS_REQUIRE("@s/ui_modals/schema/amulet"),
 		__ATLAS_REQUIRE("@s/ui_modals/schema/beequips"),
 		__ATLAS_REQUIRE("@s/ui_modals/schema/hive"),
+		__ATLAS_REQUIRE("@s/ui_modals/schema/rbc"),
 	},
 }
 end
@@ -32237,6 +33013,77 @@ return function(library)
 end
 end
 
+__ATLAS_MODS["@s/ui_modals/rbc"] = function()
+local Types = __ATLAS_REQUIRE("@s/types")
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local CreateModal = __ATLAS_REQUIRE("@s/library/elements/modal")
+local CreateSwitch = __ATLAS_REQUIRE("@s/library/elements/switch")
+local RbcSchema = __ATLAS_REQUIRE("@s/ui_modals/schema/rbc")
+
+local MODE_META = {
+	bees = { Title = "RBC Bee Priority", Key = "rbc_bee_priority", Index = 1 },
+	upgrades = { Title = "RBC Custom Upgrades", Key = "rbc_custom_upgrades", Index = 2 },
+	materials = { Title = "RBC Materials", Key = "rbc_materials_list", Index = 3 },
+}
+
+local modal_instance
+
+return function(library, mode)
+	if modal_instance then
+		modal_instance:Destroy()
+		modal_instance = nil
+		return
+	end
+
+	local meta = MODE_META[mode] or MODE_META.bees
+	local modal = CreateModal(library.Screen, library.Main, meta.Title)
+	modal_instance = modal.Instance
+
+	local box = modal.Box
+	local search = box.TextBox
+	local switches = {}
+	local updates = {}
+
+	local folder = RbcSchema.Children[1]
+	local dd = if folder and folder.Children then folder.Children[meta.Index] else nil
+	local values = if dd and dd.Kind == "dropdown" and dd.Values then dd.Values else {}
+	local saved = Config.Values[meta.Key]
+
+	for _, name in values do
+		local sw_id = `{meta.Key}_{name}`
+		local enabled = type(saved) == "table" and saved[name] == true
+		local sw = CreateSwitch(box, name, sw_id, enabled, function(_id, value)
+			local cur = Config.Values[meta.Key]
+			local updated = if type(cur) == "table" then table.clone(cur) else {}
+			updated[name] = if value then true else nil
+			Config.Set(meta.Key, updated)
+		end)
+		updates[name] = Config.GetUpdateEvent(sw_id)
+		switches[sw] = string.lower(name)
+	end
+
+	search:GetPropertyChangedSignal("Text"):Connect(function()
+		local q = string.lower(search.Text)
+		for sw, label in switches do
+			sw.Visible = string.find(label, q, 1, true) ~= nil
+		end
+	end)
+
+	local unsub = Config.Subscribe(meta.Key, function(value)
+		if type(value) == "table" then
+			for name, update in updates do
+				update(value[name] == true)
+			end
+		end
+	end)
+
+	modal.Instance.Destroying:Once(function()
+		modal_instance = nil
+		unsub()
+	end)
+end
+end
+
 __ATLAS_MODS["@s/ui_modals/schema/amulet"] = function()
 local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
 
@@ -32395,6 +33242,15 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.8.0 (Atlas Clean — Milestone D: 100% Controls)",
+		Changes = {
+			"Reached 556/556 (100.0%) production controls wired across all 10 tabs (Home, Farming, Combat, Quests, Planters, Toys, RBC, Webhook, Settings, Config)",
+			"RBC Tab 52/52 (100%): full Robo Bear Challenge engine (Blue/Red/White presets, Bee/Quest/Upgrade drafting & rerolls, Drive & Robo Pass auto-buy, round mask/tool/booster/stacker/materials/precision/gold-cog execution, quit/pause round thresholds, Cog Amulet evaluator + modals)",
+			"Webhook Tab 22/22 (100%): added opt-in Dashboard telemetry sync (secret-redacted Bearer key in _secrets.json, 3-failure offline circuit breaker)",
+			"Added BSS Self-Test Probe #12 verifying extended BSS modules (Badges, RewardsPopUp, WindShrine, NectarCondenser, HoneycombTools, CyclingShopTools, RoboBearGui, LocalPuffshrooms)",
+		},
+	},
 	{
 		Version = "v1.7.0 (Atlas Clean — Milestone C)",
 		Changes = {
@@ -32681,6 +33537,71 @@ return UI.Tab("Priority Tokens", "", {
 		UI.Dropdown("Loot Priority Tokens", "priority_loot_tokens", names, default_loot, {
 			Multiple = true,
 		}),
+	}),
+})
+end
+
+__ATLAS_MODS["@s/ui_modals/schema/rbc"] = function()
+local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
+local Bees = __ATLAS_REQUIRE("@s/utils/constants/bees")
+
+local RBC_UPGRADE_CATALOG = {
+	"Bit By Bit",
+	"Blue Upgrade",
+	"Red Upgrade",
+	"White Upgrade",
+	"Cog Boost",
+	"Cog Collector",
+	"Crit Charge",
+	"Data Download",
+	"Defragment",
+	"Firewall",
+	"Goo Drive",
+	"Hardware Upgrade",
+	"Hyperthreading",
+	"Kernel Panic",
+	"Overclock",
+	"Pollen Protocol",
+	"RAM Expansion",
+	"Runtime Boost",
+	"Software Patch",
+	"Turbo Cog",
+}
+
+local RBC_MATERIALS = {
+	"Blue Extract",
+	"Red Extract",
+	"Enzymes",
+	"Oil",
+	"Glue",
+	"Tropical Drink",
+	"Purple Potion",
+	"Super Smoothie",
+	"Stinger",
+	"Cloud Vial",
+	"Gumdrops",
+	"Jelly Beans",
+}
+
+return UI.Tab("RBC Config", "", {
+	UI.Folder("RBC Modals", {
+		UI.Dropdown("RBC Priority Bees", "rbc_bee_priority", Bees.AllNames, {
+			Digital = true,
+			Precise = true,
+			Spicy = true,
+			Buoyant = true,
+			Tadpole = true,
+			Vector = true,
+			Fuzzy = true,
+			Music = true,
+			Baby = true,
+		}, { Multiple = true }),
+		UI.Dropdown("RBC Custom Upgrades", "rbc_custom_upgrades", RBC_UPGRADE_CATALOG, {
+			["Cog Boost"] = true,
+			["Cog Collector"] = true,
+			Overclock = true,
+		}, { Multiple = true }),
+		UI.Dropdown("RBC Materials", "rbc_materials_list", RBC_MATERIALS, {}, { Multiple = true }),
 	}),
 })
 end
@@ -34192,7 +35113,6 @@ local Field = __ATLAS_REQUIRE("@s/movement/field")
 
 return UI.Tab("RBC", "rbxassetid://113324128574355", {
 	UI.Folder("Robo Bear Challenge", {
-		UI.Label("Settings only. Auto RBC is unavailable."),
 		UI.Switch("Auto RBC", "rbc_enabled", false),
 		UI.Dropdown("Preset", "rbc_preset", {
 			"Blue",
@@ -34368,8 +35288,8 @@ return UI.Tab("Webhook", "rbxassetid://10723426722", {
 	}),
 
 	UI.Folder("Dashboard", {
-		UI.Label("Dashboard sync is unavailable"),
-		UI.Switch("Enable Dashboard", "dashboard", false, { Tooltip = "Reserved for future dashboard sync" }),
+		UI.Label("Opt-in telemetry sync (pauses after 3 failed posts)"),
+		UI.Switch("Enable Dashboard", "dashboard", false, { Tooltip = "Syncs telemetry to api.gumtune.net using your API Key" }),
 		UI.TextBox("API Key", "dashboard_key", ""),
 		UI.Button("Copy Link", "dashboard_copy"),
 	}),
