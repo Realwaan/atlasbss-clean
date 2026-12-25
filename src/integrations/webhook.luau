@@ -76,20 +76,35 @@ const function build_status_fields(elapsed: number, gained: number): { EmbedFiel
 	const cache = safe_cache()
 
 	if StateConfig.webhook_balloon and cache then
-		const balloon = cache.BalloonPollen
-		if type(balloon) == "number" then
+		const hb = cache.HiveBalloon
+		const balloon = if type(hb) == "table" and type(hb.Pollen) == "number"
+			then hb.Pollen
+			else cache.BalloonPollen
+		if type(balloon) == "number" and balloon > 0 then
 			table.insert(fields, { name = "Balloon Pollen", value = FormatNum(balloon), inline = true })
 		end
 	end
 
 	if StateConfig.webhook_nectars then
 		const lines = {}
-		const now = os.time()
+		const now = if workspace and type(workspace.GetServerTimeNow) == "function"
+			then workspace:GetServerTimeNow()
+			else os.time()
+		const NECTAR_MAX_DUR = 86400
 		for _, nectar in NECTAR_NAMES do
-			const ok, timer_start, combo = pcall(Remotes.GetBuffInfo, nectar)
-			if ok and timer_start ~= nil then
+			const ok, tile = pcall(Remotes.GetBuffTile, nectar)
+			if ok and type(tile) == "table" then
 				const short_name = nectar:gsub(" Nectar", "")
-				const pct = if type(combo) == "number" then `{math.floor(combo)}%` else "Active"
+				local pct = "Active"
+				if type(tile.TimerStart) == "number" and type(tile.TimerDur) == "number" and tile.TimerDur > 0 then
+					const remaining = math.clamp((tile.TimerStart + tile.TimerDur) - now, 0, NECTAR_MAX_DUR)
+					if remaining > 0 then
+						const p = math.clamp(math.floor((remaining / NECTAR_MAX_DUR) * 100 + 0.5), 1, 100)
+						pct = `{p}%`
+					else
+						continue
+					end
+				end
 				table.insert(lines, `{short_name}: {pct}`)
 			end
 		end
@@ -103,7 +118,7 @@ const function build_status_fields(elapsed: number, gained: number): { EmbedFiel
 		if ok and type(planters) == "table" then
 			const lines = {}
 			for _, p in planters do
-				if type(p) == "table" and p.Type then
+				if type(p) == "table" and p.Type and p.Active ~= false and not p.Collected then
 					const pct = if type(p.GrowthPercent) == "number"
 						then `{math.floor(p.GrowthPercent * 100)}%`
 						else "?"

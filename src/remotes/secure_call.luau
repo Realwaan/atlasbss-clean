@@ -34,6 +34,13 @@ local function buildArtifacts(mask: Instance, renv: { [any]: any })
 	return (loader :: (...any) -> ...any)()
 end
 
+const function resolve_identity_fns(): (() -> number, (number) -> ())
+	const get_id = getthreadidentity or getidentity or (type(syn) == "table" and syn.get_thread_identity)
+	const set_id = setthreadidentity or setidentity or (type(syn) == "table" and syn.set_thread_identity)
+	assert(type(get_id) == "function" and type(set_id) == "function", "Executor missing thread identity API")
+	return get_id, set_id
+end
+
 return function(func: (...any) -> ...any, mask: Instance, ...: any): ...any
 	assert(type(func) == "function", `invalid argument #1 to 'secure_call' (function expected, got {typeof(func)})`)
 	assert(
@@ -45,7 +52,8 @@ return function(func: (...any) -> ...any, mask: Instance, ...: any): ...any
 		`invalid argument #2 to 'secure_call' (LuaSourceContainer expected, got {typeof(mask)})`
 	)
 
-	local level: number = getthreadidentity()
+	const get_id, set_id = resolve_identity_fns()
+	local level: number = get_id()
 	local renv: { [any]: any } = getrenv()
 	local cached = cache[mask]
 
@@ -65,11 +73,11 @@ return function(func: (...any) -> ...any, mask: Instance, ...: any): ...any
 	end
 
 	local haveSavedEnv, savedThreadEnv = pcall(getfenv, 0)
-	setthreadidentity(2)
+	set_id(2)
 
 	local args = table.pack(...)
 	local response = table.pack(pcall(sentinel, renv, func, table.unpack(args, 1, args.n)))
-	setthreadidentity(level)
+	set_id(level)
 
 	if haveSavedEnv then
 		pcall(setfenv, 0, savedThreadEnv)

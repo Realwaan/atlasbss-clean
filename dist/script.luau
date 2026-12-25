@@ -2,17 +2,17 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- Licensed strictly under GNU AGPL version 3 (no later version).
 -- Provided without warranty; see LICENSE.
--- Bundled from auditable src/ via scripts/bundle.py (hardened atlasbss-improved)
+-- Bundled from auditable src/ via scripts/bundle.py (hardened atlasbss-clean, type & const stripped)
 
 local __ATLAS_NIL = newproxy and newproxy(false) or {}
-local __ATLAS_CACHE: { [string]: any } = {}
-local __ATLAS_MODS: { [string]: () -> any } = {}
+local __ATLAS_CACHE = {}
+local __ATLAS_MODS = {}
 
-local function __ATLAS_NOOP(): any
+local function __ATLAS_NOOP()
 	return nil
 end
 
-local function __ATLAS_REQUIRE(id: string): any
+local function __ATLAS_REQUIRE(id)
 	local cached = __ATLAS_CACHE[id]
 	if cached ~= nil then
 		return if cached == __ATLAS_NIL then nil else cached
@@ -33,15 +33,13 @@ end
 if _G.dev == nil then _G.dev = false end
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.3.2"
+return "Atlas Clean v1.3.3"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
-const Remotes = __ATLAS_REQUIRE("@s/remotes")
-const StarterGui = __ATLAS_REQUIRE("@s/services").StarterGui
-const Dialog = __ATLAS_REQUIRE("@s/tasks/main/2.menus").Dialog
+local StarterGui = __ATLAS_REQUIRE("@s/services").StarterGui
 
-const function safe_notify(text: string)
+local function safe_notify(text)
 	pcall(function()
 		StarterGui:SetCore("SendNotification", {
 			Title = "Atlas Clean — Executor Check",
@@ -51,11 +49,20 @@ const function safe_notify(text: string)
 	end)
 end
 
-return function(): boolean
-	const missing: { string } = {}
+local function has_identity_api()
+	local get_id = getthreadidentity or getidentity or (type(syn) == "table" and syn.get_thread_identity)
+	local set_id = setthreadidentity or setidentity or (type(syn) == "table" and syn.set_thread_identity)
+	return type(get_id) == "function" and type(set_id) == "function"
+end
+
+return function()
+	local missing = {}
 
 	if type(debug) ~= "table" or type(debug.getupvalue) ~= "function" then
 		table.insert(missing, "debug.getupvalue")
+	end
+	if type(debug) ~= "table" or type(debug.getupvalues) ~= "function" or type(debug.setupvalue) ~= "function" then
+		table.insert(missing, "debug.getupvalues/setupvalue")
 	end
 	if type(getconnections) ~= "function" then
 		table.insert(missing, "getconnections")
@@ -63,26 +70,46 @@ return function(): boolean
 	if type(hookfunction) ~= "function" then
 		table.insert(missing, "hookfunction")
 	end
+	if type(getrenv) ~= "function" then
+		table.insert(missing, "getrenv")
+	end
+	if not has_identity_api() then
+		table.insert(missing, "getthreadidentity/setthreadidentity")
+	end
 
 	if #missing == 0 then
-		const cache_ok, cache_val = pcall(Remotes.Cache)
-		if not cache_ok or not cache_val then
-			table.insert(missing, "Remotes.Cache")
+		local rem_ok, Remotes = pcall(function()
+			return __ATLAS_REQUIRE("@s/remotes")
+		end)
+		if not rem_ok or type(Remotes) ~= "table" then
+			table.insert(missing, `Remotes init ({tostring(Remotes)})`)
 		else
-			const upv_ok, upv = pcall(debug.getupvalue, Remotes.LocalPlanters, 1)
-			if not upv_ok or type(upv) ~= "table" then
-				table.insert(missing, "LocalPlanters upvalue")
+			local cache_ok, cache_val = pcall(Remotes.Cache)
+			if not cache_ok or type(cache_val) ~= "table" then
+				table.insert(missing, "Remotes.Cache")
+			else
+				local upv_ok, upv = pcall(debug.getupvalue, Remotes.LocalPlanters, 1)
+				if not upv_ok or type(upv) ~= "table" then
+					table.insert(missing, "LocalPlanters upvalue")
+				end
 			end
 		end
 
-		const conn_ok, conns = pcall(getconnections, Dialog.ButtonOverlay.MouseButton1Click)
-		if not conn_ok or type(conns) ~= "table" or not conns[1] or type(conns[1].Function) ~= "function" then
-			table.insert(missing, "Dialog MouseButton1Click connection")
+		local menu_ok, Menus = pcall(function()
+			return __ATLAS_REQUIRE("@s/tasks/main/2.menus")
+		end)
+		if not menu_ok or type(Menus) ~= "table" or not Menus.Dialog then
+			table.insert(missing, "Dialog UI")
+		else
+			local conn_ok, conns = pcall(getconnections, Menus.Dialog.ButtonOverlay.MouseButton1Click)
+			if not conn_ok or type(conns) ~= "table" or not conns[1] or type(conns[1].Function) ~= "function" then
+				table.insert(missing, "Dialog MouseButton1Click connection")
+			end
 		end
 	end
 
 	if #missing > 0 then
-		const msg = `Executor missing required APIs: {table.concat(missing, ", ")}`
+		local msg = `Executor missing required APIs: {table.concat(missing, ", ")}`
 		warn(`[Atlas Clean] {msg}`)
 		safe_notify(msg)
 		return false
@@ -93,20 +120,20 @@ end
 end
 
 __ATLAS_MODS["@s/checks/hive"] = function()
-const State = __ATLAS_REQUIRE("@s/state")
-const Services = __ATLAS_REQUIRE("@s/services")
+local State = __ATLAS_REQUIRE("@s/state")
+local Services = __ATLAS_REQUIRE("@s/services")
 
-const RunService = Services.RunService
-const Player = Services.LocalPlayer
+local RunService = Services.RunService
+local Player = Services.LocalPlayer
 
-const WaitWhile = Services.WaitWhile
-const Button = __ATLAS_REQUIRE("@s/remotes").Button
-const Move = __ATLAS_REQUIRE("@s/movement").Move
+local WaitWhile = Services.WaitWhile
+local Button = __ATLAS_REQUIRE("@s/remotes").Button
+local Move = __ATLAS_REQUIRE("@s/movement").Move
 
-type Hive = typeof(workspace.Honeycombs.Hive1)?
 
-const function claimhive(i: number): boolean
-	const hive = workspace.Honeycombs:FindFirstChild(`Hive{i}`) :: Hive
+
+local function claimhive(i)
+	local hive = workspace.Honeycombs:FindFirstChild(`Hive{i}`)
 
 	if hive and not hive.Owner.Value then
 		for _ = 1, 4 do
@@ -123,10 +150,10 @@ const function claimhive(i: number): boolean
 			end
 
 			table.clear(State.Context)
-			const platform = hive.Platform.Value
+			local platform = hive.Platform.Value
 
 			if platform and Move(hive.patharrow.Base.Position, `Hive{i}`) then
-				const text, color = Button("Hives", true, Player, platform)
+				local text, color = Button("Hives", true, Player, platform)
 
 				if text == "Claim Hive" and color ~= "Red" then
 					Button("Hives", nil, Player, platform)
@@ -150,7 +177,7 @@ return function()
 		return
 	end
 
-	const hive_num = _G.hive
+	local hive_num = _G.hive
 	local start, finish, step = 6, 1, -1
 
 	if hive_num then
@@ -180,28 +207,28 @@ end
 end
 
 __ATLAS_MODS["@s/core/config"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const State = __ATLAS_REQUIRE("@s/state")
-const HttpService = __ATLAS_REQUIRE("@s/services").HttpService
+local Types = __ATLAS_REQUIRE("@s/types")
+local State = __ATLAS_REQUIRE("@s/state")
+local HttpService = __ATLAS_REQUIRE("@s/services").HttpService
 
-type ConfigValue = boolean | number | string | { [string]: boolean? }
-type ActionCallback = (new: ConfigValue?, old: ConfigValue?) -> ()
 
-type ConfigEvents = {
-	Update: ((value: ConfigValue) -> ())?,
-	Listeners: { (value: ConfigValue) -> ()? },
-	DropdownClose: (() -> ())?,
-}
 
-const StateConfig: { [string]: ConfigValue? } = {}
-const Defaults: { [string]: ConfigValue? } = {}
-const Sliders: { [string]: Types.SchemaSlider? } = {}
-const Actions: { [string]: ActionCallback? } = {}
-const Events: { [string]: ConfigEvents? } = {}
+
+
+
+
+
+
+
+local StateConfig = {}
+local Defaults = {}
+local Sliders = {}
+local Actions = {}
+local Events = {}
 
 --- Keys excluded from config export/import and stored separately in `atlas/_secrets.json`
 --- so sharing exported JSON or config files never exposes credentials or discard lists.
-const EXCLUDED_FROM_EXPORT: { [string]: boolean? } = {
+local EXCLUDED_FROM_EXPORT = {
 	webhook_url = true,
 	webhook_graph_url = true,
 	webhook_disconnect_id = true,
@@ -210,9 +237,9 @@ const EXCLUDED_FROM_EXPORT: { [string]: boolean? } = {
 	discard_beequips = true,
 }
 
-const SECRETS_PATH = "atlas/_secrets.json"
+local SECRETS_PATH = "atlas/_secrets.json"
 
-const function values_equal(a: ConfigValue?, b: ConfigValue?): boolean
+local function values_equal(a, b)
 	if a == b then
 		return true
 	end
@@ -235,15 +262,15 @@ const function values_equal(a: ConfigValue?, b: ConfigValue?): boolean
 	return true
 end
 
-const function GetSliderValue(value: number, min: number, max: number, step: number?): number
-	const clamped = math.clamp(value, min, max)
-	const rounded = if step then math.floor(clamped / step + 0.5) * step else math.floor(clamped)
+local function GetSliderValue(value, min, max, step)
+	local clamped = math.clamp(value, min, max)
+	local rounded = if step then math.floor(clamped / step + 0.5) * step else math.floor(clamped)
 	return math.clamp(rounded, min, max)
 end
 
-const function GenerateDefaults(schema: Types.Schema)
+local function GenerateDefaults(schema)
 	for _, tab in schema do
-		const folders: { Types.SchemaFolder } = {}
+		local folders = {}
 
 		for _, child in tab.Children do
 			if child.Kind == "navbar" then
@@ -261,15 +288,15 @@ const function GenerateDefaults(schema: Types.Schema)
 			end
 
 			for _, item in folder.Children do
-				local id: string
-				local default: ConfigValue?
+				local id
+				local default
 
 				if item.Kind == "slider" then
 					id = item.ID
 					Sliders[id] = item
 
-					const val = item.Default or item.Min
-					const step = if item.Options then item.Options.Step else nil
+					local val = item.Default or item.Min
+					local step = if item.Options then item.Options.Step else nil
 					default = GetSliderValue(val, item.Min, item.Max, step)
 				elseif item.Kind == "dropdown" then
 					id = item.ID
@@ -295,15 +322,15 @@ const function GenerateDefaults(schema: Types.Schema)
 	end
 end
 
-const function Export(include_excluded: boolean?)
-	const config = {}
+local function Export(include_excluded)
+	local config = {}
 
 	for id, default in Defaults do
 		if not include_excluded and EXCLUDED_FROM_EXPORT[id] then
 			continue
 		end
 
-		const current = StateConfig[id]
+		local current = StateConfig[id]
 
 		if not values_equal(current, default) then
 			config[id] = current
@@ -313,17 +340,17 @@ const function Export(include_excluded: boolean?)
 	return HttpService:JSONEncode(config)
 end
 
-const function SaveSecrets(): (boolean, string?)
-	const secrets = {}
+local function SaveSecrets()
+	local secrets = {}
 	for id in EXCLUDED_FROM_EXPORT do
-		const default = Defaults[id]
-		const current = StateConfig[id]
+		local default = Defaults[id]
+		local current = StateConfig[id]
 		if default ~= nil and not values_equal(current, default) then
 			secrets[id] = current
 		end
 	end
 
-	const ok, err = pcall(function()
+	local ok, err = pcall(function()
 		-- stylua: ignore
 		if not isfolder("atlas") then makefolder("atlas") end
 		writefile(SECRETS_PATH, HttpService:JSONEncode(secrets))
@@ -332,27 +359,27 @@ const function SaveSecrets(): (boolean, string?)
 	return ok, if ok then nil else tostring(err)
 end
 
-const function LoadSecrets(): (boolean, string?)
+local function LoadSecrets()
 	if not isfile(SECRETS_PATH) then
 		return true, nil
 	end
 
-	const ok, raw = pcall(readfile, SECRETS_PATH)
+	local ok, raw = pcall(readfile, SECRETS_PATH)
 	if not ok then
 		return false, `Failed to read secrets file: {raw}`
 	end
 
-	const ok2, decoded = pcall(HttpService.JSONDecode, HttpService, raw)
+	local ok2, decoded = pcall(HttpService.JSONDecode, HttpService, raw)
 	if not ok2 or type(decoded) ~= "table" then
 		return false, `Failed to decode secrets JSON: {decoded}`
 	end
 
 	for id in EXCLUDED_FROM_EXPORT do
-		const default = Defaults[id]
-		const value = decoded[id]
+		local default = Defaults[id]
+		local value = decoded[id]
 		if default ~= nil and value ~= nil and type(value) == type(default) then
 			StateConfig[id] = value
-			const events_map = Events[id]
+			local events_map = Events[id]
 			if events_map and events_map.Update then
 				events_map.Update(value)
 			end
@@ -362,12 +389,12 @@ const function LoadSecrets(): (boolean, string?)
 	return true, nil
 end
 
-const function WriteConfig(name: string, contents: string?): (boolean, string?)
+local function WriteConfig(name, contents)
 	if name == "" or name:match("[/\\]") or name:match("%.%.") then
 		return false, "Invalid config name"
 	end
 
-	const ok, err = pcall(function()
+	local ok, err = pcall(function()
 		-- stylua: ignore
 		if not isfolder("atlas") then makefolder("atlas") end
 		writefile(`atlas/{name}.json`, contents or Export(false))
@@ -376,10 +403,10 @@ const function WriteConfig(name: string, contents: string?): (boolean, string?)
 	return ok, if ok then nil else tostring(err)
 end
 
-local pending_save: thread?
+local pending_save
 local changed = false
 
-const function SaveConfig(now: boolean?, force: boolean?): (boolean, string?)
+local function SaveConfig(now, force)
 	if pending_save then
 		task.cancel(pending_save)
 		pending_save = nil
@@ -390,19 +417,19 @@ const function SaveConfig(now: boolean?, force: boolean?): (boolean, string?)
 		changed = changed or force == true
 		if not changed then return true, nil end
 
-		const ok, err = WriteConfig(State.ActiveConfig)
+		local ok, err = WriteConfig(State.ActiveConfig)
 		if not ok then return false, err end
-		const ok_s, err_s = SaveSecrets()
+		local ok_s, err_s = SaveSecrets()
 		if not ok_s then return false, err_s end
 		changed = false
 	else
 		changed = true
 		pending_save = task.delay(1, function()
 			pending_save = nil
-			const ok, err = SaveConfig(true)
+			local ok, err = SaveConfig(true)
 
 			if not ok and err then
-				const notify = State.Notify
+				local notify = State.Notify
 				if notify then
 					notify("Failed to save config", err, { Type = "error" })
 				else
@@ -415,16 +442,16 @@ const function SaveConfig(now: boolean?, force: boolean?): (boolean, string?)
 	return true, nil
 end
 
-const function RunAction(id: string, value: ConfigValue?, old: ConfigValue?)
+local function RunAction(id, value, old)
 	-- stylua: ignore start
-	const action = Actions[id]
+	local action = Actions[id]
 	if not action then return end
 	-- stylua: ignore end
 
-	const ok, err = pcall(action, value, old)
+	local ok, err = pcall(action, value, old)
 
 	if not ok then
-		const notify = State.Notify
+		local notify = State.Notify
 		if notify then
 			notify(`Action Failed: {id}`, tostring(err), { Type = "error" })
 		else
@@ -434,18 +461,18 @@ const function RunAction(id: string, value: ConfigValue?, old: ConfigValue?)
 end
 
 --- `silent = true` skips calling the action and automatic save but still updates the UI.
-const function Set(id: string, value: ConfigValue, silent: boolean?): boolean
-	const old = StateConfig[id]
+local function Set(id, value, silent)
+	local old = StateConfig[id]
 	if values_equal(old, value) then
 		return false
 	end
 
 	StateConfig[id] = value
-	const events_map = Events[id]
+	local events_map = Events[id]
 
 	if events_map then
 		-- stylua: ignore start
-		const update = events_map.Update
+		local update = events_map.Update
 		if update then update(value) end
 		-- stylua: ignore end
 
@@ -464,24 +491,24 @@ const function Set(id: string, value: ConfigValue, silent: boolean?): boolean
 	return true
 end
 
-const function GetUpdateEvent(id: string): ((value: ConfigValue) -> ())?
-	const events_map = Events[id]
+local function GetUpdateEvent(id)
+	local events_map = Events[id]
 	return events_map and events_map.Update
 end
 
-const function GetEvents(id: string): ConfigEvents
+local function GetEvents(id)
 	local events_map = Events[id]
 	if events_map then
 		return events_map
 	else
-		const new: ConfigEvents = { Listeners = {} }
+		local new = { Listeners = {} }
 		Events[id] = new
 		return new
 	end
 end
 
-const function BindUpdate(instance: Instance, id: string, update: (ConfigValue) -> ())
-	const events = GetEvents(id)
+local function BindUpdate(instance, id, update)
+	local events = GetEvents(id)
 	events.Update = update
 
 	instance.Destroying:Once(function()
@@ -489,16 +516,16 @@ const function BindUpdate(instance: Instance, id: string, update: (ConfigValue) 
 	end)
 end
 
-const function OnChange(id: string, fn: ActionCallback)
+local function OnChange(id, fn)
 	Actions[id] = fn
 end
 
-const function Subscribe(id: string, fn: (value: ConfigValue) -> ())
-	const listeners = GetEvents(id).Listeners
+local function Subscribe(id, fn)
+	local listeners = GetEvents(id).Listeners
 	table.insert(listeners, fn)
 
 	return function()
-		const index = table.find(listeners, fn)
+		local index = table.find(listeners, fn)
 		if index then
 			table.remove(listeners, index)
 		end
@@ -506,7 +533,7 @@ const function Subscribe(id: string, fn: (value: ConfigValue) -> ())
 end
 
 return {
-	State = StateConfig :: Types.StateConfig,
+	State = StateConfig,
 	Values = StateConfig,
 	Defaults = Defaults,
 	Sliders = Sliders,
@@ -533,10 +560,10 @@ return {
 end
 
 __ATLAS_MODS["@s/core/listeners"] = function()
-const list: { [string]: RBXScriptConnection? } = {}
+local list = {}
 
-const function Add(name: string, listener: RBXScriptConnection)
-	const old = list[name]
+local function Add(name, listener)
+	local old = list[name]
 	list[name] = listener
 
 	if old then
@@ -544,19 +571,19 @@ const function Add(name: string, listener: RBXScriptConnection)
 	end
 end
 
-const function Get(name: string): RBXScriptConnection?
+local function Get(name)
 	return list[name]
 end
 
-const function Disconnect(name: string)
-	const listener = list[name]
+local function Disconnect(name)
+	local listener = list[name]
 	if listener then
 		pcall(listener.Disconnect, listener)
 		list[name] = nil
 	end
 end
 
-const function DisconnectAll()
+local function DisconnectAll()
 	for name in list do
 		Disconnect(name)
 	end
@@ -571,30 +598,30 @@ return {
 end
 
 __ATLAS_MODS["@s/core/manager"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const State = __ATLAS_REQUIRE("@s/state")
-const Context = State.Context
+local Types = __ATLAS_REQUIRE("@s/types")
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
 
-type Task = {
-	read Name: string,
-	read SkipConditions: { Types.TaskSkipCondition? }?,
-	read Priority: number,
-	read FN: (Types.Context) -> boolean | string,
-}
 
-const Queue: { Task } = {}
-const Fallback: { Task } = {}
-const EnabledTasks: { [string]: boolean? } = {}
 
-const Priorities: { [string]: number? } = {}
+
+
+
+
+
+local Queue = {}
+local Fallback = {}
+local EnabledTasks = {}
+
+local Priorities = {}
 local last_priority = 0
 
-const function find_priority_index(list: { Task }, target_prio: number, high: number, inclusive: boolean): number
+local function find_priority_index(list, target_prio, high, inclusive)
 	local low = 1
 
 	while low <= high do
-		const mid = bit32.rshift(low + high, 1)
-		const mid_prio = list[mid].Priority
+		local mid = bit32.rshift(low + high, 1)
+		local mid_prio = list[mid].Priority
 
 		if mid_prio < target_prio or (inclusive and mid_prio == target_prio) then
 			low = mid + 1
@@ -606,48 +633,48 @@ const function find_priority_index(list: { Task }, target_prio: number, high: nu
 	return low
 end
 
-const function Add(
-	name: string,
-	fn: (Types.Context, ...any) -> boolean | string,
-	fallback: boolean?,
-	skip_conditions: { Types.TaskSkipCondition? }?,
-	priority: number?
+local function Add(
+	name,
+	fn,
+	fallback,
+	skip_conditions,
+	priority
 )
-	const target_queue = if fallback then Fallback else Queue
-	const next_prio = priority or (last_priority + 2)
+	local target_queue = if fallback then Fallback else Queue
+	local next_prio = priority or (last_priority + 2)
 
 	Priorities[name] = next_prio
 	last_priority = next_prio
 
-	const entry = {
+	local entry = {
 		Name = name,
 		SkipConditions = skip_conditions,
 		Priority = next_prio,
 		FN = fn,
 	}
 
-	const count = #target_queue
+	local count = #target_queue
 	if count == 0 or target_queue[count].Priority <= next_prio then
 		target_queue[count + 1] = entry
 		return
 	end
 
-	const index = find_priority_index(target_queue, next_prio, count - 1, true)
+	local index = find_priority_index(target_queue, next_prio, count - 1, true)
 	table.insert(target_queue, index, entry)
 end
 
-const function Remove(name: string, fallback: boolean?)
+local function Remove(name, fallback)
 	-- stylua: ignore start
-	const prio = Priorities[name]
+	local prio = Priorities[name]
 	if not prio then return end
 	-- stylua: ignore end
 
 	Priorities[name] = nil
-	const target_queue: { Task } = if fallback then Fallback else Queue
-	const start_index = find_priority_index(target_queue, prio, #target_queue, false)
+	local target_queue = if fallback then Fallback else Queue
+	local start_index = find_priority_index(target_queue, prio, #target_queue, false)
 
 	for i = start_index, #target_queue do
-		const entry = target_queue[i]
+		local entry = target_queue[i]
 		if entry.Priority ~= prio then
 			break
 		end
@@ -659,7 +686,7 @@ const function Remove(name: string, fallback: boolean?)
 	end
 end
 
-const function Cancel(name: string, bool: boolean?, task: Task?, cancel_key: Types.TaskCancelKey, set_value: boolean?)
+local function Cancel(name, bool, task, cancel_key, set_value)
 	if set_value then
 		EnabledTasks[name] = bool or nil
 	end
@@ -668,9 +695,9 @@ const function Cancel(name: string, bool: boolean?, task: Task?, cancel_key: Typ
 		return
 	end
 
-	local cancel: boolean?
+	local cancel
 	if bool then
-		const prio = Priorities[name]
+		local prio = Priorities[name]
 		cancel = if prio then prio <= task.Priority else nil
 	else
 		cancel = task.Name == name and Priorities[name] == task.Priority
@@ -681,18 +708,18 @@ const function Cancel(name: string, bool: boolean?, task: Task?, cancel_key: Typ
 	end
 end
 
-const function CancelTask1(name: string)
-	const t1 = State.Task1
-	const prio = Priorities[name]
+local function CancelTask1(name)
+	local t1 = State.Task1
+	local prio = Priorities[name]
 
 	if t1 and prio and prio < t1.Priority then
 		Context.Cancelled = true
 	end
 end
 
-const function CancelTask2(name: string)
-	const t2 = State.Task2
-	const prio = Priorities[name]
+local function CancelTask2(name)
+	local t2 = State.Task2
+	local prio = Priorities[name]
 
 	if t2 and prio and not Context.Avoid and prio < (Context.Priority or t2.Priority) then
 		Context.Cancelled2 = true
@@ -714,22 +741,22 @@ return {
 end
 
 __ATLAS_MODS["@s/core/tasks"] = function()
-const State = __ATLAS_REQUIRE("@s/state")
-const list: { [string]: thread? } = {}
+local State = __ATLAS_REQUIRE("@s/state")
+local list = {}
 
-const function Cancel(name: string)
-	const t = list[name]
+local function Cancel(name)
+	local t = list[name]
 	if t then
 		pcall(task.cancel, t)
 		list[name] = nil
 	end
 end
 
-const function Add<R...>(name: string, fn: () -> R...)
+local function Add(name, fn)
 	Cancel(name)
 
-	const t = coroutine.create(function()
-		const ok, err = pcall(function()
+	local t = coroutine.create(function()
+		local ok, err = pcall(function()
 			fn()
 			return nil
 		end)
@@ -739,7 +766,7 @@ const function Add<R...>(name: string, fn: () -> R...)
 		end
 
 		if not ok then
-			const notify = assert(State.Notify)
+			local notify = assert(State.Notify)
 			notify(`Task Failed`, `{name}: {err}`, { Type = "error" })
 		end
 	end)
@@ -748,11 +775,11 @@ const function Add<R...>(name: string, fn: () -> R...)
 	task.spawn(t)
 end
 
-const function Get(name: string): thread?
+local function Get(name)
 	return list[name]
 end
 
-const function CancelAll()
+local function CancelAll()
 	for name in list do
 		Cancel(name)
 	end
@@ -767,17 +794,17 @@ return {
 end
 
 __ATLAS_MODS["@s/features/equipment"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const _StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Types = __ATLAS_REQUIRE("@s/types")
+local _StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 
-const State = __ATLAS_REQUIRE("@s/state")
-const Context = State.Context
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
 
-const Remotes = __ATLAS_REQUIRE("@s/remotes")
-const Shops = __ATLAS_REQUIRE("@s/movement/shops")
-const Move = __ATLAS_REQUIRE("@s/movement").Move
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local Shops = __ATLAS_REQUIRE("@s/movement/shops")
+local Move = __ATLAS_REQUIRE("@s/movement").Move
 
-const ShopMap = {
+local ShopMap = {
 	["Gummy Mask"] = Shops.GummyBearShop,
 	["Gummyballer"] = Shops.GummyBearShop,
 	["Bubble Mask"] = Shops.BlueHQ,
@@ -790,9 +817,9 @@ const ShopMap = {
 	["Petal Wand"] = Shops["Petal Shop"],
 }
 
-local failed_end_time: number?
+local failed_end_time
 --- Returns false if context is cancelled. Retries are already handled
-const function Equip(item: string, silent: boolean?): boolean
+local function Equip(item, silent)
 	if failed_end_time then
 		if os.clock() < failed_end_time then
 			return true
@@ -801,16 +828,16 @@ const function Equip(item: string, silent: boolean?): boolean
 		failed_end_time = nil
 	end
 
-	const shop = ShopMap[item]
+	local shop = ShopMap[item]
 	local owned
 
 	if not shop then
 		return true
 	end
 
-	const cache = Remotes.Cache()
-	const mask = string.find(item, "Mask") ~= nil
-	const items = if mask then cache.Accessories else cache.Collectors
+	local cache = Remotes.Cache()
+	local mask = string.find(item, "Mask") ~= nil
+	local items = if mask then cache.Accessories else cache.Collectors
 
 	for _, v in items do
 		if v == item then
@@ -824,7 +851,7 @@ const function Equip(item: string, silent: boolean?): boolean
 	end
 
 	if not silent then
-		const console = assert(State.Console)
+		local console = assert(State.Console)
 		console.Status(nil, "Equiping", item)
 	end
 
@@ -844,7 +871,7 @@ const function Equip(item: string, silent: boolean?): boolean
 		end
 	end
 
-	const data: Types.EquipData = {
+	local data = {
 		Type = item,
 		Category = if mask then "Accessory" else "Collector",
 	}
@@ -853,7 +880,7 @@ const function Equip(item: string, silent: boolean?): boolean
 		task.wait(0.25)
 		return true
 	else
-		const console = assert(State.Console)
+		local console = assert(State.Console)
 		console.Error("Failed to equip", item)
 
 		failed_end_time = os.clock() + 60
@@ -876,39 +903,39 @@ return {
 end
 
 __ATLAS_MODS["@s/features/face"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const State = __ATLAS_REQUIRE("@s/state")
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Types = __ATLAS_REQUIRE("@s/types")
+local State = __ATLAS_REQUIRE("@s/state")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 
-const Tasks = __ATLAS_REQUIRE("@s/core/tasks")
-const RunService = __ATLAS_REQUIRE("@s/services").RunService
+local Tasks = __ATLAS_REQUIRE("@s/core/tasks")
+local RunService = __ATLAS_REQUIRE("@s/services").RunService
 
-const ShiftLock = __ATLAS_REQUIRE("@s/movement/face").ShiftLock
-const GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
-const GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
+local ShiftLock = __ATLAS_REQUIRE("@s/movement/face").ShiftLock
+local GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
+local GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
 
-const Items = __ATLAS_REQUIRE("@s/listeners/state").Items
-const Bubbles = Items.Bubble
-const Balloons = Items.Balloon
-const Blooms = Items.Bloom
-const Flames = Items.Flame
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Bubbles = Items.Bubble
+local Balloons = Items.Balloon
+local Blooms = Items.Bloom
+local Flames = Items.Flame
 
-const function face()
+local function face()
 	while RunService.Heartbeat:Wait() do
 		if State.Status == "farm" then
-			const field = State.FieldName
-			const field_pos = State.FieldPosition
+			local field = State.FieldName
+			local field_pos = State.FieldPosition
 
 			if not field or not field_pos then
 				continue
 			end
 
-			const root = State.Root
-			const start_pos = root.Position
+			local root = State.Root
+			local start_pos = root.Position
 			local nearest, nearestd
 
-			const bubbles = StateConfig.face_bubbles
-			const gbubbles = StateConfig.face_gbubbles
+			local bubbles = StateConfig.face_bubbles
+			local gbubbles = StateConfig.face_gbubbles
 
 			if bubbles or gbubbles then
 				for i, data in Bubbles do
@@ -916,15 +943,15 @@ const function face()
 						continue
 					end
 
-					const pos = data.Position
+					local pos = data.Position
 
 					if GetField(pos, data, Bubbles, i) ~= field then
 						continue
 					end
 
-					const dx = pos.X - start_pos.X
-					const dz = pos.Z - start_pos.Z
-					const distance = dx * dx + dz * dz
+					local dx = pos.X - start_pos.X
+					local dz = pos.Z - start_pos.Z
+					local distance = dx * dx + dz * dz
 
 					if distance > 36 and not (nearestd and distance <= nearestd) then
 						nearest = pos
@@ -933,8 +960,8 @@ const function face()
 				end
 			end
 
-			const balloons = StateConfig.face_balloons
-			const gballoons = StateConfig.face_gballoons
+			local balloons = StateConfig.face_balloons
+			local gballoons = StateConfig.face_gballoons
 
 			if (balloons or gballoons) and GetBuffInfo("Tidal Surge") then
 				for i, data in Balloons do
@@ -942,15 +969,15 @@ const function face()
 						continue
 					end
 
-					const pos = data.Body.Position
+					local pos = data.Body.Position
 
 					if GetField(pos, data, Balloons, i) ~= field then
 						continue
 					end
 
-					const dx = pos.X - start_pos.X
-					const dz = pos.Z - start_pos.Z
-					const distance = dx * dx + dz * dz
+					local dx = pos.X - start_pos.X
+					local dz = pos.Z - start_pos.Z
+					local distance = dx * dx + dz * dz
 
 					if distance > 25 and not (nearestd and distance <= nearestd) then
 						nearest = pos
@@ -961,15 +988,15 @@ const function face()
 
 			if StateConfig.face_blooms then
 				for i, data in Blooms do
-					const pos = data.Position
+					local pos = data.Position
 
 					if GetField(pos, data, Blooms, i) ~= field then
 						continue
 					end
 
-					const dx = pos.X - start_pos.X
-					const dz = pos.Z - start_pos.Z
-					const distance = dx * dx + dz * dz
+					local dx = pos.X - start_pos.X
+					local dz = pos.Z - start_pos.Z
+					local distance = dx * dx + dz * dz
 
 					if distance > 36 and not (nearestd and distance <= nearestd) then
 						nearest = pos
@@ -988,10 +1015,10 @@ const function face()
 							continue
 						end
 
-						const timeleft = data.End - os.clock()
-						const dx = pos.X - start_pos.X
-						const dz = pos.Z - start_pos.Z
-						const distance = dx * dx + dz * dz
+						local timeleft = data.End - os.clock()
+						local dx = pos.X - start_pos.X
+						local dz = pos.Z - start_pos.Z
+						local distance = dx * dx + dz * dz
 
 						if timeleft > 3 and distance < 30 * 30 then
 							dont_refresh = true
@@ -1025,9 +1052,9 @@ const function face()
 							continue
 						end
 
-						const dx = pos.X - start_pos.X
-						const dz = pos.Z - start_pos.Z
-						const distance = dx * dx + dz * dz
+						local dx = pos.X - start_pos.X
+						local dz = pos.Z - start_pos.Z
+						local distance = dx * dx + dz * dz
 
 						if distance > 25 and not (nearestd and distance <= nearestd) then
 							nearest = pos
@@ -1038,9 +1065,9 @@ const function face()
 			end
 
 			if not nearest and StateConfig.face_center then
-				const dx = field_pos.X - start_pos.X
-				const dz = field_pos.Z - start_pos.Z
-				const distance = dx * dx + dz * dz
+				local dx = field_pos.X - start_pos.X
+				local dz = field_pos.Z - start_pos.Z
+				local distance = dx * dx + dz * dz
 
 				if distance > 36 then
 					nearest = field_pos
@@ -1067,7 +1094,7 @@ const function face()
 				end
 			elseif nearest then
 				ShiftLock(true)
-				const camera = workspace.CurrentCamera
+				local camera = workspace.CurrentCamera
 
 				camera.CFrame = CFrame.lookAt(
 					camera.CFrame.Position,
@@ -1075,7 +1102,7 @@ const function face()
 				)
 			end
 		else
-			const gyro = State.Gyro
+			local gyro = State.Gyro
 
 			if gyro then
 				gyro:Destroy()
@@ -1088,7 +1115,7 @@ const function face()
 	end
 end
 
-return function(enabled: Types.ConfigValue?)
+return function(enabled)
 	if enabled and not Tasks.Get("face") then
 		Tasks.Add("face", face)
 	elseif
@@ -1105,7 +1132,7 @@ return function(enabled: Types.ConfigValue?)
 		ShiftLock(false)
 
 		State.StopDig = false
-		const gyro = State.Gyro
+		local gyro = State.Gyro
 
 		if gyro then
 			gyro:Destroy()
@@ -1116,35 +1143,35 @@ end
 end
 
 __ATLAS_MODS["@s/features/materials"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const State = __ATLAS_REQUIRE("@s/state")
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
+local Types = __ATLAS_REQUIRE("@s/types")
+local State = __ATLAS_REQUIRE("@s/state")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
 
-const Remotes = __ATLAS_REQUIRE("@s/remotes")
-const GetBuffInfo = Remotes.GetBuffInfo
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local GetBuffInfo = Remotes.GetBuffInfo
 
-type Material =
-	"Gumdrops"
-	| "Stinger"
-	| "Enzymes"
-	| "Glue"
-	| "Oil"
-	| "Snowflake"
-	| "Blue Extract"
-	| "Red Extract"
-	| "Jelly Beans"
-	| "Cloud Vial"
-	| "Tropical Drink"
-	| "Purple Potion"
-	| "Super Smoothie"
 
-type MaterialData = {
-	Name: Material,
-	DefaultInterval: number, --minutes
-	Seconds: number?, --seconds interval
-}
 
-const List: { MaterialData } = {
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+local List = {
 	{ Name = "Gumdrops", DefaultInterval = 2, Seconds = 2 },
 	{ Name = "Stinger", DefaultInterval = 30, Seconds = 10 },
 	{ Name = "Enzymes", DefaultInterval = 10 },
@@ -1160,17 +1187,17 @@ const List: { MaterialData } = {
 	{ Name = "Super Smoothie", DefaultInterval = 20 },
 }
 
-const function EggType(name: Material): string
+local function EggType(name)
 	return (string.gsub(name, " ", ""))
 end
 
-const function ConfigPrefix(name: Material): string
+local function ConfigPrefix(name)
 	return "materials_" .. string.lower(EggType(name))
 end
 
-const materials = {}
+local materials = {}
 for i, material in List do
-	const prefix = ConfigPrefix(material.Name)
+	local prefix = ConfigPrefix(material.Name)
 
 	materials[i] = {
 		Name = material.Name,
@@ -1189,7 +1216,7 @@ for i, material in List do
 	}
 end
 
-const function has_item_buff(name: Material): boolean
+local function has_item_buff(name)
 	if name == "Cloud Vial" then
 		return GetBuffInfo("Cloud Boost") ~= nil or GetBuffInfo("Cloud Boost+") ~= nil
 	elseif name == "Snowflake" then
@@ -1199,39 +1226,39 @@ const function has_item_buff(name: Material): boolean
 	return GetBuffInfo(name) ~= nil
 end
 
-type Options = {
-	Skip: boolean?,
-	Gumdrops: boolean?,
-	Stingers: boolean?,
-	Enzymes: boolean?,
-	Oil: boolean?,
-	StarSaw: boolean?,
-}
 
-const function Run(
-	_context: Types.Context?,
-	options: Options?,
-	cache: Types.ClientStatCache?,
-	digital: boolean?
-): boolean
-	const data = cache or Remotes.Cache()
-	const times = data.PlayerActiveTimes
 
-	const use_config = StateConfig.materials and not (options and options.Skip)
-	const has_star_saw = data.Abilities and data.Abilities["Star Saw"] ~= nil
 
-	const now = workspace:GetServerTimeNow()
-	local pop: boolean?, scorch: boolean?, gummy: boolean?
+
+
+
+
+
+
+local function Run(
+	_context,
+	options,
+	cache,
+	digital
+)
+	local data = cache or Remotes.Cache()
+	local times = data.PlayerActiveTimes
+
+	local use_config = StateConfig.materials and not (options and options.Skip)
+	local has_star_saw = data.Abilities and data.Abilities["Star Saw"] ~= nil
+
+	local now = workspace:GetServerTimeNow()
+	local pop, scorch, gummy
 
 	for _, material in materials do
 		if (data.Eggs[material.EggType] or 0) <= 0 then
 			continue
 		end
 
-		const name = material.Name
-		const last = times[name]
+		local name = material.Name
+		local last = times[name]
 
-		const elapsed = if last then now - last else math.huge
+		local elapsed = if last then now - last else math.huge
 		local use = false
 
 		if name == "Gumdrops" and elapsed > 2.5 then
@@ -1245,19 +1272,19 @@ const function Run(
 		end
 
 		if not use and use_config and StateConfig[material.Enabled] then
-			const saved = StateConfig[material.Interval]
-			const interval = if type(saved) == "number" then saved else material.DefaultInterval
+			local saved = StateConfig[material.Interval]
+			local interval = if type(saved) == "number" then saved else material.DefaultInterval
 
-			const interval_seconds = interval * material.Seconds
+			local interval_seconds = interval * material.Seconds
 			use = if StateConfig[material.UseAfterInterval] then elapsed >= interval_seconds else nil
 
 			-- stylua: ignore
-			const star_saw = name == "Stinger" and has_star_saw
+			local star_saw = name == "Stinger" and has_star_saw
 				and StateConfig[material.StarSaw] == true
 
-			const when_pop = StateConfig[material.Pop] == true
-			const when_scorch = StateConfig[material.Scorch] == true
-			const when_gummy = StateConfig[material.Gummy] == true
+			local when_pop = StateConfig[material.Pop] == true
+			local when_scorch = StateConfig[material.Scorch] == true
+			local when_gummy = StateConfig[material.Gummy] == true
 
 			if
 				not use
@@ -1279,7 +1306,7 @@ const function Run(
 		end
 
 		if use then
-			const console = assert(State.Console)
+			local console = assert(State.Console)
 			console.Log("Using material:", name)
 
 			Remotes.Event.PlayerActivesCommand({ Name = name })
@@ -1299,20 +1326,20 @@ return {
 end
 
 __ATLAS_MODS["@s/features/memory_match"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
+local Types = __ATLAS_REQUIRE("@s/types")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
 
-const State = __ATLAS_REQUIRE("@s/state")
-const Context = State.Context
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const WaitWhile = Services.WaitWhile
+local Services = __ATLAS_REQUIRE("@s/services")
+local WaitWhile = Services.WaitWhile
 
-const Remotes = __ATLAS_REQUIRE("@s/remotes")
-const SecureCall = __ATLAS_REQUIRE("@s/remotes/secure_call")
-const Mask = Services.ReplicatedStorage.Gui.MemoryMatchGui.MemoryMatchGuiTile
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local SecureCall = __ATLAS_REQUIRE("@s/remotes/secure_call")
+local Mask = Services.ReplicatedStorage.Gui.MemoryMatchGui.MemoryMatchGuiTile
 
-const map = {
+local map = {
 	Basic = "Memory Match",
 	BadgeGuild = "Mega Memory Match",
 	Night = "Night Memory Match",
@@ -1320,26 +1347,26 @@ const map = {
 	Winter = "Winter Memory Match",
 }
 
-type MemoryMatchGame = Types.MemoryMatch & {
-	Finished: boolean?,
-}
 
-const function get_matches(active_game: MemoryMatchGame): { Types.MemoryMatchSlot }?
-	const slots = active_game.Grid.SlotArray
-	const matched = active_game.MatchedTiles
-	const revealed = active_game.RevealedTiles
+
+
+
+local function get_matches(active_game)
+	local slots = active_game.Grid.SlotArray
+	local matched = active_game.MatchedTiles
+	local revealed = active_game.RevealedTiles
 
 	for i, slot1 in slots do
 		if matched[i] then
 			continue
 		end
 
-		const reward1 = revealed[i]
+		local reward1 = revealed[i]
 		if not reward1 then
 			continue
 		end
 
-		const config = StateConfig[`memorymatch_bl_{active_game.GameType.Name}`]
+		local config = StateConfig[`memorymatch_bl_{active_game.GameType.Name}`]
 		assert(type(config) == "table")
 
 		if config[reward1] then
@@ -1351,13 +1378,13 @@ const function get_matches(active_game: MemoryMatchGame): { Types.MemoryMatchSlo
 				continue
 			end
 
-			const reward2 = revealed[i2]
+			local reward2 = revealed[i2]
 			if not reward2 then
 				continue
 			end
 
 			if reward1 == reward2 then
-				const matches = table.create(2) :: { Types.MemoryMatchSlot }
+				local matches = table.create(2)
 
 				if slot1.Tile.Flipped then
 					table.insert(matches, slot1)
@@ -1376,10 +1403,10 @@ const function get_matches(active_game: MemoryMatchGame): { Types.MemoryMatchSlo
 	return nil
 end
 
-return function(): boolean
-	const console = assert(State.Console)
-	const active_game = debug.getupvalue(Remotes.MemoryMatchManager, 2) :: MemoryMatchGame?
-	const grid = if active_game then active_game.Grid else nil
+return function()
+	local console = assert(State.Console)
+	local active_game = debug.getupvalue(Remotes.MemoryMatchManager, 2)
+	local grid = if active_game then active_game.Grid else nil
 
 	if not active_game or not grid then
 		console.Error("No active memory match game found")
@@ -1396,25 +1423,25 @@ return function(): boolean
 		return false
 	end
 
-	const num_tiles = active_game.NumTiles
-	const slots = grid.SlotArray
+	local num_tiles = active_game.NumTiles
+	local slots = grid.SlotArray
 
 	while not Context.Cancelled and active_game.Chances > 0 and grid.Alive do
 		console.Status(true, `Doing {map[active_game.GameType.Name]}: {active_game.Chances} chances remaining`)
-		const matches = get_matches(active_game)
+		local matches = get_matches(active_game)
 
 		if matches then
 			for _, slot in matches do
-				const button = slot.Tile.Button
+				local button = slot.Tile.Button
 
 				if not button:IsA("ImageButton") then
 					console.Error("Invalid slot button")
 					return false
 				end
 
-				const conns = getconnections(button.Activated)
+				local conns = getconnections(button.Activated)
 				for _, conn in conns do
-					const fn = conn.Function
+					local fn = conn.Function
 					if fn then
 						SecureCall(fn, Mask)
 					end
@@ -1431,9 +1458,9 @@ return function(): boolean
 				task.wait(0.15)
 			end
 		else
-			const matched = active_game.MatchedTiles
-			const revealed = active_game.RevealedTiles
-			const candidates = {}
+			local matched = active_game.MatchedTiles
+			local revealed = active_game.RevealedTiles
+			local candidates = {}
 
 			for idx = 1, num_tiles do
 				if not matched[idx] and not revealed[idx] then
@@ -1443,7 +1470,7 @@ return function(): boolean
 
 			if #candidates == 0 then
 				for idx = 1, num_tiles do
-					const s = slots[idx]
+					local s = slots[idx]
 					if not matched[idx] and s and s.Tile.Flipped then
 						table.insert(candidates, idx)
 					end
@@ -1454,18 +1481,18 @@ return function(): boolean
 				break
 			end
 
-			const index = candidates[math.random(#candidates)]
-			const slot = slots[index]
-			const button = slot.Tile.Button
+			local index = candidates[math.random(#candidates)]
+			local slot = slots[index]
+			local button = slot.Tile.Button
 
 			if not button:IsA("ImageButton") then
 				console.Error("Invalid slot button")
 				return false
 			end
 
-			const conns = getconnections(button.Activated)
+			local conns = getconnections(button.Activated)
 			for _, conn in conns do
-				const fn = conn.Function
+				local fn = conn.Function
 				if fn then
 					SecureCall(fn, Mask)
 				end
@@ -1487,11 +1514,11 @@ return function(): boolean
 		return false
 	end
 
-	const rewards = {}
-	const rewards_list = table.create(#active_game.MatchedTiles / 2)
+	local rewards = {}
+	local rewards_list = table.create(#active_game.MatchedTiles / 2)
 
 	for i in active_game.MatchedTiles do
-		const reward = active_game.RevealedTiles[i]
+		local reward = active_game.RevealedTiles[i]
 		rewards[reward] = true
 	end
 
@@ -1505,52 +1532,52 @@ end
 end
 
 __ATLAS_MODS["@s/features/quests"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
-const FieldNames = __ATLAS_REQUIRE("@s/movement/field").FieldNames
-const Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Types = __ATLAS_REQUIRE("@s/types")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local FieldNames = __ATLAS_REQUIRE("@s/movement/field").FieldNames
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 
-const SecureCall = __ATLAS_REQUIRE("@s/remotes/secure_call")
-const ReplicatedStorage = __ATLAS_REQUIRE("@s/services").ReplicatedStorage
+local SecureCall = __ATLAS_REQUIRE("@s/remotes/secure_call")
+local ReplicatedStorage = __ATLAS_REQUIRE("@s/services").ReplicatedStorage
 
-const Remotes = __ATLAS_REQUIRE("@s/remotes")
-const Cache = Remotes.Cache
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local Cache = Remotes.Cache
 
-type QuestData = {
-	Title: string,
-	Description: string,
-	Theme: string?,
 
-	Type: string,
-	Progress: { number }?,
-	Amount: number?,
-	NPC: string?,
-	Field: string?,
-	Color: string?,
-	Type2: string?,
-	Tool: string?,
-	MonsterType: string?,
-	Toy: string?,
-	Planter: string?,
-	Item: string?,
-	NectarType: string?,
-}
 
-type StateQuests = {
-	List: { QuestData },
-	Priority: { QuestData },
-	Planters: { QuestData },
-	Puffshrooms: { QuestData },
-}
 
-const StateQuests: StateQuests = {
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+local StateQuests = {
 	List = {},
 	Priority = {},
 	Planters = {},
 	Puffshrooms = {},
 }
 
-const function npc_enabled(npc: string, repeatable: boolean)
+local function npc_enabled(npc, repeatable)
 	return npc == "Black Bear" and not repeatable and StateConfig.quest_blackbear
 		or npc == "Mother Bear" and StateConfig.quest_motherbear
 		or npc == "Panda Bear" and StateConfig.quest_pandabear
@@ -1569,7 +1596,7 @@ const function npc_enabled(npc: string, repeatable: boolean)
 		or string.find(npc, "Bee Bear", 1, true) and StateConfig.quest_beebear
 end
 
-const function get_quest_type(task_info: Types.QuestTask): string?
+local function get_quest_type(task_info)
 	if task_info.Type == "Collect Pollen" then
 		if task_info.Zone == "Ant Field" then
 			return StateConfig.quest_ants and "Ant" or nil
@@ -1609,7 +1636,7 @@ const function get_quest_type(task_info: Types.QuestTask): string?
 	elseif task_info.Type == "Defeat Puffshrooms" then
 		return if StateConfig.quest_puffs then "Puffshrooms" else nil
 	elseif task_info.Type == "Have Total" then
-		const tag = task_info.Tag
+		local tag = task_info.Tag
 		if StateConfig.quest_near_blooms and type(tag) == "table" and tag[1] == "Petals" then
 			return "Blooms"
 		end
@@ -1630,10 +1657,10 @@ const function get_quest_type(task_info: Types.QuestTask): string?
 	return nil
 end
 
-const function Refresh()
-	const data = Cache()
-	const list, priority = StateQuests.List, StateQuests.Priority
-	const planters, puffshrooms = StateQuests.Planters, StateQuests.Puffshrooms
+local function Refresh()
+	local data = Cache()
+	local list, priority = StateQuests.List, StateQuests.Priority
+	local planters, puffshrooms = StateQuests.Planters, StateQuests.Puffshrooms
 
 	table.clear(list)
 	table.clear(priority)
@@ -1641,7 +1668,7 @@ const function Refresh()
 	table.clear(puffshrooms)
 
 	for _, v in data.Quests.Active do
-		const quest_data = Remotes.QuestData[v.Name]
+		local quest_data = Remotes.QuestData[v.Name]
 
 		if
 			quest_data
@@ -1651,7 +1678,7 @@ const function Refresh()
 			and npc_enabled(quest_data.NPC, quest_data.Repeatable)
 		then
 			local tasks = quest_data.Tasks
-			const progress = Remotes.QuestProgress(tasks, data, v.StartValues, quest_data.Name)
+			local progress = Remotes.QuestProgress(tasks, data, v.StartValues, quest_data.Name)
 
 			if type(tasks) == "function" then
 				tasks = SecureCall(tasks, ReplicatedStorage.Quests, data)
@@ -1663,8 +1690,8 @@ const function Refresh()
 						continue
 					end
 
-					const task_info = tasks[i]
-					const quest_type = get_quest_type(task_info)
+					local task_info = tasks[i]
+					local quest_type = get_quest_type(task_info)
 
 					if not quest_type then
 						continue
@@ -1688,7 +1715,7 @@ const function Refresh()
 						end
 					end
 
-					const quest: QuestData = {
+					local quest = {
 						Type = quest_type,
 						Title = display_name or quest_data.Name,
 						Description = description,
@@ -1697,7 +1724,7 @@ const function Refresh()
 
 					if quest_type == "Farm" or quest_type == "Goo" then
 						if StateConfig.quest_tools and task_info.Tag then
-							const collector = Remotes.Collectors[task_info.Tag]
+							local collector = Remotes.Collectors[task_info.Tag]
 							if not collector or collector.Restricted then
 								continue
 							end
@@ -1708,8 +1735,8 @@ const function Refresh()
 							continue
 						end
 
-						const is_zone = task_info.Zone and FieldNames[task_info.Zone] ~= nil
-						const color = task_info.Color
+						local is_zone = task_info.Zone and FieldNames[task_info.Zone] ~= nil
+						local color = task_info.Color
 
 						if not is_zone and not color then
 							continue
@@ -1736,7 +1763,7 @@ const function Refresh()
 
 						table.insert(list, quest)
 					elseif quest_type == "Duped" then
-						const field = Items.CorruptedField
+						local field = Items.CorruptedField
 						if not field then
 							continue
 						end
@@ -1745,11 +1772,11 @@ const function Refresh()
 						quest.Field = field
 						table.insert(list, quest)
 					elseif quest_type == "Blooms" then
-						const field = if (task_info.Tag[3] == "InByColor" or task_info.Tag[3] == "In")
+						local field = if (task_info.Tag[3] == "InByColor" or task_info.Tag[3] == "In")
 							then task_info.Tag[4]
 							else nil
 
-						const color = if field then task_info.Tag[5] else task_info.Tag[3]
+						local color = if field then task_info.Tag[5] else task_info.Tag[3]
 
 						if field and FieldNames[field] then
 							quest.Field = field
@@ -1784,7 +1811,7 @@ const function Refresh()
 						quest.Toy = task_info.Toy
 						table.insert(priority, quest)
 					elseif quest_type == "Planter Tokens" then
-						const field, count = string.gsub(task_info.Tag, "Planter In ", "")
+						local field, count = string.gsub(task_info.Tag, "Planter In ", "")
 						if FieldNames[field] then
 							quest.Field = field
 						elseif count == 0 then
@@ -1815,7 +1842,7 @@ return {
 end
 
 __ATLAS_MODS["@s/integrations"] = function()
-const function GetUrl(subdomain: string, t: string?): string
+local function GetUrl(subdomain, t)
 	if subdomain == "script.luau" or subdomain == "dev.luau" or subdomain == "loader.luau" then
 		return `https://raw.githubusercontent.com/Realwaan/atlasbss-clean/main/dist/{subdomain}`
 	elseif t == "dashboard" then
@@ -1831,15 +1858,15 @@ const function GetUrl(subdomain: string, t: string?): string
 	end
 end
 
-const request_fn = request
+local request_fn = request
 	or http_request
-	or (httprequest :: any)
-	or (if http then (http :: any).request else nil)
-	or (if syn then (syn :: any).request else nil)
-const State = __ATLAS_REQUIRE("@s/state")
+	or (httprequest)
+	or (if http then (http).request else nil)
+	or (if syn then (syn).request else nil)
+local State = __ATLAS_REQUIRE("@s/state")
 
-const function log_error(message: string, detail: any)
-	const console = State.Console
+local function log_error(message, detail)
+	local console = State.Console
 	if console then
 		console.Error(message, detail)
 	else
@@ -1847,7 +1874,7 @@ const function log_error(message: string, detail: any)
 	end
 end
 
-const function HttpRequest(data: { [string]: any }, message: string): (string?, number?)
+local function HttpRequest(data, message)
 	if not State.Active then
 		return nil, nil
 	end
@@ -1857,7 +1884,7 @@ const function HttpRequest(data: { [string]: any }, message: string): (string?, 
 		return nil, nil
 	end
 
-	const ok, req = pcall(request_fn, data)
+	local ok, req = pcall(request_fn, data)
 	if not ok or type(req) ~= "table" then
 		log_error(message, req)
 		return nil, nil
@@ -1867,7 +1894,7 @@ const function HttpRequest(data: { [string]: any }, message: string): (string?, 
 		log_error(message, req.StatusCode)
 
 		-- print body if not html
-		const content_type: string? = if type(req.Headers) == "table" then req.Headers["Content-Type"] else nil
+		local content_type = if type(req.Headers) == "table" then req.Headers["Content-Type"] else nil
 
 		if not content_type or not content_type:find("text/html", 1, true) then
 			warn(req.Body or req.StatusMessage)
@@ -1879,10 +1906,10 @@ const function HttpRequest(data: { [string]: any }, message: string): (string?, 
 	return req.Body, req.StatusCode
 end
 
-const PNG_MAGIC = "\137PNG\r\n\26\n"
-const MAX_PNG_BYTES = 8 * 1024 * 1024
+local PNG_MAGIC = "\137PNG\r\n\26\n"
+local MAX_PNG_BYTES = 8 * 1024 * 1024
 
-const function IsValidDiscordWebhook(url: string?): boolean
+local function IsValidDiscordWebhook(url)
 	if type(url) ~= "string" or url == "" then
 		return false
 	end
@@ -1893,11 +1920,11 @@ const function IsValidDiscordWebhook(url: string?): boolean
 		or url:match("^https://canary%.discord%.com/api/webhooks/%d+/[%w_%-]+/?$") ~= nil
 end
 
-const function BuildMultipartPNG(
-	payload_json: string,
-	png_bytes: string,
-	guid_fn: (() -> string)?
-): (string?, string?, string?)
+local function BuildMultipartPNG(
+	payload_json,
+	png_bytes,
+	guid_fn
+)
 	if type(png_bytes) ~= "string" or #png_bytes < 8 or png_bytes:sub(1, 8) ~= PNG_MAGIC then
 		return nil, nil, "Invalid PNG payload header"
 	end
@@ -1905,15 +1932,15 @@ const function BuildMultipartPNG(
 		return nil, nil, "PNG payload exceeds 8 MB limit"
 	end
 
-	const HttpService = __ATLAS_REQUIRE("@s/services").HttpService
-	const rand = if guid_fn then guid_fn() else HttpService:GenerateGUID(false)
-	const boundary = `AtlasBoundary_{rand:gsub("[^%w]", "")}`
+	local HttpService = __ATLAS_REQUIRE("@s/services").HttpService
+	local rand = if guid_fn then guid_fn() else HttpService:GenerateGUID(false)
+	local boundary = `AtlasBoundary_{rand:gsub("[^%w]", "")}`
 
 	if payload_json:find(boundary, 1, true) or png_bytes:find(boundary, 1, true) then
 		return nil, nil, "Multipart boundary collision"
 	end
 
-	const body = `--{boundary}\r\n`
+	local body = `--{boundary}\r\n`
 		.. 'Content-Disposition: form-data; name="payload_json"\r\n'
 		.. "Content-Type: application/json\r\n\r\n"
 		.. payload_json
@@ -1935,29 +1962,29 @@ return {
 end
 
 __ATLAS_MODS["@s/integrations/webhook"] = function()
-const Config = __ATLAS_REQUIRE("@s/core/config")
-const StateConfig = Config.State
-const Tasks = __ATLAS_REQUIRE("@s/core/tasks")
-const State = __ATLAS_REQUIRE("@s/state")
-const Remotes = __ATLAS_REQUIRE("@s/remotes")
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local StateConfig = Config.State
+local Tasks = __ATLAS_REQUIRE("@s/core/tasks")
+local State = __ATLAS_REQUIRE("@s/state")
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
 
-const Integrations = __ATLAS_REQUIRE("@s/integrations")
-const HttpRequest = Integrations.Req
-const GetUrl = Integrations.GetUrl
-const IsValidDiscordWebhook = Integrations.IsValidDiscordWebhook
+local Integrations = __ATLAS_REQUIRE("@s/integrations")
+local HttpRequest = Integrations.Req
+local GetUrl = Integrations.GetUrl
+local IsValidDiscordWebhook = Integrations.IsValidDiscordWebhook
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const HttpService = Services.HttpService
-const Player = Services.LocalPlayer
+local Services = __ATLAS_REQUIRE("@s/services")
+local HttpService = Services.HttpService
+local Player = Services.LocalPlayer
 
-const Format = __ATLAS_REQUIRE("@s/utils/format")
-const FormatNum = Format.FormatNum
-const FormatTime = Format.FormatTime
+local Format = __ATLAS_REQUIRE("@s/utils/format")
+local FormatNum = Format.FormatNum
+local FormatTime = Format.FormatTime
 
-const session_start = os.clock()
-local honey_start: number? = nil
+local session_start = os.clock()
+local honey_start = nil
 
-const NECTAR_NAMES = {
+local NECTAR_NAMES = {
 	"Comforting Nectar",
 	"Motivating Nectar",
 	"Satisfying Nectar",
@@ -1965,7 +1992,7 @@ const NECTAR_NAMES = {
 	"Invigorating Nectar",
 }
 
-const TRACKED_ITEMS = {
+local TRACKED_ITEMS = {
 	{ Key = "Ticket", Label = "Tickets" },
 	{ Key = "Stinger", Label = "Stingers" },
 	{ Key = "Gumdrops", Label = "Gumdrops" },
@@ -1976,57 +2003,72 @@ const TRACKED_ITEMS = {
 	{ Key = "MicroConverter", Label = "Micro-Converters" },
 }
 
-const TRACKED_DRIVES = {
+local TRACKED_DRIVES = {
 	{ Key = "RedDrive", Label = "Red" },
 	{ Key = "BlueDrive", Label = "Blue" },
 	{ Key = "WhiteDrive", Label = "White" },
 	{ Key = "GlitchedDrive", Label = "Glitched" },
 }
 
-type EmbedField = {
-	name: string,
-	value: string,
-	inline: boolean?,
-}
 
-const function get_honey(): number
-	const ok, value = pcall(function()
+
+
+
+
+
+local function get_honey()
+	local ok, value = pcall(function()
 		return Player.CoreStats.Honey.Value
 	end)
 	return if ok and type(value) == "number" then value else 0
 end
 
-const function safe_cache(): any
-	const ok, cache = pcall(Remotes.Cache)
+local function safe_cache()
+	local ok, cache = pcall(Remotes.Cache)
 	return if ok and type(cache) == "table" then cache else nil
 end
 
-const function build_status_fields(elapsed: number, gained: number): { EmbedField }
-	const per_hour = gained / math.max(elapsed, 1) * 3600
-	const fields: { EmbedField } = {
+local function build_status_fields(elapsed, gained)
+	local per_hour = gained / math.max(elapsed, 1) * 3600
+	local fields = {
 		{ name = "Uptime", value = FormatTime(elapsed), inline = true },
 		{ name = "Session Honey", value = FormatNum(gained), inline = true },
 		{ name = "Honey / Hour", value = FormatNum(per_hour), inline = true },
 		{ name = "Active Config", value = State.ActiveConfig, inline = true },
 	}
 
-	const cache = safe_cache()
+	local cache = safe_cache()
 
 	if StateConfig.webhook_balloon and cache then
-		const balloon = cache.BalloonPollen
-		if type(balloon) == "number" then
+		local hb = cache.HiveBalloon
+		local balloon = if type(hb) == "table" and type(hb.Pollen) == "number"
+			then hb.Pollen
+			else cache.BalloonPollen
+		if type(balloon) == "number" and balloon > 0 then
 			table.insert(fields, { name = "Balloon Pollen", value = FormatNum(balloon), inline = true })
 		end
 	end
 
 	if StateConfig.webhook_nectars then
-		const lines = {}
-		const now = os.time()
+		local lines = {}
+		local now = if workspace and type(workspace.GetServerTimeNow) == "function"
+			then workspace:GetServerTimeNow()
+			else os.time()
+		local NECTAR_MAX_DUR = 86400
 		for _, nectar in NECTAR_NAMES do
-			const ok, timer_start, combo = pcall(Remotes.GetBuffInfo, nectar)
-			if ok and timer_start ~= nil then
-				const short_name = nectar:gsub(" Nectar", "")
-				const pct = if type(combo) == "number" then `{math.floor(combo)}%` else "Active"
+			local ok, tile = pcall(Remotes.GetBuffTile, nectar)
+			if ok and type(tile) == "table" then
+				local short_name = nectar:gsub(" Nectar", "")
+				local pct = "Active"
+				if type(tile.TimerStart) == "number" and type(tile.TimerDur) == "number" and tile.TimerDur > 0 then
+					local remaining = math.clamp((tile.TimerStart + tile.TimerDur) - now, 0, NECTAR_MAX_DUR)
+					if remaining > 0 then
+						local p = math.clamp(math.floor((remaining / NECTAR_MAX_DUR) * 100 + 0.5), 1, 100)
+						pct = `{p}%`
+					else
+						continue
+					end
+				end
 				table.insert(lines, `{short_name}: {pct}`)
 			end
 		end
@@ -2036,12 +2078,12 @@ const function build_status_fields(elapsed: number, gained: number): { EmbedFiel
 	end
 
 	if StateConfig.webhook_planters and type(debug) == "table" and type(debug.getupvalue) == "function" then
-		const ok, planters = pcall(debug.getupvalue, Remotes.LocalPlanters, 1)
+		local ok, planters = pcall(debug.getupvalue, Remotes.LocalPlanters, 1)
 		if ok and type(planters) == "table" then
-			const lines = {}
+			local lines = {}
 			for _, p in planters do
-				if type(p) == "table" and p.Type then
-					const pct = if type(p.GrowthPercent) == "number"
+				if type(p) == "table" and p.Type and p.Active ~= false and not p.Collected then
+					local pct = if type(p.GrowthPercent) == "number"
 						then `{math.floor(p.GrowthPercent * 100)}%`
 						else "?"
 					table.insert(lines, `{tostring(p.Type)} ({pct})`)
@@ -2054,9 +2096,9 @@ const function build_status_fields(elapsed: number, gained: number): { EmbedFiel
 	end
 
 	if StateConfig.webhook_items and cache and type(cache.Eggs) == "table" then
-		const parts = {}
+		local parts = {}
 		for _, item in TRACKED_ITEMS do
-			const count = cache.Eggs[item.Key]
+			local count = cache.Eggs[item.Key]
 			if type(count) == "number" and count > 0 then
 				table.insert(parts, `{item.Label}: {FormatNum(count)}`)
 			end
@@ -2067,9 +2109,9 @@ const function build_status_fields(elapsed: number, gained: number): { EmbedFiel
 	end
 
 	if StateConfig.webhook_drives and cache and type(cache.Eggs) == "table" then
-		const parts = {}
+		local parts = {}
 		for _, drive in TRACKED_DRIVES do
-			const count = cache.Eggs[drive.Key]
+			local count = cache.Eggs[drive.Key]
 			if type(count) == "number" then
 				table.insert(parts, `{drive.Label}: {count}`)
 			end
@@ -2080,7 +2122,7 @@ const function build_status_fields(elapsed: number, gained: number): { EmbedFiel
 	end
 
 	if StateConfig.webhook_console and State.Console and State.Console.GetRecentLines then
-		const ok, lines = pcall(State.Console.GetRecentLines, 8)
+		local ok, lines = pcall(State.Console.GetRecentLines, 8)
 		if ok and type(lines) == "table" and #lines > 0 then
 			local text = table.concat(lines, "\n")
 			if #text > 950 then
@@ -2093,19 +2135,19 @@ const function build_status_fields(elapsed: number, gained: number): { EmbedFiel
 	return fields
 end
 
-const function SendEmbed(
-	title: string,
-	description: string,
-	fields: { EmbedField }?,
-	color: number?
-): (boolean, string?)
-	const url = StateConfig.webhook_url
+local function SendEmbed(
+	title,
+	description,
+	fields,
+	color
+)
+	local url = StateConfig.webhook_url
 	if not IsValidDiscordWebhook(url) then
 		return false, "Invalid or unset Discord webhook URL (must start with https://discord.com/api/webhooks/)"
 	end
 
-	const exec_name = if identifyexecutor then tostring(identifyexecutor()) else "Unknown"
-	const embed = {
+	local exec_name = if identifyexecutor then tostring(identifyexecutor()) else "Unknown"
+	local embed = {
 		title = title,
 		description = description,
 		color = color or 0x294A7A,
@@ -2115,13 +2157,13 @@ const function SendEmbed(
 		},
 	}
 
-	const payload = HttpService:JSONEncode({
+	local payload = HttpService:JSONEncode({
 		username = "Atlas Clean",
 		avatar_url = GetUrl("icon.png"),
 		embeds = { embed },
 	})
 
-	const body, status = HttpRequest({
+	local body, status = HttpRequest({
 		Method = "POST",
 		Url = url,
 		Headers = { ["Content-Type"] = "application/json" },
@@ -2135,15 +2177,15 @@ const function SendEmbed(
 	return false, body or `HTTP status {tostring(status)}`
 end
 
-const function SendStatus(): (boolean, string?)
-	const current_honey = get_honey()
+local function SendStatus()
+	local current_honey = get_honey()
 	if honey_start == nil then
 		honey_start = current_honey
 	end
 
-	const elapsed = math.max(os.clock() - session_start, 1)
-	const gained = current_honey - (honey_start :: number)
-	const fields = build_status_fields(elapsed, gained)
+	local elapsed = math.max(os.clock() - session_start, 1)
+	local gained = current_honey - (honey_start)
+	local fields = build_status_fields(elapsed, gained)
 
 	return SendEmbed(
 		"Atlas Clean Status Update",
@@ -2152,18 +2194,18 @@ const function SendStatus(): (boolean, string?)
 	)
 end
 
-const function SendTest(): (boolean, string?)
+local function SendTest()
 	return SendEmbed("Atlas Clean Webhook Test", "Webhook configuration is valid and reachable.", nil, 0x1E8E68)
 end
 
-const function NotifyQuestDone(npc_name: string, quest_name: string)
+local function NotifyQuestDone(npc_name, quest_name)
 	if not StateConfig.webhook or not StateConfig.webhook_quest_done then
 		return
 	end
 	task.spawn(SendEmbed, "Quest Completed", `{npc_name}: {quest_name}`, nil, 0x2E7D32)
 end
 
-const function SetEnabled(enabled: boolean)
+local function SetEnabled(enabled)
 	Tasks.Cancel("webhook")
 	if not enabled then
 		return
@@ -2171,11 +2213,11 @@ const function SetEnabled(enabled: boolean)
 
 	Tasks.Add("webhook", function()
 		while State.Active and StateConfig.webhook do
-			const interval_min = if type(StateConfig.webhook_interval) == "number"
+			local interval_min = if type(StateConfig.webhook_interval) == "number"
 				then math.clamp(StateConfig.webhook_interval, 1, 60)
 				else 5
 
-			const ok, err = SendStatus()
+			local ok, err = SendStatus()
 			if not ok and State.Console then
 				State.Console.Warn("Periodic webhook skipped:", err)
 			end
@@ -2196,35 +2238,35 @@ return {
 end
 
 __ATLAS_MODS["@s/integrations/websocket"] = function()
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
-const StateFollow = __ATLAS_REQUIRE("@s/tasks/main/30.follow")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local StateFollow = __ATLAS_REQUIRE("@s/tasks/main/30.follow")
 
-const Tasks = __ATLAS_REQUIRE("@s/core/tasks")
-const FieldNames = __ATLAS_REQUIRE("@s/movement/field").FieldNames
+local Tasks = __ATLAS_REQUIRE("@s/core/tasks")
+local FieldNames = __ATLAS_REQUIRE("@s/movement/field").FieldNames
 
-const Integrations = __ATLAS_REQUIRE("@s/integrations")
-const HttpRequest = Integrations.Req
-const GetUrl = Integrations.GetUrl
-const IsValidDiscordWebhook = Integrations.IsValidDiscordWebhook
-const BuildMultipartPNG = Integrations.BuildMultipartPNG
+local Integrations = __ATLAS_REQUIRE("@s/integrations")
+local HttpRequest = Integrations.Req
+local GetUrl = Integrations.GetUrl
+local IsValidDiscordWebhook = Integrations.IsValidDiscordWebhook
+local BuildMultipartPNG = Integrations.BuildMultipartPNG
 
-const State = __ATLAS_REQUIRE("@s/state")
-const Context = State.Context
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const Players = Services.Players
-const Player = Services.LocalPlayer
-const HttpService = Services.HttpService
+local Services = __ATLAS_REQUIRE("@s/services")
+local Players = Services.Players
+local Player = Services.LocalPlayer
+local HttpService = Services.HttpService
 
-const MIN_BACKOFF = 5
-const MAX_BACKOFF = 60
+local MIN_BACKOFF = 5
+local MAX_BACKOFF = 60
 
 local closing = false
-local socket: typeof(WebSocket.connect(nil :: any))?
+local socket
 
-const function close_socket()
+local function close_socket()
 	if socket then
-		const s = socket
+		local s = socket
 		socket = nil
 		pcall(function()
 			s:Close()
@@ -2232,11 +2274,11 @@ const function close_socket()
 	end
 end
 
-const function send_follow_state(active_socket: typeof(WebSocket.connect(nil :: any)), console: any)
-	const saved = StateConfig.follow
-	const player = if saved ~= "None" then Players:FindFirstChild(saved) else nil
+local function send_follow_state(active_socket, console)
+	local saved = StateConfig.follow
+	local player = if saved ~= "None" then Players:FindFirstChild(saved) else nil
 
-	const msg = HttpService:JSONEncode({
+	local msg = HttpService:JSONEncode({
 		type = "follow",
 		data = if saved ~= "None" and player and player:IsA("Player") then player.UserId else nil,
 	})
@@ -2250,9 +2292,9 @@ const function send_follow_state(active_socket: typeof(WebSocket.connect(nil :: 
 	end)
 end
 
-const function connect_loop()
+local function connect_loop()
 	if not WebSocket or not WebSocket.connect then
-		const console = State.Console
+		local console = State.Console
 		if console then
 			console.Error("Executor does not support WebSocket.connect")
 		end
@@ -2262,15 +2304,15 @@ const function connect_loop()
 	local backoff = MIN_BACKOFF
 
 	while State.Active and not closing do
-		const url = GetUrl(tostring(Player.UserId), "websocket")
-		const console = assert(State.Console)
+		local url = GetUrl(tostring(Player.UserId), "websocket")
+		local console = assert(State.Console)
 
 		if url:sub(1, 5) == "ws://" then
 			console.Warn("WebSocket endpoint uses unencrypted ws:// transport:", url)
 		end
 
-		const start = os.clock()
-		const ok, res = pcall(WebSocket.connect, url)
+		local start = os.clock()
+		local ok, res = pcall(WebSocket.connect, url)
 
 		if not State.Active or closing then
 			if ok and res then
@@ -2297,14 +2339,14 @@ const function connect_loop()
 		res.OnMessage:Connect(function(message)
 			-- stylua: ignore
 			if not State.Active or closing or type(message) ~= "string" then return end
-			const char = string.sub(message, 1, 1)
+			local char = string.sub(message, 1, 1)
 
 			if char == "{" then
 				if _G.dev then
 					console.Log("Received", message)
 				end
 
-				const decoded_ok, content = pcall(HttpService.JSONDecode, HttpService, message)
+				local decoded_ok, content = pcall(HttpService.JSONDecode, HttpService, message)
 				if not decoded_ok or type(content) ~= "table" or type(content.type) ~= "string" then
 					return
 				end
@@ -2313,7 +2355,7 @@ const function connect_loop()
 					if type(content.field) == "string" and FieldNames[content.field] and StateConfig.follow_fields_bl[content.field] then
 						StateFollow.Following = true
 
-						const t1 = State.Task1
+						local t1 = State.Task1
 						if t1 and t1.Name == "setfield" then
 							Context.Cancelled = true
 						end
@@ -2339,14 +2381,14 @@ const function connect_loop()
 					end)
 				end
 			elseif char == "g" then
-				const webhook_url = StateConfig.webhook_graph_url
+				local webhook_url = StateConfig.webhook_graph_url
 				if not IsValidDiscordWebhook(webhook_url) then
 					console.Warn("Skipped graph upload: invalid or unset Discord webhook URL")
 					return
 				end
 
-				const exec_name = if identifyexecutor then tostring(identifyexecutor()) else "Unknown"
-				const json = HttpService:JSONEncode({
+				local exec_name = if identifyexecutor then tostring(identifyexecutor()) else "Unknown"
+				local json = HttpService:JSONEncode({
 					username = "Atlas BSS",
 					avatar_url = GetUrl("icon.png"),
 					embeds = {
@@ -2362,8 +2404,8 @@ const function connect_loop()
 					},
 				})
 
-				const png_bytes = string.sub(message, 3)
-				const form_data, content_type, build_err = BuildMultipartPNG(json, png_bytes)
+				local png_bytes = string.sub(message, 3)
+				local form_data, content_type, build_err = BuildMultipartPNG(json, png_bytes)
 				if not form_data or not content_type then
 					console.Warn("Rejected invalid graph payload from websocket:", build_err)
 					return
@@ -2394,7 +2436,7 @@ const function connect_loop()
 
 			console.Warn("Connection to websocket closed")
 
-			const t1 = State.Task1
+			local t1 = State.Task1
 			if t1 and t1.Name == "setfield" then
 				Context.Cancelled = true
 			end
@@ -2413,12 +2455,12 @@ const function connect_loop()
 	end
 end
 
-const function close()
+local function close()
 	closing = true
 	close_socket()
 end
 
-return function(enabled: boolean)
+return function(enabled)
 	if not enabled then
 		close()
 		Tasks.Cancel("websocket")
@@ -2433,32 +2475,32 @@ end
 end
 
 __ATLAS_MODS["@s/library"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const State = __ATLAS_REQUIRE("@s/state")
+local Types = __ATLAS_REQUIRE("@s/types")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const CoreGui = Services.CoreGui
-const UserInputService = Services.UserInputService
-const WaitWhile = Services.WaitWhile
+local Services = __ATLAS_REQUIRE("@s/services")
+local CoreGui = Services.CoreGui
+local UserInputService = Services.UserInputService
+local WaitWhile = Services.WaitWhile
 
-const Listeners = __ATLAS_REQUIRE("@s/core/listeners")
-const Tasks = __ATLAS_REQUIRE("@s/core/tasks")
-const Hooks = __ATLAS_REQUIRE("@s/listeners/state").List
+local Listeners = __ATLAS_REQUIRE("@s/core/listeners")
+local Tasks = __ATLAS_REQUIRE("@s/core/tasks")
+local Hooks = __ATLAS_REQUIRE("@s/listeners/state").List
 
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
-const AddCorner = Utils.AddCorner
-const AddPadding = Utils.AddPadding
-const AddListLayout = Utils.AddListLayout
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
+local AddCorner = Utils.AddCorner
+local AddPadding = Utils.AddPadding
+local AddListLayout = Utils.AddListLayout
 
-const CreateBarButton = __ATLAS_REQUIRE("@s/library/elements/button_bar")
-const CreateNotification = __ATLAS_REQUIRE("@s/library/features/notification")
-const CreateConsole = __ATLAS_REQUIRE("@s/library/features/console")
-const CreateSearch = __ATLAS_REQUIRE("@s/library/features/search")
+local CreateBarButton = __ATLAS_REQUIRE("@s/library/elements/button_bar")
+local CreateNotification = __ATLAS_REQUIRE("@s/library/features/notification")
+local CreateConsole = __ATLAS_REQUIRE("@s/library/features/console")
+local CreateSearch = __ATLAS_REQUIRE("@s/library/features/search")
 
-const SetupWindow = __ATLAS_REQUIRE("@s/library/elements/window")
-const RenderSchema = __ATLAS_REQUIRE("@s/library/render_schema")
+local SetupWindow = __ATLAS_REQUIRE("@s/library/elements/window")
+local RenderSchema = __ATLAS_REQUIRE("@s/library/render_schema")
 
-return function(title_text: string): Types.UI
+return function(title_text)
 	if _G.atlas then
 		_G.atlas:Destroy()
 
@@ -2467,23 +2509,30 @@ return function(title_text: string): Types.UI
 		end, 3)
 	end
 
-	const screen = Instance.new("ScreenGui")
+	local screen = Instance.new("ScreenGui")
 	screen.DisplayOrder = -1
 	screen.ScreenInsets = Enum.ScreenInsets.None
-	screen.Parent = if not _G.dev and gethui then gethui() else CoreGui
+	local ui_parent = CoreGui
+	if not _G.dev and type(gethui) == "function" then
+		local hui_ok, hui = pcall(gethui)
+		if hui_ok and typeof(hui) == "Instance" then
+			ui_parent = hui
+		end
+	end
+	screen.Parent = ui_parent
 	_G.atlas = screen
 
-	const desktop = screen.AbsoluteSize.X >= 850 and screen.AbsoluteSize.Y >= 500
+	local desktop = screen.AbsoluteSize.X >= 850 and screen.AbsoluteSize.Y >= 500
 	State.Desktop = desktop
 
-	const initial_size = if desktop then Vector2.new(750, 407) else Vector2.new(450, 280)
-	const tabs: { Types.Tab? } = {}
+	local initial_size = if desktop then Vector2.new(750, 407) else Vector2.new(450, 280)
+	local tabs = {}
 
-	type UIMainFrame = Frame & {
-		read Bar: Types.BarInstance,
-	}
+	
 
-	const main = Instance.new("Frame") :: UIMainFrame
+
+
+	local main = Instance.new("Frame")
 	main.Active = true
 	main.BackgroundColor3 = Utils.BackgroundColor
 	main.BorderSizePixel = 0
@@ -2491,7 +2540,7 @@ return function(title_text: string): Types.UI
 	AddCorner(main, 5)
 	main.Parent = screen
 
-	const tabs_frame = Instance.new("Frame")
+	local tabs_frame = Instance.new("Frame")
 	tabs_frame.BackgroundColor3 = Utils.TabsBackColor
 	tabs_frame.BorderSizePixel = 0
 	tabs_frame.Position = UDim2.fromOffset(0, 25)
@@ -2499,7 +2548,7 @@ return function(title_text: string): Types.UI
 	AddCorner(tabs_frame, 5)
 	tabs_frame.Parent = main
 
-	const tab_buttons = Instance.new("ScrollingFrame")
+	local tab_buttons = Instance.new("ScrollingFrame")
 	tab_buttons.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	tab_buttons.BackgroundTransparency = 1
 	tab_buttons.BorderSizePixel = 0
@@ -2512,14 +2561,14 @@ return function(title_text: string): Types.UI
 	AddListLayout(tab_buttons, 4)
 	tab_buttons.Parent = tabs_frame
 
-	const function update_layout_mode(size: Vector2)
-		const new_desktop = size.X >= 700 and size.Y >= 350
+	local function update_layout_mode(size)
+		local new_desktop = size.X >= 700 and size.Y >= 350
 
 		if new_desktop ~= State.Desktop then
 			State.Desktop = new_desktop
 
-			const selected = State.SelectedTab
-			const tab = if selected then tabs[selected.Index] else nil
+			local selected = State.SelectedTab
+			local tab = if selected then tabs[selected.Index] else nil
 
 			if tab then
 				tab.SetLayout(new_desktop)
@@ -2527,32 +2576,32 @@ return function(title_text: string): Types.UI
 		end
 	end
 
-	const window = SetupWindow(main, title_text, screen, initial_size, Vector2.new(450, 280), {
+	local window = SetupWindow(main, title_text, screen, initial_size, Vector2.new(450, 280), {
 		OnSizeChanged = update_layout_mode,
 		PreviewDrag = true,
 	})
 
-	const title_bar = window.Bar
-	const title_label = title_bar.TextLabel
+	local title_bar = window.Bar
+	local title_label = title_bar.TextLabel
 
-	const function SetTitle(value: string?)
+	local function SetTitle(value)
 		--%S is non whitespace
-		const custom_title = if value and value:match("%S") then value else nil
+		local custom_title = if value and value:match("%S") then value else nil
 		title_label.Text = custom_title or title_text
 	end
 
 	main.Position = Utils.CenteredPosition(screen.AbsoluteSize, window.GetExpandedSize())
 
 	State.Notify = CreateNotification(screen)
-	local search: Types.Search?
+	local search
 
-	const console = CreateConsole(screen, main)
-	const console_btn = CreateBarButton(title_bar, "Console", UDim2.new(1, -90, 0.1, 0))
+	local console = CreateConsole(screen, main)
+	local console_btn = CreateBarButton(title_bar, "Console", UDim2.new(1, -90, 0.1, 0))
 	console_btn.Activated:Connect(console.Toggle)
 	State.Console = console
 
 	-- stylua: ignore
-	Listeners.Add("keybinds", UserInputService.InputBegan:Connect(function(input: InputObject)
+	Listeners.Add("keybinds", UserInputService.InputBegan:Connect(function(input)
 		if input.KeyCode == Enum.KeyCode.Semicolon then
 			if UserInputService:GetFocusedTextBox() then
 				return
@@ -2572,7 +2621,7 @@ return function(title_text: string): Types.UI
 				UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)
 				or UserInputService:IsKeyDown(Enum.KeyCode.RightControl)
 			) then
-				const focused = UserInputService:GetFocusedTextBox()
+				local focused = UserInputService:GetFocusedTextBox()
 				if not focused or focused == search.TextBox then
 					main.Visible = true
 					window.SetCollapsed(false)
@@ -2591,8 +2640,8 @@ return function(title_text: string): Types.UI
 			__ATLAS_NOOP().Destroy()
 		end
 
-		const gyro = State.Gyro
-		const root = State.Root
+		local gyro = State.Gyro
+		local root = State.Root
 
 		if gyro then
 			gyro:Destroy()
@@ -2603,8 +2652,10 @@ return function(title_text: string): Types.UI
 			return root.AssemblyLinearVelocity.Magnitude > 0.1
 		end, 2)
 
-		for hook in Hooks do
-			restorefunction(hook)
+		if type(restorefunction) == "function" then
+			for hook in Hooks do
+				pcall(restorefunction, hook)
+			end
 		end
 
 		if _G.atlas == screen then
@@ -2612,21 +2663,21 @@ return function(title_text: string): Types.UI
 		end
 	end)
 
-	type UI = {
-		read Screen: ScreenGui,
-		read Main: UIMainFrame,
-		read TabButtons: ScrollingFrame,
-		read Tabs: { Types.Tab? },
-		read SetTitle: (string?) -> (),
-		read Load: (self: UI, schema: Types.Schema) -> (),
-	}
+	
 
-	const Load: index<UI, "Load"> = function(self, schema)
+
+
+
+
+
+
+
+	local Load = function(self, schema)
 		search = CreateSearch(self)
-		const search_btn = CreateBarButton(title_bar, "Search", UDim2.new(1, -155, 0.1, 0))
+		local search_btn = CreateBarButton(title_bar, "Search", UDim2.new(1, -155, 0.1, 0))
 		search_btn.Activated:Connect(search.Toggle)
 
-		const search_items = RenderSchema(self, schema)
+		local search_items = RenderSchema(self, schema)
 		search.SetItems(search_items)
 	end
 
@@ -2643,35 +2694,35 @@ end
 end
 
 __ATLAS_MODS["@s/library/elements/bar"] = function()
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
-const AddCorner = Utils.AddCorner
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
+local AddCorner = Utils.AddCorner
 
-const TweenService = __ATLAS_REQUIRE("@s/services").TweenService
-local bar_instance: BarInstance?
+local TweenService = __ATLAS_REQUIRE("@s/services").TweenService
+local bar_instance
 
-type BarInstance = Frame & {
-	read UICorner: UICorner,
-	read UIDragDetector: UIDragDetector,
-	read TextLabel: TextLabel,
-	read ImageButton: ImageButton,
-}
 
-const function clone_bar()
+
+
+
+
+
+
+local function clone_bar()
 	if bar_instance then
 		return bar_instance:Clone()
 	end
 
-	const bar = Instance.new("Frame") :: BarInstance
+	local bar = Instance.new("Frame")
 	bar.Name = "Bar"
 	bar.Active = true
 	bar.BorderSizePixel = 0
 	bar.ClipsDescendants = true
-	const corner = AddCorner(bar, 4)
+	local corner = AddCorner(bar, 4)
 	corner.BottomLeftRadius = UDim.new(0, 0)
 	corner.BottomRightRadius = UDim.new(0, 0)
 	bar.Size = UDim2.new(1, 0, 0, 25)
 
-	const title = Instance.new("TextLabel")
+	local title = Instance.new("TextLabel")
 	title.BackgroundTransparency = 1
 	title.Font = Enum.Font.GothamBold
 	title.TextColor3 = Color3.new(1, 1, 1)
@@ -2681,7 +2732,7 @@ const function clone_bar()
 	title.Size = UDim2.new(1, -45, 1, 0)
 	title.Parent = bar
 
-	const indicator = Instance.new("ImageButton")
+	local indicator = Instance.new("ImageButton")
 	indicator.BackgroundTransparency = 1
 	indicator.Image = Utils.Indicator
 	indicator.Rotation = 90
@@ -2693,22 +2744,22 @@ const function clone_bar()
 	return bar:Clone()
 end
 
-return function(parent: GuiObject, title: string, on_toggle: (boolean) -> Tween?, preview_screen: ScreenGui?)
-	const Bar = clone_bar()
+return function(parent, title, on_toggle, preview_screen)
+	local Bar = clone_bar()
 	Utils.BindMainColor(Bar)
 
-	const title_label = Bar.TextLabel
+	local title_label = Bar.TextLabel
 	title_label.Text = title
 
 	do -- Drag
-		const drag = Instance.new("UIDragDetector")
+		local drag = Instance.new("UIDragDetector")
 		drag.ResponseStyle = Enum.UIDragDetectorResponseStyle.CustomOffset
 		drag.Parent = Bar
 
 		local drag_start, position_start
-		local preview: Frame?
+		local preview
 
-		const function clear_drag()
+		local function clear_drag()
 			drag_start = nil
 			position_start = nil
 
@@ -2734,28 +2785,28 @@ return function(parent: GuiObject, title: string, on_toggle: (boolean) -> Tween?
 			Bar.Destroying:Once(clear_drag)
 		end
 
-		const function get_position(position: Vector2): UDim2?
+		local function get_position(position)
 			if drag_start and position_start then
-				const delta = position - drag_start
+				local delta = position - drag_start
 				return position_start + UDim2.fromOffset(delta.X, delta.Y)
 			end
 			return nil
 		end
 
-		drag.DragStart:Connect(function(position: Vector2)
+		drag.DragStart:Connect(function(position)
 			clear_drag()
 			drag_start = position
 			position_start = parent.Position
 
 			if preview_screen then
-				const outline = Instance.new("Frame")
+				local outline = Instance.new("Frame")
 				outline.BackgroundTransparency = 1
 				outline.AnchorPoint = parent.AnchorPoint
 				outline.Position = parent.Position
 				outline.Size = parent.Size
 				AddCorner(outline, 5)
 
-				const stroke = Instance.new("UIStroke")
+				local stroke = Instance.new("UIStroke")
 				stroke.Color = Color3.fromRGB(170, 195, 235)
 				stroke.Thickness = 2
 				stroke.Parent = outline
@@ -2765,17 +2816,17 @@ return function(parent: GuiObject, title: string, on_toggle: (boolean) -> Tween?
 			end
 		end)
 
-		drag.DragContinue:Connect(function(position: Vector2)
-			const next_position = get_position(position)
-			const target = preview or parent
+		drag.DragContinue:Connect(function(position)
+			local next_position = get_position(position)
+			local target = preview or parent
 
 			if next_position and target.Position ~= next_position then
 				target.Position = next_position
 			end
 		end)
 
-		drag.DragEnd:Connect(function(position: Vector2)
-			const next_position = get_position(position)
+		drag.DragEnd:Connect(function(position)
+			local next_position = get_position(position)
 			clear_drag()
 
 			if next_position then
@@ -2785,10 +2836,10 @@ return function(parent: GuiObject, title: string, on_toggle: (boolean) -> Tween?
 	end
 
 	local collapsed = false
-	const ui_corner = Bar.UICorner
-	const indicator = Bar.ImageButton
+	local ui_corner = Bar.UICorner
+	local indicator = Bar.ImageButton
 
-	const function SetCollapsed(value: boolean)
+	local function SetCollapsed(value)
 		-- stylua: ignore start
 		if collapsed == value then return end
 		collapsed = value
@@ -2813,24 +2864,24 @@ end
 end
 
 __ATLAS_MODS["@s/library/elements/button"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Config = __ATLAS_REQUIRE("@s/core/config")
+local Types = __ATLAS_REQUIRE("@s/types")
+local Config = __ATLAS_REQUIRE("@s/core/config")
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const TextService = Services.TextService
-const TweenService = Services.TweenService
+local Services = __ATLAS_REQUIRE("@s/services")
+local TextService = Services.TextService
+local TweenService = Services.TweenService
 
-const CreateConfirm = __ATLAS_REQUIRE("@s/library/features/confirm")
-const ShowIf = __ATLAS_REQUIRE("@s/library/show_if")
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
-const AddCorner = Utils.AddCorner
+local CreateConfirm = __ATLAS_REQUIRE("@s/library/features/confirm")
+local ShowIf = __ATLAS_REQUIRE("@s/library/show_if")
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
+local AddCorner = Utils.AddCorner
 
-const CLICK_EFFECT = "rbxassetid://266543268"
-local button_instance: TextButton
+local CLICK_EFFECT = "rbxassetid://266543268"
+local button_instance
 
-return function(parent: Instance, title: string, id: string?, options: Types.ButtonOptions?)
+return function(parent, title, id, options)
 	if not button_instance then
-		const button = Instance.new("TextButton")
+		local button = Instance.new("TextButton")
 		button_instance = button
 
 		button.AutoButtonColor = false
@@ -2843,28 +2894,28 @@ return function(parent: Instance, title: string, id: string?, options: Types.But
 		AddCorner(button, 4)
 	end
 
-	const instance = button_instance:Clone()
+	local instance = button_instance:Clone()
 	Utils.BindMainColor(instance)
 	instance.Text = title
 
-	const confirm_msg = if options then options.Confirm else nil
-	const confirm = if confirm_msg then CreateConfirm(title, confirm_msg) else nil
+	local confirm_msg = if options then options.Confirm else nil
+	local confirm = if confirm_msg then CreateConfirm(title, confirm_msg) else nil
 
-	const label_width = TextService:GetTextSize(title, 13, Enum.Font.GothamBold, Vector2.new(300, 0)).X + 20
+	local label_width = TextService:GetTextSize(title, 13, Enum.Font.GothamBold, Vector2.new(300, 0)).X + 20
 	instance.Size = UDim2.fromOffset(label_width, 20)
 
 	instance.Activated:Connect(function()
-		const circle = Instance.new("ImageLabel")
+		local circle = Instance.new("ImageLabel")
 		circle.BackgroundTransparency = 1
 		circle.ImageTransparency = 0.5
 		circle.Image = CLICK_EFFECT
 		circle.Parent = instance
 
-		const mouse = Services.UserInputService:GetMouseLocation()
+		local mouse = Services.UserInputService:GetMouseLocation()
 		circle.Position = UDim2.fromOffset(mouse.X - circle.AbsolutePosition.X, mouse.Y - circle.AbsolutePosition.Y)
 
-		const effect_size = instance.AbsoluteSize.X * 1.5
-		const tween = TweenService:Create(circle, Utils.Tween16, {
+		local effect_size = instance.AbsoluteSize.X * 1.5
+		local tween = TweenService:Create(circle, Utils.Tween16, {
 			Size = UDim2.fromOffset(effect_size, effect_size),
 			Position = UDim2.new(0.5, -effect_size / 2, 0.5, -effect_size / 2),
 			ImageTransparency = 1,
@@ -2886,12 +2937,12 @@ end
 end
 
 __ATLAS_MODS["@s/library/elements/button_bar"] = function()
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
-local button_instance: TextButton
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
+local button_instance
 
-return function(parent: GuiObject, text: string, position: UDim2)
+return function(parent, text, position)
 	if not button_instance then
-		const button = Instance.new("TextButton")
+		local button = Instance.new("TextButton")
 		button_instance = button
 
 		button.AutoButtonColor = true
@@ -2905,7 +2956,7 @@ return function(parent: GuiObject, text: string, position: UDim2)
 		Utils.AddCorner(button, 4)
 	end
 
-	const button = button_instance:Clone()
+	local button = button_instance:Clone()
 	button.Text = text
 	button.Position = position
 	button.Parent = parent
@@ -2914,48 +2965,48 @@ end
 end
 
 __ATLAS_MODS["@s/library/elements/colorpicker"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Config = __ATLAS_REQUIRE("@s/core/config")
+local Types = __ATLAS_REQUIRE("@s/types")
+local Config = __ATLAS_REQUIRE("@s/core/config")
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const GuiService = Services.GuiService
+local Services = __ATLAS_REQUIRE("@s/services")
+local GuiService = Services.GuiService
 
-const CreateBarButton = __ATLAS_REQUIRE("@s/library/elements/button_bar")
-const CreateButton = __ATLAS_REQUIRE("@s/library/elements/button")
-const CreateModal = __ATLAS_REQUIRE("@s/library/elements/modal")
-const CreateSlider = __ATLAS_REQUIRE("@s/library/elements/slider")
-const CreateSpace = __ATLAS_REQUIRE("@s/library/elements/space")
-const CreateTextBox = __ATLAS_REQUIRE("@s/library/elements/textbox")
+local CreateBarButton = __ATLAS_REQUIRE("@s/library/elements/button_bar")
+local CreateButton = __ATLAS_REQUIRE("@s/library/elements/button")
+local CreateModal = __ATLAS_REQUIRE("@s/library/elements/modal")
+local CreateSlider = __ATLAS_REQUIRE("@s/library/elements/slider")
+local CreateSpace = __ATLAS_REQUIRE("@s/library/elements/space")
+local CreateTextBox = __ATLAS_REQUIRE("@s/library/elements/textbox")
 
-const ShowIf = __ATLAS_REQUIRE("@s/library/show_if")
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
-const ORIGINAL = Utils.OriginalColor
-local colorpicker_instance: Frame?
+local ShowIf = __ATLAS_REQUIRE("@s/library/show_if")
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
+local ORIGINAL = Utils.OriginalColor
+local colorpicker_instance
 
-const function format_rgb(color: Color3): string
+local function format_rgb(color)
 	return string.format("%d, %d, %d", math.round(color.R * 255), math.round(color.G * 255), math.round(color.B * 255))
 end
 
-const function clone_colorpicker()
+local function clone_colorpicker()
 	if not colorpicker_instance then
-		const palette = Instance.new("Frame")
+		local palette = Instance.new("Frame")
 		colorpicker_instance = palette
 
 		palette.BackgroundTransparency = 1
 		palette.BorderSizePixel = 0
 		palette.Size = UDim2.fromOffset(180, 180)
 
-		const drag = Instance.new("UIDragDetector")
+		local drag = Instance.new("UIDragDetector")
 		drag.ResponseStyle = Enum.UIDragDetectorResponseStyle.CustomOffset
 		drag.Parent = palette
 
-		const circle = Instance.new("ImageLabel")
+		local circle = Instance.new("ImageLabel")
 		circle.BackgroundTransparency = 1
 		circle.Image = "rbxassetid://102199950536953"
 		circle.Size = UDim2.fromScale(1, 1)
 		circle.Parent = palette
 
-		const selector = Instance.new("ImageLabel")
+		local selector = Instance.new("ImageLabel")
 		selector.AnchorPoint = Vector2.new(0.5, 0.5)
 		selector.BackgroundTransparency = 1
 		selector.Image = "rbxassetid://93079291196574"
@@ -2963,38 +3014,38 @@ const function clone_colorpicker()
 		selector.Parent = circle
 	end
 
-	return (colorpicker_instance :: Frame & {
-		read UIDragDetector: UIDragDetector,
-		read ImageLabel: ImageLabel & {
-			read ImageLabel: ImageLabel,
-		},
-	}):Clone()
+	return (colorpicker_instance
+
+
+
+
+):Clone()
 end
 
 return function(
-	ui: Types.UI,
-	parent: Instance,
-	title: string,
-	id: string,
-	initial_value: string,
-	on_changed: ((string, string, boolean?) -> ())?,
-	options: Types.ColorPickerOptions?
+	ui,
+	parent,
+	title,
+	id,
+	initial_value,
+	on_changed,
+	options
 )
-	const ok, parsed_color = pcall(Color3.fromHex, initial_value)
-	const initial_color = if ok then parsed_color else Utils.MainColor()
+	local ok, parsed_color = pcall(Color3.fromHex, initial_value)
+	local initial_color = if ok then parsed_color else Utils.MainColor()
 
-	const instance = CreateButton(parent, title)
+	local instance = CreateButton(parent, title)
 	ShowIf.Bind(instance, options and options.ShowIf)
 
-	local update_from_hsv: ((number, number, number, boolean?) -> ())?
-	local modal_frame: Frame?
+	local update_from_hsv
+	local modal_frame
 
 	local current_color = initial_color
 	local current_h, current_s, current_v = initial_color:ToHSV()
 
-	const brightness_id = `colorpicker:{id}:brightness`
-	const hex_id = `colorpicker:{id}:hex`
-	const rgb_id = `colorpicker:{id}:rgb`
+	local brightness_id = `colorpicker:{id}:brightness`
+	local hex_id = `colorpicker:{id}:hex`
+	local rgb_id = `colorpicker:{id}:rgb`
 
 	instance.Activated:Connect(function()
 		if modal_frame then
@@ -3005,7 +3056,7 @@ return function(
 			return
 		end
 
-		const modal = CreateModal(ui.Screen, ui.Main, "Color Picker")
+		local modal = CreateModal(ui.Screen, ui.Main, "Color Picker")
 		modal_frame = modal.Instance
 
 		modal.Box.TextBox:Destroy()
@@ -3016,21 +3067,21 @@ return function(
 			update_from_hsv = nil
 		end)
 
-		const inset = GuiService:GetGuiInset()
-		local hex_update: (Types.ConfigValue) -> ()
-		local rgb_update: (Types.ConfigValue) -> ()
+		local inset = GuiService:GetGuiInset()
+		local hex_update
+		local rgb_update
 
-		const picker = clone_colorpicker()
-		const pointer = picker.ImageLabel.ImageLabel
+		local picker = clone_colorpicker()
+		local pointer = picker.ImageLabel.ImageLabel
 		picker.Parent = modal.Box
 
-		const slider = CreateSlider(modal.Box, "", brightness_id, 0, 1, current_v, function(_id, value)
+		local slider = CreateSlider(modal.Box, "", brightness_id, 0, 1, current_v, function(_id, value)
 			if update_from_hsv then
 				update_from_hsv(current_h, current_s, value, true)
 			end
 		end, { Step = 0.01, NoTextBox = true })
 
-		const update_brightness = Config.GetUpdateEvent(brightness_id)
+		local update_brightness = Config.GetUpdateEvent(brightness_id)
 		slider.BackgroundColor3 = Color3.new(1, 1, 1)
 
 		for _, child in slider:GetChildren() do
@@ -3041,10 +3092,10 @@ return function(
 
 		CreateTextBox(modal.Box, "Hex", hex_id, "", function(_id, value)
 			if update_from_hsv and type(value) == "string" then
-				const ok, parsed_color = pcall(Color3.fromHex, value)
+				local ok, parsed_color = pcall(Color3.fromHex, value)
 
 				if ok then
-					const h, s, v = parsed_color:ToHSV()
+					local h, s, v = parsed_color:ToHSV()
 					update_from_hsv(h, s, v, true)
 				else
 					hex_update(`#{current_color:ToHex()}`)
@@ -3058,8 +3109,8 @@ return function(
 				r, g, b = tonumber(r), tonumber(g), tonumber(b)
 
 				if r and g and b and r <= 255 and g <= 255 and b <= 255 then
-					const color = Color3.fromRGB(r, g, b)
-					const h, s, v = color:ToHSV()
+					local color = Color3.fromRGB(r, g, b)
+					local h, s, v = color:ToHSV()
 					update_from_hsv(h, s, v, true)
 				else
 					rgb_update(format_rgb(current_color))
@@ -3074,33 +3125,33 @@ return function(
 		Config.Events[hex_id] = nil
 		Config.Events[rgb_id] = nil
 
-		const bright_pointer = Instance.new("ImageLabel")
+		local bright_pointer = Instance.new("ImageLabel")
 		bright_pointer.AnchorPoint = Vector2.new(0.5, 0.5)
 		bright_pointer.BackgroundTransparency = 1
 		bright_pointer.Image = "rbxassetid://15702060640"
 		bright_pointer.Size = UDim2.fromOffset(20, 20)
 		bright_pointer.Parent = slider
 
-		const uigradient = Instance.new("UIGradient")
+		local uigradient = Instance.new("UIGradient")
 		uigradient.Parent = slider
 
-		update_from_hsv = function(h: number, s: number, v: number, notify: boolean?)
+		update_from_hsv = function(h, s, v, notify)
 			current_h, current_s, current_v = h, s, v
-			const color = Color3.fromHSV(h, s, v)
+			local color = Color3.fromHSV(h, s, v)
 			current_color = color
 
 			uigradient.Color = ColorSequence.new(Color3.new(), Color3.fromHSV(h, s, 1))
 			bright_pointer.Position = UDim2.fromScale(v, 0.5)
 
-			const radius = s / 2
-			const angle = h * 2 * math.pi - math.pi
+			local radius = s / 2
+			local angle = h * 2 * math.pi - math.pi
 			pointer.Position = UDim2.fromScale(0.5 + math.cos(angle) * radius, 0.5 - math.sin(angle) * radius)
 
 			if update_brightness then
 				update_brightness(v)
 			end
 
-			const hex = `#{color:ToHex()}`
+			local hex = `#{color:ToHex()}`
 			hex_update(hex)
 			rgb_update(format_rgb(color))
 
@@ -3111,21 +3162,21 @@ return function(
 
 		picker.UIDragDetector.DragContinue:Connect(function(pos)
 			if update_from_hsv then
-				const rel = (pos - inset - picker.AbsolutePosition) / picker.AbsoluteSize - Vector2.new(0.5, 0.5)
-				const v = rel * Vector2.new(1, -1)
+				local rel = (pos - inset - picker.AbsolutePosition) / picker.AbsoluteSize - Vector2.new(0.5, 0.5)
+				local v = rel * Vector2.new(1, -1)
 
-				const h = (math.atan2(v.Y, v.X) + math.pi) / (2 * math.pi)
-				const s = math.min(v.Magnitude * 2, 1)
+				local h = (math.atan2(v.Y, v.X) + math.pi) / (2 * math.pi)
+				local s = math.min(v.Magnitude * 2, 1)
 				update_from_hsv(h, s, current_v, true)
 			end
 		end)
 
 		update_from_hsv(current_h, current_s, current_v)
-		const reset_btn = CreateBarButton(modal.Bar, "Reset", UDim2.new(1, -155, 0, 3.5))
+		local reset_btn = CreateBarButton(modal.Bar, "Reset", UDim2.new(1, -155, 0, 3.5))
 
 		reset_btn.Activated:Connect(function()
 			if update_from_hsv then
-				const h, s, v = ORIGINAL:ToHSV()
+				local h, s, v = ORIGINAL:ToHSV()
 				update_from_hsv(h, s, v, true)
 			end
 		end)
@@ -3133,7 +3184,7 @@ return function(
 
 	Config.GetEvents(id).Update = function(new_value)
 		if type(new_value) == "string" then
-			const ok, parsed_color = pcall(Color3.fromHex, new_value)
+			local ok, parsed_color = pcall(Color3.fromHex, new_value)
 
 			if ok and parsed_color:ToHex() ~= current_color:ToHex() then
 				current_color = parsed_color
@@ -3151,25 +3202,25 @@ end
 end
 
 __ATLAS_MODS["@s/library/elements/dropdown"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Config = __ATLAS_REQUIRE("@s/core/config")
+local Types = __ATLAS_REQUIRE("@s/types")
+local Config = __ATLAS_REQUIRE("@s/core/config")
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const TweenService = Services.TweenService
+local Services = __ATLAS_REQUIRE("@s/services")
+local TweenService = Services.TweenService
 
-const ShowIf = __ATLAS_REQUIRE("@s/library/show_if")
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
-const AddCorner = Utils.AddCorner
-const AddPadding = Utils.AddPadding
-const AddListLayout = Utils.AddListLayout
+local ShowIf = __ATLAS_REQUIRE("@s/library/show_if")
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
+local AddCorner = Utils.AddCorner
+local AddPadding = Utils.AddPadding
+local AddListLayout = Utils.AddListLayout
 
-local dropdown_instance: Frame?
-local option_instance: TextButton?
+local dropdown_instance
+local option_instance
 
-const SELECTED_ICON = `  {utf8.char(10003)}  `
+local SELECTED_ICON = `  {utf8.char(10003)}  `
 
 --todo move these
-const FIELD_TEXTURES = {
+local FIELD_TEXTURES = {
 	["Dandelion Field"] = "rbxassetid://2908769047",
 	["Sunflower Field"] = "rbxassetid://2908769405",
 	["Mushroom Field"] = "rbxassetid://2908769124",
@@ -3190,7 +3241,7 @@ const FIELD_TEXTURES = {
 	None = "rbxassetid://10747384394",
 }
 
-const PLANTER_TEXTURES = {
+local PLANTER_TEXTURES = {
 	["Paper Planter"] = "rbxassetid://8310368347",
 	["Ticket Planter"] = "rbxassetid://8346910600",
 	["Sticker Planter"] = "rbxassetid://15742519363",
@@ -3208,23 +3259,23 @@ const PLANTER_TEXTURES = {
 	None = "rbxassetid://10747384394",
 }
 
-const DRIVES_TEXTURES = {
+local DRIVES_TEXTURES = {
 	Blue = "rbxassetid://11782096305",
 	Red = "rbxassetid://11782094454",
 	White = "rbxassetid://11782092199",
 	Glitched = "rbxassetid://11782097887",
 }
 
-const function clone_dropdown()
+local function clone_dropdown()
 	if not dropdown_instance then
-		const frame = Instance.new("Frame")
+		local frame = Instance.new("Frame")
 		dropdown_instance = frame
 
 		frame.BackgroundTransparency = 1
 		frame.ClipsDescendants = false
 		frame.Size = UDim2.fromOffset(200, 20)
 
-		const button = Instance.new("TextButton")
+		local button = Instance.new("TextButton")
 		button.AutoButtonColor = false
 		button.BackgroundColor3 = Utils.ObjectColor
 		button.BorderSizePixel = 0
@@ -3236,7 +3287,7 @@ const function clone_dropdown()
 		AddCorner(button, 4)
 		button.Parent = frame
 
-		const indicator = Instance.new("ImageLabel")
+		local indicator = Instance.new("ImageLabel")
 		indicator.BackgroundTransparency = 1
 		indicator.Image = Utils.Indicator
 		indicator.Rotation = 180
@@ -3244,7 +3295,7 @@ const function clone_dropdown()
 		indicator.Size = UDim2.fromOffset(15, 15)
 		indicator.Parent = button
 
-		const badge = Instance.new("Frame")
+		local badge = Instance.new("Frame")
 		badge.AnchorPoint = Vector2.new(1, 0.5)
 		badge.AutomaticSize = Enum.AutomaticSize.X
 		badge.BackgroundColor3 = Utils.ObjectLightColor
@@ -3256,7 +3307,7 @@ const function clone_dropdown()
 		AddPadding(badge, { Left = 5, Right = 5 })
 		badge.Parent = button
 
-		const badge_label = Instance.new("TextLabel")
+		local badge_label = Instance.new("TextLabel")
 		badge_label.AutomaticSize = Enum.AutomaticSize.X
 		badge_label.BackgroundTransparency = 1
 		badge_label.Font = Enum.Font.GothamBold
@@ -3266,7 +3317,7 @@ const function clone_dropdown()
 		badge_label.Size = UDim2.new(1, 0, 1, 0)
 		badge_label.Parent = badge
 
-		const box = Instance.new("Frame")
+		local box = Instance.new("Frame")
 		box.BackgroundColor3 = Utils.ObjectColor
 		box.BorderSizePixel = 0
 		box.Position = UDim2.fromOffset(0, 24)
@@ -3274,7 +3325,7 @@ const function clone_dropdown()
 		AddCorner(box, 4)
 		box.Parent = frame
 
-		const search_box = Instance.new("TextBox")
+		local search_box = Instance.new("TextBox")
 		search_box.BackgroundColor3 = Utils.ObjectLightColor
 		search_box.BorderSizePixel = 0
 		search_box.Font = Enum.Font.GothamMedium
@@ -3291,7 +3342,7 @@ const function clone_dropdown()
 		AddPadding(search_box, { Left = 7 })
 		search_box.Parent = box
 
-		const list = Instance.new("ScrollingFrame")
+		local list = Instance.new("ScrollingFrame")
 		list.BackgroundTransparency = 1
 		list.BorderSizePixel = 0
 		list.CanvasSize = UDim2.new()
@@ -3305,33 +3356,33 @@ const function clone_dropdown()
 		list.Parent = box
 	end
 
-	return (dropdown_instance :: Frame & {
-		read TextButton: TextButton & {
-			read UICorner: UICorner,
-			read ImageLabel: ImageLabel,
-			read Frame: Frame & {
-				read UICorner: UICorner,
-				read UIPadding: UIPadding,
-				read TextLabel: TextLabel,
-			},
-		},
-		read Frame: Frame & {
-			read UICorner: UICorner,
-			read TextBox: TextBox,
-			read ScrollingFrame: ScrollingFrame & {
-				read UICorner: UICorner,
-				read UIListLayout: UIListLayout,
-			},
-		},
-	}):Clone()
+	return (dropdown_instance
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+):Clone()
 end
 
-const function clone_option()
+local function clone_option()
 	if option_instance then
 		return option_instance:Clone()
 	end
 
-	const button = Instance.new("TextButton")
+	local button = Instance.new("TextButton")
 	button.AutoButtonColor = false
 	button.BackgroundTransparency = 1
 	button.BorderSizePixel = 0
@@ -3346,15 +3397,15 @@ const function clone_option()
 	return button:Clone()
 end
 
-const function get_values(values: unknown, start_value: string?): { string }
-	const seen: { [string]: boolean? } = {}
-	const result = {}
+local function get_values(values, start_value)
+	local seen = {}
+	local result = {}
 
 	if type(values) == "table" then
-		const is_array = #values > 0
+		local is_array = #values > 0
 
 		for key, value in values do
-			const choice = if is_array then value else key
+			local choice = if is_array then value else key
 			if type(choice) == "string" and not seen[choice] then
 				seen[choice] = true
 				table.insert(result, choice)
@@ -3374,39 +3425,39 @@ const function get_values(values: unknown, start_value: string?): { string }
 end
 
 return function(
-	parent: Instance,
-	title: string,
-	id: string,
-	values: unknown,
-	initial_value: Types.ConfigValue?,
-	on_changed: ((string, Types.ConfigValue, boolean?) -> ())?,
-	options: Types.DropdownOptions?,
-	on_height_changed: ((height: number) -> ())?
+	parent,
+	title,
+	id,
+	values,
+	initial_value,
+	on_changed,
+	options,
+	on_height_changed
 )
-	const settings: Types.DropdownOptions = options or {}
+	local settings = options or {}
 	local choices = get_values(values, settings.Start)
 
 	if #choices == (settings.Start and 1 or 0) and settings.Values then
 		choices = get_values(settings.Values(), settings.Start)
 	end
 
-	const indent = settings.Indent == true
-	const multiple = settings.Multiple == true or settings.Blacklist == true
-	const blacklist = settings.Blacklist == true
-	const clear = settings.Clear == true
+	local indent = settings.Indent == true
+	local multiple = settings.Multiple == true or settings.Blacklist == true
+	local blacklist = settings.Blacklist == true
+	local clear = settings.Clear == true
 
-	const instance = clone_dropdown()
+	local instance = clone_dropdown()
 	ShowIf.Bind(instance, settings.ShowIf)
 
-	const button = instance.TextButton
-	const indicator = button.ImageLabel
-	const badge = button.Frame
-	const badge_label = badge.TextLabel
+	local button = instance.TextButton
+	local indicator = button.ImageLabel
+	local badge = button.Frame
+	local badge_label = badge.TextLabel
 
-	const box = instance.Frame
-	const list = box.ScrollingFrame
+	local box = instance.Frame
+	local list = box.ScrollingFrame
 
-	const search_box = box.TextBox
+	local search_box = box.TextBox
 
 	if settings.Full then
 		instance.Size = UDim2.new(1, -20, 0, 20)
@@ -3415,7 +3466,7 @@ return function(
 	end
 
 	if indent then
-		const icon = Instance.new("ImageLabel")
+		local icon = Instance.new("ImageLabel")
 		icon.BackgroundTransparency = 1
 		icon.Image = Utils.IndentIcon
 		icon.Position = UDim2.fromOffset(5, 4)
@@ -3430,19 +3481,19 @@ return function(
 	local search_query = ""
 	local current_value = if clear then nil else initial_value
 
-	const option_buttons: { TextButton } = {}
-	const search_labels: { string } = {}
+	local option_buttons = {}
+	local search_labels = {}
 
-	const function is_selected(value: string): boolean
+	local function is_selected(value)
 		if multiple then
-			const selected = type(current_value) == "table" and current_value[value] == true
+			local selected = type(current_value) == "table" and current_value[value] == true
 			return if blacklist then not selected else selected
 		end
 
 		return current_value == value
 	end
 
-	const function render()
+	local function render()
 		if multiple then
 			local count = 0
 			for _, value in choices do
@@ -3455,17 +3506,17 @@ return function(
 			badge_label.Text = `{count}/{#choices}`
 			button.Text = `   {title}`
 		else
-			const selected = if type(current_value) == "string" then current_value else nil
+			local selected = if type(current_value) == "string" then current_value else nil
 			button.Text = if selected then `   {title}: {selected}` else `   {title}`
 		end
 
 		for _, option_btn in option_buttons do
-			const value = option_btn.Name
-			const selected = is_selected(value)
-			const icon = option_btn:FindFirstChildOfClass("ImageLabel")
+			local value = option_btn.Name
+			local selected = is_selected(value)
+			local icon = option_btn:FindFirstChildOfClass("ImageLabel")
 
-			const text = if selected then SELECTED_ICON else "      "
-			const icon_padding = if icon and selected then "     " else ""
+			local text = if selected then SELECTED_ICON else "      "
+			local icon_padding = if icon and selected then "     " else ""
 			option_btn.Text = text .. icon_padding .. value
 
 			if icon then
@@ -3475,11 +3526,11 @@ return function(
 	end
 
 	local visible_count = 0
-	const function apply_filter()
+	local function apply_filter()
 		visible_count = 0
 
 		for index, option_btn in option_buttons do
-			const show = search_query == "" or string.find(search_labels[index], search_query, 1, true) ~= nil
+			local show = search_query == "" or string.find(search_labels[index], search_query, 1, true) ~= nil
 			option_btn.Visible = show
 
 			if show then
@@ -3488,14 +3539,14 @@ return function(
 		end
 	end
 
-	const function update_scroll(content_height: number, viewport_height: number)
-		const max_scroll = math.max(0, content_height - viewport_height)
+	local function update_scroll(content_height, viewport_height)
+		local max_scroll = math.max(0, content_height - viewport_height)
 		list.CanvasSize = UDim2.fromOffset(0, content_height)
 		list.ScrollingEnabled = max_scroll > 0
 		list.CanvasPosition = Vector2.new(0, math.clamp(list.CanvasPosition.Y, 0, max_scroll))
 	end
 
-	const function set_open(open: boolean)
+	local function set_open(open)
 		-- stylua: ignore
 		if is_open == open then return end
 		is_open = open
@@ -3513,9 +3564,9 @@ return function(
 			Rotation = if open then 90 else 180,
 		}):Play()
 
-		const has_search = #choices > 8
-		const content_height = if open then visible_count * 20 else 0
-		const list_height = math.min(content_height, 160)
+		local has_search = #choices > 8
+		local content_height = if open then visible_count * 20 else 0
+		local list_height = math.min(content_height, 160)
 		list.Size = UDim2.new(1, 0, 0, list_height)
 		update_scroll(content_height, list_height)
 
@@ -3523,21 +3574,21 @@ return function(
 		search_box.Visible = open and has_search
 		list.Visible = open
 
-		const open_box_height = (if has_search then 28 else 0) + list_height
+		local open_box_height = (if has_search then 28 else 0) + list_height
 		box.Size = UDim2.new(1, 0, 0, if open then open_box_height else 0)
 
 		-- stylua: ignore start
-		const target_height = if open then 24 + open_box_height else 20
+		local target_height = if open then 24 + open_box_height else 20
 		if on_height_changed then on_height_changed(target_height) end
 		-- stylua: ignore end
 
-		const tween = TweenService:Create(instance, Utils.LayoutTween, {
+		local tween = TweenService:Create(instance, Utils.LayoutTween, {
 			Size = UDim2.new(instance.Size.X.Scale, instance.Size.X.Offset, 0, target_height),
 		})
 		tween:Play()
 	end
 
-	const function set_value(value: Types.ConfigValue, notify: boolean?)
+	local function set_value(value, notify)
 		if current_value ~= value then
 			current_value = value
 			render()
@@ -3548,11 +3599,11 @@ return function(
 		end
 	end
 
-	const function select_option(value: string)
-		const selected = is_selected(value)
+	local function select_option(value)
+		local selected = is_selected(value)
 
 		if multiple then
-			const next_value = if type(current_value) == "table" then table.clone(current_value) else {}
+			local next_value = if type(current_value) == "table" then table.clone(current_value) else {}
 			next_value[value] = if blacklist == selected then true else nil
 			set_value(next_value, true)
 		else
@@ -3599,8 +3650,8 @@ return function(
 		end
 
 		if settings.Values then
-			const values = settings.Values()
-			const new_choices = get_values(values, settings.Start)
+			local values = settings.Values()
+			local new_choices = get_values(values, settings.Start)
 
 			local changed = #new_choices ~= #choices
 			if not changed then
@@ -3619,8 +3670,8 @@ return function(
 		end
 
 		if refresh_options then
-			const has_search = #choices > 8
-			const existing: { [string]: TextButton? } = {}
+			local has_search = #choices > 8
+			local existing = {}
 
 			for _, option_btn in option_buttons do
 				existing[option_btn.Name] = option_btn
@@ -3634,13 +3685,13 @@ return function(
 					search_labels[index] = string.lower(value)
 				end
 
-				const old_option_btn = existing[value]
+				local old_option_btn = existing[value]
 				if old_option_btn then
 					old_option_btn.LayoutOrder = index
 					option_buttons[index] = old_option_btn
 					existing[value] = nil
 				else
-					const option_btn = clone_option()
+					local option_btn = clone_option()
 					option_buttons[index] = option_btn
 
 					option_btn.Name = value
@@ -3650,12 +3701,12 @@ return function(
 
 					if settings.Field or settings.Planter or settings.Drives then
 						-- stylua: ignore
-						const image = if settings.Field then FIELD_TEXTURES[value]
+						local image = if settings.Field then FIELD_TEXTURES[value]
 							elseif settings.Planter then PLANTER_TEXTURES[value]
 							else DRIVES_TEXTURES[value]
 
 						if image then
-							const icon = Instance.new("ImageLabel")
+							local icon = Instance.new("ImageLabel")
 							icon.BackgroundTransparency = 1
 							icon.Image = image
 							icon.Position = UDim2.new(0, if is_selected(value) then 20 else 5, 0.5, -7.5)
@@ -3688,7 +3739,7 @@ return function(
 		end
 	end)
 
-	const events_map = Config.GetEvents(id)
+	local events_map = Config.GetEvents(id)
 
 	events_map.Update = function(new_value)
 		if not clear then
@@ -3705,22 +3756,22 @@ end
 end
 
 __ATLAS_MODS["@s/library/elements/folder"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const State = __ATLAS_REQUIRE("@s/state")
+local Types = __ATLAS_REQUIRE("@s/types")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const TweenService = Services.TweenService
+local Services = __ATLAS_REQUIRE("@s/services")
+local TweenService = Services.TweenService
 
-const ShowIf = __ATLAS_REQUIRE("@s/library/show_if")
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
-const AddCorner = Utils.AddCorner
-const AddPadding = Utils.AddPadding
-const AddListLayout = Utils.AddListLayout
+local ShowIf = __ATLAS_REQUIRE("@s/library/show_if")
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
+local AddCorner = Utils.AddCorner
+local AddPadding = Utils.AddPadding
+local AddListLayout = Utils.AddListLayout
 
-local folder_instance: Frame
-const function clone_folder()
+local folder_instance
+local function clone_folder()
 	if not folder_instance then
-		const folder = Instance.new("Frame")
+		local folder = Instance.new("Frame")
 		folder_instance = folder
 
 		folder.BackgroundColor3 = Utils.TabsBackColor
@@ -3730,7 +3781,7 @@ const function clone_folder()
 		folder.Size = UDim2.new(1, 0, 0, 23)
 		AddCorner(folder, 4)
 
-		const header = Instance.new("TextButton")
+		local header = Instance.new("TextButton")
 		header.AutoButtonColor = false
 		header.BackgroundColor3 = Utils.FolderColor
 		header.BorderSizePixel = 0
@@ -3739,7 +3790,7 @@ const function clone_folder()
 		AddCorner(header, 4)
 		header.Parent = folder
 
-		const title = Instance.new("TextLabel")
+		local title = Instance.new("TextLabel")
 		title.BackgroundTransparency = 1
 		title.Font = Enum.Font.GothamBold
 		title.TextColor3 = Color3.fromRGB(200, 200, 200)
@@ -3749,7 +3800,7 @@ const function clone_folder()
 		title.Size = UDim2.new(1, -38, 1, 0)
 		title.Parent = header
 
-		const indicator = Instance.new("ImageLabel")
+		local indicator = Instance.new("ImageLabel")
 		indicator.BackgroundTransparency = 1
 		indicator.Image = Utils.Indicator
 		indicator.Rotation = 180
@@ -3757,7 +3808,7 @@ const function clone_folder()
 		indicator.Size = UDim2.fromOffset(20, 20)
 		indicator.Parent = header
 
-		const box = Instance.new("Frame")
+		local box = Instance.new("Frame")
 		box.Name = "Box"
 		box.BackgroundTransparency = 1
 		box.ClipsDescendants = true
@@ -3770,50 +3821,50 @@ const function clone_folder()
 		box.Parent = folder
 	end
 
-	return (folder_instance :: Frame & {
-		read UICorner: UICorner,
-		read Box: Frame & {
-			read UICorner: UICorner,
-			read UIListLayout: UIListLayout,
-			read UIPadding: UIPadding,
-		},
-		read TextButton: TextButton & {
-			read UICorner: UICorner,
-			read TextLabel: TextLabel,
-			read ImageLabel: ImageLabel,
-		},
-	}):Clone()
+	return (folder_instance
+
+
+
+
+
+
+
+
+
+
+
+):Clone()
 end
 
 return function(
-	tab: Types.Tab?,
-	title: string,
-	left_parent: Instance,
-	right_parent: Instance?,
-	options: Types.FolderOptions?
+	tab,
+	title,
+	left_parent,
+	right_parent,
+	options
 )
-	const instance = clone_folder()
-	const box = instance.Box
-	const padding = box.UIPadding
-	const layout = box.UIListLayout
+	local instance = clone_folder()
+	local box = instance.Box
+	local padding = box.UIPadding
+	local layout = box.UIListLayout
 
-	const header = instance.TextButton
-	const ui_corner = header.UICorner
-	const indicator = header.ImageLabel
+	local header = instance.TextButton
+	local ui_corner = header.UICorner
+	local indicator = header.ImageLabel
 
-	const right = if options then options.Right else nil
-	const enabled = if options then options.Enabled else nil
-	const enabled_when_desktop = if options then options.Enabled_D else nil
+	local right = if options then options.Right else nil
+	local enabled = if options then options.Enabled else nil
+	local enabled_when_desktop = if options then options.Enabled_D else nil
 
 	header.TextLabel.Text = title
 	instance.Parent = if State.Desktop and right then right_parent else left_parent
 
 	local is_open = false
-	const pushed_heights: { [GuiObject]: number? } = {}
+	local pushed_heights = {}
 	setmetatable(pushed_heights, { __mode = "k" })
 
-	const function tween_size(height: number, closing: boolean?)
-		const tween = TweenService:Create(instance, Utils.LayoutTween, {
+	local function tween_size(height, closing)
+		local tween = TweenService:Create(instance, Utils.LayoutTween, {
 			Size = UDim2.new(1, 0, 0, height),
 			BackgroundTransparency = if closing then 1 else 0,
 		})
@@ -3831,19 +3882,19 @@ return function(
 		tween:Play()
 	end
 
-	local refresh_folder: () -> ()
+	local refresh_folder
 
-	const rows = ShowIf.Track(box, function()
+	local rows = ShowIf.Track(box, function()
 		refresh_folder()
 	end)
 
-	const function get_open_height(): number
+	local function get_open_height()
 		local height = 21 + 10 + padding.PaddingTop.Offset + padding.PaddingBottom.Offset
 		local visible_count = 0
 
 		for _, child in box:GetChildren() do
 			if child:IsA("GuiObject") then
-				const target = rows.GetTargetHeight(child)
+				local target = rows.GetTargetHeight(child)
 				if target ~= nil then
 					height += pushed_heights[child] or target
 					visible_count += 1
@@ -3870,7 +3921,7 @@ return function(
 			refresh_pending = false
 
 			if is_open and instance.Parent then
-				const height = get_open_height()
+				local height = get_open_height()
 				rows.ApplyPending(true)
 				tween_size(height)
 			else
@@ -3879,17 +3930,17 @@ return function(
 		end)
 	end
 
-	const function SetChildHeight(child: GuiObject, height: number?)
+	local function SetChildHeight(child, height)
 		rows.FinishTransition(child)
 		pushed_heights[child] = height
 		refresh_folder()
 	end
 
-	const function SetLayout(desktop: boolean?)
+	local function SetLayout(desktop)
 		instance.Parent = if State.Desktop and right then right_parent else left_parent
 	end
 
-	const function SetOpen(open: boolean)
+	local function SetOpen(open)
 		-- stylua: ignore
 		if is_open == open then return end
 		is_open = open
@@ -3917,23 +3968,23 @@ return function(
 
 	local hidden = false
 	local filtered = false
-	local on_availability_changed: (() -> ())?
+	local on_availability_changed
 
-	const function OnAvailabilityChanged(callback: () -> ())
+	local function OnAvailabilityChanged(callback)
 		on_availability_changed = callback
 	end
 
-	const function IsHidden(): boolean
+	local function IsHidden()
 		return hidden
 	end
 
-	const function SetFiltered(is_filtered: boolean)
+	local function SetFiltered(is_filtered)
 		filtered = is_filtered
 		instance.Visible = not hidden and not filtered
 	end
 
 	ShowIf.Bind(instance, options and options.ShowIf, function(visible)
-		const changed = hidden == visible
+		local changed = hidden == visible
 		hidden = not visible
 		instance.Visible = not hidden and not filtered
 
@@ -3942,18 +3993,18 @@ return function(
 		end
 	end)
 
-	type Folder2 = {
-		read Instance: Frame,
-		read Box: Frame,
-		read IsHidden: () -> boolean,
-		read OnAvailabilityChanged: (callback: () -> ()) -> (),
-		read SetFiltered: (is_filtered: boolean) -> (),
-		read SetLayout: (desktop: boolean?) -> (),
-		read SetOpen: (open: boolean) -> (),
-		read SetChildHeight: (child: GuiObject, height: number) -> (),
-	}
+	
 
-	const Folder: Folder2 = {
+
+
+
+
+
+
+
+
+
+	local Folder = {
 		Instance = instance,
 		Box = box,
 		IsHidden = IsHidden,
@@ -3972,16 +4023,16 @@ end
 end
 
 __ATLAS_MODS["@s/library/elements/label"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Config = __ATLAS_REQUIRE("@s/core/config")
-const ShowIf = __ATLAS_REQUIRE("@s/library/show_if")
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
+local Types = __ATLAS_REQUIRE("@s/types")
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local ShowIf = __ATLAS_REQUIRE("@s/library/show_if")
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
 
-local label_instance: TextLabel
+local label_instance
 
-return function(parent: Instance, text: string, id: string?, options: Types.LabelOptions?)
+return function(parent, text, id, options)
 	if not label_instance then
-		const label = Instance.new("TextLabel")
+		local label = Instance.new("TextLabel")
 		label_instance = label
 
 		label.BackgroundTransparency = 1
@@ -3992,7 +4043,7 @@ return function(parent: Instance, text: string, id: string?, options: Types.Labe
 		label.Size = UDim2.new(1, 0, 0, 17)
 	end
 
-	const label = label_instance:Clone()
+	local label = label_instance:Clone()
 	label.Text = text
 
 	if id then
@@ -4009,7 +4060,7 @@ return function(parent: Instance, text: string, id: string?, options: Types.Labe
 		frame.BackgroundTransparency = 1
 		frame.Size = label.Size
 
-		const icon = Instance.new("ImageLabel")
+		local icon = Instance.new("ImageLabel")
 		icon.BackgroundTransparency = 1
 		icon.Image = Utils.IndentIcon
 		icon.Position = UDim2.fromOffset(5, 2.5)
@@ -4028,23 +4079,23 @@ end
 end
 
 __ATLAS_MODS["@s/library/elements/modal"] = function()
-const Services = __ATLAS_REQUIRE("@s/services")
-const GuiService = Services.GuiService
+local Services = __ATLAS_REQUIRE("@s/services")
+local GuiService = Services.GuiService
 
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
-const AddCorner = Utils.AddCorner
-const AddPadding = Utils.AddPadding
-const AddListLayout = Utils.AddListLayout
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
+local AddCorner = Utils.AddCorner
+local AddPadding = Utils.AddPadding
+local AddListLayout = Utils.AddListLayout
 
-const SetupWindow = __ATLAS_REQUIRE("@s/library/elements/window")
-const CreateBarButton = __ATLAS_REQUIRE("@s/library/elements/button_bar")
+local SetupWindow = __ATLAS_REQUIRE("@s/library/elements/window")
+local CreateBarButton = __ATLAS_REQUIRE("@s/library/elements/button_bar")
 
-const GAP = 8
-local modal_instance: Frame?
+local GAP = 8
+local modal_instance
 
-const function clone_modal()
+local function clone_modal()
 	if not modal_instance then
-		const frame = Instance.new("Frame")
+		local frame = Instance.new("Frame")
 		frame.Name = "Modal"
 		frame.Active = true
 		frame.BackgroundColor3 = Utils.ModalBackgroundColor
@@ -4052,7 +4103,7 @@ const function clone_modal()
 		frame.ClipsDescendants = true
 		AddCorner(frame, 4)
 
-		const box = Instance.new("ScrollingFrame")
+		local box = Instance.new("ScrollingFrame")
 		box.AutomaticCanvasSize = Enum.AutomaticSize.Y
 		box.BackgroundTransparency = 1
 		box.BorderSizePixel = 0
@@ -4061,13 +4112,13 @@ const function clone_modal()
 		box.ScrollingDirection = Enum.ScrollingDirection.Y
 		box.Size = UDim2.fromScale(1, 1)
 
-		const layout = AddListLayout(box, 4)
+		local layout = AddListLayout(box, 4)
 		layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 
 		AddPadding(box, { Left = 10, Right = 10, Top = 35, Bottom = 10 })
 		box.Parent = frame
 
-		const search = Instance.new("TextBox")
+		local search = Instance.new("TextBox")
 		search.BackgroundColor3 = Utils.ObjectColor
 		search.BorderSizePixel = 0
 		search.ClearTextOnFocus = true
@@ -4084,38 +4135,38 @@ const function clone_modal()
 		modal_instance = frame
 	end
 
-	return (modal_instance :: Frame & {
-		read UICorner: UICorner,
-		read ScrollingFrame: ScrollingFrame & {
-			read TextBox: TextBox,
-			read UIListLayout: UIListLayout,
-			read UIPadding: UIPadding,
-		},
-	}):Clone()
+	return (modal_instance
+
+
+
+
+
+
+):Clone()
 end
 
 --- Default min_size is 300x200
-return function(parent: ScreenGui, main_window: GuiObject?, title: string, min_size: Vector2?)
-	const main = clone_modal()
-	const box = main.ScrollingFrame
+return function(parent, main_window, title, min_size)
+	local main = clone_modal()
+	local box = main.ScrollingFrame
 
-	const size = Vector2.new(300, if main_window then main_window.AbsoluteSize.Y else 520)
-	const window = SetupWindow(main, title, parent, size, min_size or Vector2.new(300, 200))
-	const width = window.GetExpandedSize().X
+	local size = Vector2.new(300, if main_window then main_window.AbsoluteSize.Y else 520)
+	local window = SetupWindow(main, title, parent, size, min_size or Vector2.new(300, 200))
+	local width = window.GetExpandedSize().X
 
 	-- clamp within viewport
-	const viewport = parent.AbsoluteSize
+	local viewport = parent.AbsoluteSize
 	local x = if main_window then main_window.AbsolutePosition.X + main_window.AbsoluteSize.X + GAP else GAP
 
 	if x + width > viewport.X then
 		x = math.max(8, viewport.X - width - GAP)
 	end
 
-	const y = if main_window then main_window.AbsolutePosition.Y + GuiService:GetGuiInset().Y else GAP
+	local y = if main_window then main_window.AbsolutePosition.Y + GuiService:GetGuiInset().Y else GAP
 	main.Position = UDim2.fromOffset(x, y)
 	main.Parent = parent
 
-	const close_btn = CreateBarButton(window.Bar, "Close", UDim2.new(1, -90, 0, 3.5))
+	local close_btn = CreateBarButton(window.Bar, "Close", UDim2.new(1, -90, 0, 3.5))
 	close_btn.Activated:Once(function()
 		main:Destroy()
 	end)
@@ -4129,20 +4180,20 @@ end
 end
 
 __ATLAS_MODS["@s/library/elements/slider"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Config = __ATLAS_REQUIRE("@s/core/config")
-const GetSliderValue = Config.GetSliderValue
+local Types = __ATLAS_REQUIRE("@s/types")
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local GetSliderValue = Config.GetSliderValue
 
-const ShowIf = __ATLAS_REQUIRE("@s/library/show_if")
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
-const AddCorner = Utils.AddCorner
+local ShowIf = __ATLAS_REQUIRE("@s/library/show_if")
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
+local AddCorner = Utils.AddCorner
 
-const TEXT_BOX_WIDTH = 56
-local slider_instance: Frame?
+local TEXT_BOX_WIDTH = 56
+local slider_instance
 
-const function clone_slider()
+local function clone_slider()
 	if not slider_instance then
-		const frame = Instance.new("Frame")
+		local frame = Instance.new("Frame")
 		slider_instance = frame
 
 		frame.BackgroundColor3 = Utils.ObjectColor
@@ -4150,14 +4201,14 @@ const function clone_slider()
 		frame.Size = UDim2.new(1, -15, 0, 20)
 		AddCorner(frame, 4)
 
-		const indicator = Instance.new("Frame")
+		local indicator = Instance.new("Frame")
 		indicator.BackgroundColor3 = Utils.ObjectLightColor
 		indicator.BorderSizePixel = 0
 		indicator.Size = UDim2.fromOffset(0, 20)
 		AddCorner(indicator, 4)
 		indicator.Parent = frame
 
-		const title = Instance.new("TextLabel")
+		local title = Instance.new("TextLabel")
 		title.Name = "Title"
 		title.BackgroundTransparency = 1
 		title.Font = Enum.Font.GothamBold
@@ -4168,7 +4219,7 @@ const function clone_slider()
 		title.Size = UDim2.fromOffset(0, 20)
 		title.Parent = frame
 
-		const value = title:Clone()
+		local value = title:Clone()
 		value.Name = "Value"
 		value.TextXAlignment = Enum.TextXAlignment.Right
 		value.Text = "0"
@@ -4176,18 +4227,18 @@ const function clone_slider()
 		value.Size = UDim2.fromOffset(45, 20)
 		value.Parent = frame
 
-		const drag_frame = Instance.new("Frame")
+		local drag_frame = Instance.new("Frame")
 		drag_frame.Name = "Drag"
 		drag_frame.BackgroundTransparency = 1
 		drag_frame.Size = UDim2.fromScale(1, 1)
 		drag_frame.Parent = frame
 
-		const drag = Instance.new("UIDragDetector")
+		local drag = Instance.new("UIDragDetector")
 		drag.ResponseStyle = Enum.UIDragDetectorResponseStyle.CustomOffset
 		drag.DragStyle = Enum.UIDragDetectorDragStyle.TranslateLine
 		drag.Parent = drag_frame
 
-		const input = Instance.new("TextBox")
+		local input = Instance.new("TextBox")
 		input.BackgroundColor3 = Utils.ObjectLightColor
 		input.BorderSizePixel = 0
 		input.ClearTextOnFocus = false
@@ -4200,48 +4251,48 @@ const function clone_slider()
 		input.Parent = frame
 	end
 
-	return (slider_instance :: Frame & {
-		read UICorner: UICorner,
-		read Drag: Frame & {
-			read UIDragDetector: UIDragDetector,
-		},
-		read Frame: Frame & {
-			read UICorner: UICorner,
-		},
-		read Title: TextLabel,
-		read Value: TextLabel,
-		read TextBox: TextBox,
-	}):Clone()
+	return (slider_instance
+
+
+
+
+
+
+
+
+
+
+):Clone()
 end
 
 return function(
-	parent: Instance,
-	title: string,
-	id: string,
-	min: number,
-	max: number,
-	initial_value: number,
-	on_changed: ((string, number, boolean?) -> ())?,
-	options: Types.SliderOptions?
+	parent,
+	title,
+	id,
+	min,
+	max,
+	initial_value,
+	on_changed,
+	options
 )
-	const instance = clone_slider()
-	const indicator = instance.Frame
-	const value_label = instance.Value
+	local instance = clone_slider()
+	local indicator = instance.Frame
+	local value_label = instance.Value
 
-	const drag_frame = instance.Drag
-	const text_box = instance.TextBox
+	local drag_frame = instance.Drag
+	local text_box = instance.TextBox
 
-	const title_label = instance.Title
+	local title_label = instance.Title
 	title_label.Text = `   {title}`
 
-	const indent = if options then options.Indent else nil
-	const scale = if options then options.Scale else nil
-	const step = if options then options.Step else nil
+	local indent = if options then options.Indent else nil
+	local scale = if options then options.Scale else nil
+	local step = if options then options.Step else nil
 
-	local current_value: number? = nil
+	local current_value = nil
 	local current_ratio = 0
 
-	const function apply_indicator_size()
+	local function apply_indicator_size()
 		if scale then
 			indicator.Size = UDim2.new(current_ratio, drag_frame.Size.X.Offset * current_ratio, 0, 20)
 		else
@@ -4249,9 +4300,9 @@ return function(
 		end
 	end
 
-	const function set_value(value: number, notify: boolean?)
+	local function set_value(value, notify)
 		-- stylua: ignore start
-		const rounded = GetSliderValue(value, min, max, step)
+		local rounded = GetSliderValue(value, min, max, step)
 		if rounded == current_value then return end
 		-- stylua: ignore end
 
@@ -4259,7 +4310,7 @@ return function(
 		value_label.Text = tostring(rounded)
 		text_box.Text = value_label.Text
 
-		const ratio = if rounded == max then 1 else math.clamp((rounded - min) / (max - min), 0, 1)
+		local ratio = if rounded == max then 1 else math.clamp((rounded - min) / (max - min), 0, 1)
 		current_ratio = ratio
 		apply_indicator_size()
 
@@ -4268,7 +4319,7 @@ return function(
 		end
 	end
 
-	const drag = drag_frame.UIDragDetector
+	local drag = drag_frame.UIDragDetector
 	local drag_start, size_start
 
 	drag.DragStart:Connect(function()
@@ -4276,15 +4327,15 @@ return function(
 		size_start = drag_frame.AbsoluteSize.X
 	end)
 
-	drag.DragContinue:Connect(function(position: Vector2)
+	drag.DragContinue:Connect(function(position)
 		if drag_start and size_start and size_start > 0 then
-			const progress = math.clamp((position.X - drag_start) / size_start, 0, 1)
+			local progress = math.clamp((position.X - drag_start) / size_start, 0, 1)
 			set_value(min + progress * (max - min), true)
 		end
 	end)
 
 	text_box.FocusLost:Connect(function()
-		const value = tonumber(text_box.Text)
+		local value = tonumber(text_box.Text)
 		if value and math.abs(value) < math.huge then
 			set_value(value, true)
 		end
@@ -4297,8 +4348,8 @@ return function(
 	set_value(initial_value)
 
 	if not (options and options.NoTextBox) then
-		const function update_textbox(new_value)
-			const show = new_value == true
+		local function update_textbox(new_value)
+			local show = new_value == true
 			drag_frame.Size = UDim2.new(1, if show then -TEXT_BOX_WIDTH - 2 else 0, 1, 0)
 
 			value_label.Visible = not show
@@ -4316,13 +4367,13 @@ return function(
 		end
 	end)
 
-	local row: Frame = instance
+	local row = instance
 	if indent then
 		row = Instance.new("Frame")
 		row.BackgroundTransparency = 1
 		row.Size = instance.Size
 
-		const icon = Instance.new("ImageLabel")
+		local icon = Instance.new("ImageLabel")
 		icon.BackgroundTransparency = 1
 		icon.Image = Utils.IndentIcon
 		icon.Position = UDim2.fromOffset(5, 4)
@@ -4341,18 +4392,18 @@ end
 end
 
 __ATLAS_MODS["@s/library/elements/space"] = function()
-local space_instance: Frame
+local space_instance
 
-return function(parent: Instance, height: number?)
+return function(parent, height)
 	if not space_instance then
-		const space = Instance.new("Frame")
+		local space = Instance.new("Frame")
 		space_instance = space
 
 		space.BackgroundTransparency = 1
 		space.Size = UDim2.new(1, 0, 0, 20)
 	end
 
-	const space = space_instance:Clone()
+	local space = space_instance:Clone()
 	if height then
 		space.Size = UDim2.new(1, 0, 0, height)
 	end
@@ -4363,31 +4414,31 @@ end
 end
 
 __ATLAS_MODS["@s/library/elements/switch"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const State = __ATLAS_REQUIRE("@s/state")
-const Cache = __ATLAS_REQUIRE("@s/remotes").Cache
-const TweenService = __ATLAS_REQUIRE("@s/services").TweenService
+local Types = __ATLAS_REQUIRE("@s/types")
+local State = __ATLAS_REQUIRE("@s/state")
+local Cache = __ATLAS_REQUIRE("@s/remotes").Cache
+local TweenService = __ATLAS_REQUIRE("@s/services").TweenService
 
-const Config = __ATLAS_REQUIRE("@s/core/config")
-const StateConfig = Config.State
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local StateConfig = Config.State
 
-const CreateConfirm = __ATLAS_REQUIRE("@s/library/features/confirm")
-const ShowIf = __ATLAS_REQUIRE("@s/library/show_if")
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
-const AddCorner = Utils.AddCorner
+local CreateConfirm = __ATLAS_REQUIRE("@s/library/features/confirm")
+local ShowIf = __ATLAS_REQUIRE("@s/library/show_if")
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
+local AddCorner = Utils.AddCorner
 
-const GROUP_ID = 3982592
-local switch_instance: Frame?
+local GROUP_ID = 3982592
+local switch_instance
 
-const function clone_switch()
+local function clone_switch()
 	if not switch_instance then
-		const frame = Instance.new("Frame")
+		local frame = Instance.new("Frame")
 		switch_instance = frame
 
 		frame.BackgroundTransparency = 1
 		frame.Size = UDim2.new(1, -20, 0, 20)
 
-		const switch = Instance.new("TextButton")
+		local switch = Instance.new("TextButton")
 		switch.AutoButtonColor = false
 		switch.BackgroundTransparency = 0.4
 		switch.BorderSizePixel = 0
@@ -4398,7 +4449,7 @@ const function clone_switch()
 		AddCorner(switch, 4)
 		switch.Parent = frame
 
-		const label = Instance.new("TextLabel")
+		local label = Instance.new("TextLabel")
 		label.BackgroundTransparency = 1
 		label.Font = Enum.Font.GothamMedium
 		label.TextColor3 = Color3.fromRGB(200, 200, 200)
@@ -4409,41 +4460,41 @@ const function clone_switch()
 		label.Parent = switch
 	end
 
-	return (switch_instance :: Frame & {
-		read TextButton: TextButton & {
-			read UICorner: UICorner,
-			read TextLabel: TextLabel,
-		},
-	}):Clone()
+	return (switch_instance
+
+
+
+
+):Clone()
 end
 
 return function(
-	parent: Instance,
-	title: string,
-	id: string,
-	initial_value: boolean?,
-	on_changed: ((string, boolean, boolean?) -> ())?,
-	options: Types.SwitchOptions?
+	parent,
+	title,
+	id,
+	initial_value,
+	on_changed,
+	options
 )
-	const instance = clone_switch()
+	local instance = clone_switch()
 	local enabled = initial_value == true
 
-	const confirm_msg = if options then options.Confirm else nil
-	const confirm_on = if options then options.ConfirmOn else nil
-	const confirm = if confirm_msg then CreateConfirm(title, confirm_msg, confirm_on) else nil
+	local confirm_msg = if options then options.Confirm else nil
+	local confirm_on = if options then options.ConfirmOn else nil
+	local confirm = if confirm_msg then CreateConfirm(title, confirm_msg, confirm_on) else nil
 
-	const text_btn = instance.TextButton
+	local text_btn = instance.TextButton
 	Utils.BindMainColor(text_btn)
 
-	const text_label = text_btn.TextLabel
+	local text_label = text_btn.TextLabel
 	text_label.Text = title
 
-	const indent = if options then options.Indent else nil
-	const tooltip = if options then options.Tooltip else nil
-	const settings_action = if options then options.Settings else nil
+	local indent = if options then options.Indent else nil
+	local tooltip = if options then options.Tooltip else nil
+	local settings_action = if options then options.Settings else nil
 
 	if indent then
-		const icon = Instance.new("ImageLabel")
+		local icon = Instance.new("ImageLabel")
 		icon.BackgroundTransparency = 1
 		icon.Image = Utils.IndentIcon
 		icon.Position = UDim2.fromOffset(5, 4)
@@ -4453,7 +4504,7 @@ return function(
 	end
 
 	if tooltip then
-		const indicator = Instance.new("ImageButton")
+		local indicator = Instance.new("ImageButton")
 		indicator.AutoButtonColor = false
 		indicator.BackgroundTransparency = 1
 		indicator.Image = "rbxassetid://10723415903"
@@ -4463,19 +4514,19 @@ return function(
 		indicator.Parent = instance
 
 		indicator.Activated:Connect(function()
-			const notify = assert(State.Notify)
+			local notify = assert(State.Notify)
 			notify(title, tooltip)
 		end)
 	end
 
 	if settings_action then
-		const label_x = if indent then 47 else 25
-		const right_inset = if tooltip then 43 else 24
+		local label_x = if indent then 47 else 25
+		local right_inset = if tooltip then 43 else 24
 		text_label.Position = UDim2.fromOffset(label_x, 0)
 		text_label.Size = UDim2.new(1, -label_x - right_inset, 0, 20)
 		text_label.Parent = instance
 
-		const button = Instance.new("TextButton")
+		local button = Instance.new("TextButton")
 		button.AutoButtonColor = false
 		button.BackgroundColor3 = Utils.ObjectColor
 		button.BackgroundTransparency = 0.35
@@ -4486,7 +4537,7 @@ return function(
 		AddCorner(button, 4)
 		button.Parent = instance
 
-		const image = Instance.new("ImageLabel")
+		local image = Instance.new("ImageLabel")
 		image.BackgroundTransparency = 1
 		image.Image = Utils.SettingsIcon
 		image.ImageColor3 = Color3.fromRGB(200, 200, 200)
@@ -4514,15 +4565,15 @@ return function(
 	end
 
 	-- stylua: ignore
-	const function render() text_btn.Text = if enabled then utf8.char(10003) else "" end
+	local function render() text_btn.Text = if enabled then utf8.char(10003) else "" end
 	render()
 
-	const function can_enable(): boolean
+	local function can_enable()
 		if not options then
 			return true
 		end
 
-		local message: string?
+		local message
 
 		if options.Cannon and not StateConfig.cannon then
 			message = "You must enable the red cannon"
@@ -4548,7 +4599,7 @@ return function(
 		end
 
 		if message then
-			const notify = assert(State.Notify)
+			local notify = assert(State.Notify)
 			notify(title, message, { Type = "warning" })
 			return false
 		end
@@ -4556,7 +4607,7 @@ return function(
 		return true
 	end
 
-	const function set_value(value: boolean, notify: boolean?)
+	local function set_value(value, notify)
 		if enabled == value or value and notify and not can_enable() then
 			return
 		end
@@ -4570,7 +4621,7 @@ return function(
 	end
 
 	text_btn.Activated:Connect(function()
-		const value = not enabled
+		local value = not enabled
 		if not confirm or confirm(value) then
 			set_value(value, true)
 		end
@@ -4589,49 +4640,49 @@ end
 end
 
 __ATLAS_MODS["@s/library/elements/tab"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const State = __ATLAS_REQUIRE("@s/state")
-const TweenService = __ATLAS_REQUIRE("@s/services").TweenService
+local Types = __ATLAS_REQUIRE("@s/types")
+local State = __ATLAS_REQUIRE("@s/state")
+local TweenService = __ATLAS_REQUIRE("@s/services").TweenService
 
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
-const AddCorner = Utils.AddCorner
-const AddPadding = Utils.AddPadding
-const AddListLayout = Utils.AddListLayout
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
+local AddCorner = Utils.AddCorner
+local AddPadding = Utils.AddPadding
+local AddListLayout = Utils.AddListLayout
 
-const PAGE_LEFT = 95
-const PAGE_TOP = 30
-const NAV_HEIGHT = 23
+local PAGE_LEFT = 95
+local PAGE_TOP = 30
+local NAV_HEIGHT = 23
 
-type NavGroup = {
-	Button: TextButton,
-	Folders: { Types.Folder2 },
-}
 
-type TabButtonInstance = TextButton & {
-	read UICorner: UICorner,
-	read ImageLabel: ImageLabel,
-	read TextLabel: TextLabel,
-}
 
-type TabPageInstance = ScrollingFrame & {
-	read UIPadding: UIPadding,
-	read Frame: Frame & {
-		read UIListLayout: UIListLayout,
-	},
-}
 
-local tab_btn_instance: TabButtonInstance?
-local tab_page_instance: TabPageInstance?
 
-local nav_row_instance: Frame?
-local nav_button_instance: TextButton?
 
-const function clone_tab_button()
+
+
+
+
+
+
+
+
+
+
+
+
+
+local tab_btn_instance
+local tab_page_instance
+
+local nav_row_instance
+local nav_button_instance
+
+local function clone_tab_button()
 	if tab_btn_instance then
 		return tab_btn_instance:Clone()
 	end
 
-	const button = Instance.new("TextButton") :: TabButtonInstance
+	local button = Instance.new("TextButton")
 	button.AutoButtonColor = false
 	button.BackgroundColor3 = Color3.new(1, 1, 1)
 	button.BackgroundTransparency = 0.96
@@ -4640,13 +4691,13 @@ const function clone_tab_button()
 	button.Size = UDim2.new(1, 0, 0, 23)
 	AddCorner(button, 4)
 
-	const icon = Instance.new("ImageLabel")
+	local icon = Instance.new("ImageLabel")
 	icon.BackgroundTransparency = 1
 	icon.Position = UDim2.fromOffset(6, 6)
 	icon.Size = UDim2.fromOffset(12, 12)
 	icon.Parent = button
 
-	const title = Instance.new("TextLabel")
+	local title = Instance.new("TextLabel")
 	title.BackgroundTransparency = 1
 	title.Font = Enum.Font.GothamBold
 	title.TextColor3 = Color3.fromRGB(237, 237, 237)
@@ -4660,12 +4711,12 @@ const function clone_tab_button()
 	return button:Clone()
 end
 
-const function clone_tab_page()
+local function clone_tab_page()
 	if tab_page_instance then
 		return tab_page_instance:Clone()
 	end
 
-	const tab = Instance.new("ScrollingFrame") :: TabPageInstance
+	local tab = Instance.new("ScrollingFrame")
 	tab.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	tab.BackgroundTransparency = 1
 	tab.BorderSizePixel = 0
@@ -4678,7 +4729,7 @@ const function clone_tab_page()
 	tab.Size = UDim2.new(1, -PAGE_LEFT, 1, -PAGE_TOP)
 	AddPadding(tab, { Bottom = 5 })
 
-	const box = Instance.new("Frame")
+	local box = Instance.new("Frame")
 	box.BackgroundTransparency = 1
 	box.BorderSizePixel = 0
 	box.Size = UDim2.new(1, -5, 1, 0)
@@ -4689,12 +4740,12 @@ const function clone_tab_page()
 	return tab:Clone()
 end
 
-const function clone_nav_row(): Frame
+local function clone_nav_row()
 	if nav_row_instance then
 		return nav_row_instance:Clone()
 	end
 
-	const row = Instance.new("Frame")
+	local row = Instance.new("Frame")
 	row.BackgroundTransparency = 1
 	row.BorderSizePixel = 0
 	row.ClipsDescendants = true
@@ -4707,12 +4758,12 @@ const function clone_nav_row(): Frame
 	return row:Clone()
 end
 
-const function clone_nav_button(): TextButton
+local function clone_nav_button()
 	if nav_button_instance then
 		return nav_button_instance:Clone()
 	end
 
-	const button = Instance.new("TextButton")
+	local button = Instance.new("TextButton")
 	button.AutoButtonColor = false
 	button.AutomaticSize = Enum.AutomaticSize.X
 	button.BackgroundColor3 = Utils.FolderColor
@@ -4728,7 +4779,7 @@ const function clone_nav_button(): TextButton
 	return button:Clone()
 end
 
-const function tween_button(target: TextButton, transparency: number)
+local function tween_button(target, transparency)
 	-- Search has no sidebar button
 	if not target.Parent then
 		return
@@ -4739,28 +4790,28 @@ const function tween_button(target: TextButton, transparency: number)
 	}):Play()
 end
 
-return function(ui: Types.UI, title: string, icon: string?, use_right: boolean?, use_nav_bar: boolean?)
-	const button = clone_tab_button()
+return function(ui, title, icon, use_right, use_nav_bar)
+	local button = clone_tab_button()
 	button.TextLabel.Text = title
 	button.ImageLabel.Image = icon or ""
 	button.Parent = ui.TabButtons
 
-	const tabs = ui.Tabs
-	const tab_num = #tabs + 1
+	local tabs = ui.Tabs
+	local tab_num = #tabs + 1
 
-	const row = if use_nav_bar then clone_nav_row() else nil
-	const page_top = if row then PAGE_TOP + NAV_HEIGHT + 4 else PAGE_TOP
+	local row = if use_nav_bar then clone_nav_row() else nil
+	local page_top = if row then PAGE_TOP + NAV_HEIGHT + 4 else PAGE_TOP
 
 	if row then
 		row.Parent = ui.Main
 	end
 
-	const folders: { Types.Folder2? } = {}
-	const folder_groups: { [Types.Folder2]: NavGroup? } = {}
-	const nav_groups: { NavGroup } = {}
-	local selected_group: NavGroup?
+	local folders = {}
+	local folder_groups = {}
+	local nav_groups = {}
+	local selected_group
 
-	const left_page = clone_tab_page()
+	local left_page = clone_tab_page()
 	left_page.Position = UDim2.fromOffset(PAGE_LEFT, page_top)
 	left_page.Size = UDim2.new(1, -PAGE_LEFT, 1, -page_top)
 	left_page.Visible = false
@@ -4774,26 +4825,26 @@ return function(ui: Types.UI, title: string, icon: string?, use_right: boolean?,
 	end
 
 	button.MouseEnter:Connect(function()
-		const sel = State.SelectedTab
+		local sel = State.SelectedTab
 		if not sel or sel.Index ~= tab_num then
 			tween_button(button, 0.9)
 		end
 	end)
 
 	button.MouseLeave:Connect(function()
-		const sel = State.SelectedTab
+		local sel = State.SelectedTab
 		if not sel or sel.Index ~= tab_num then
 			tween_button(button, 0.96)
 		end
 	end)
 
-	const function SetLayout(desktop: boolean?)
+	local function SetLayout(desktop)
 		if not right_page then
 			return
 		end
 
-		const use_columns = desktop == true
-		const half_sidebar = PAGE_LEFT / 2
+		local use_columns = desktop == true
+		local half_sidebar = PAGE_LEFT / 2
 		left_page.Size = if use_columns
 			then UDim2.new(0.5, -half_sidebar, 1, -page_top)
 			else UDim2.new(1, -PAGE_LEFT, 1, -page_top)
@@ -4807,14 +4858,14 @@ return function(ui: Types.UI, title: string, icon: string?, use_right: boolean?,
 		end
 	end
 
-	const function select_group(group: NavGroup?)
+	local function select_group(group)
 		-- stylua: ignore start
 		if selected_group == group then return end
 		selected_group = group
 		-- stylua: ignore end
 
 		for _, grp in nav_groups do
-			const selected = group == grp
+			local selected = group == grp
 			grp.Button.BackgroundColor3 = if selected then Utils.ObjectLightColor else Utils.FolderColor
 			grp.Button.BackgroundTransparency = 0
 
@@ -4829,7 +4880,7 @@ return function(ui: Types.UI, title: string, icon: string?, use_right: boolean?,
 		end
 	end
 
-	const function select_first_available()
+	local function select_first_available()
 		for _, group in nav_groups do
 			if group.Button.Visible then
 				select_group(group)
@@ -4840,12 +4891,12 @@ return function(ui: Types.UI, title: string, icon: string?, use_right: boolean?,
 		select_group(nil)
 	end
 
-	const function AddNavGroup(group_title: string, group_folders: { Types.Folder2 })
-		const button = clone_nav_button()
+	local function AddNavGroup(group_title, group_folders)
+		local button = clone_nav_button()
 		button.Text = group_title
 		button.Parent = row
 
-		const group: NavGroup = { Button = button, Folders = group_folders }
+		local group = { Button = button, Folders = group_folders }
 		table.insert(nav_groups, group)
 
 		button.MouseEnter:Connect(function()
@@ -4866,7 +4917,7 @@ return function(ui: Types.UI, title: string, icon: string?, use_right: boolean?,
 			end
 		end)
 
-		const function refresh_group()
+		local function refresh_group()
 			local available = false
 			for _, folder in group_folders do
 				if not folder.IsHidden() then
@@ -4893,15 +4944,15 @@ return function(ui: Types.UI, title: string, icon: string?, use_right: boolean?,
 		end)
 	end
 
-	const function SelectGroup(folder: Types.Folder2)
-		const group = folder_groups[folder]
+	local function SelectGroup(folder)
+		local group = folder_groups[folder]
 
 		if group and not folder.IsHidden() then
 			select_group(group)
 		end
 	end
 
-	const function SetVisible(visible: boolean)
+	local function SetVisible(visible)
 		if row then
 			row.Visible = visible
 		end
@@ -4914,13 +4965,13 @@ return function(ui: Types.UI, title: string, icon: string?, use_right: boolean?,
 		tween_button(button, if visible then 0.85 else 0.96)
 	end
 
-	const function Select()
-		const sel = State.SelectedTab
+	local function Select()
+		local sel = State.SelectedTab
 		SetLayout(State.Desktop)
 
 		if sel then
 			if sel.Index ~= tab_num then
-				const prev_tab = tabs[sel.Index]
+				local prev_tab = tabs[sel.Index]
 
 				if prev_tab then
 					prev_tab.SetVisible(false)
@@ -4944,21 +4995,21 @@ return function(ui: Types.UI, title: string, icon: string?, use_right: boolean?,
 	if #tabs == 1 then Select() end
 	button.Activated:Connect(Select)
 
-	type Tab = {
-		read Folders: { Types.Folder2? },
-		read Button: TabButtonInstance,
-		read Left: TabPageInstance,
-		read Right: TabPageInstance?,
+	
 
-		read AddNavGroup: (string, { Types.Folder2 }) -> (),
-		read SelectGroup: (Types.Folder2) -> (),
 
-		read SetVisible: (boolean) -> (),
-		read SetLayout: (desktop: boolean?) -> (),
-		read Select: (InputObject?, number?) -> (),
-	}
 
-	const Tab: Tab = {
+
+
+
+
+
+
+
+
+
+
+	local Tab = {
 		Folders = folders,
 		Button = button,
 		Left = left_page,
@@ -4979,17 +5030,17 @@ end
 end
 
 __ATLAS_MODS["@s/library/elements/textbox"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Config = __ATLAS_REQUIRE("@s/core/config")
+local Types = __ATLAS_REQUIRE("@s/types")
+local Config = __ATLAS_REQUIRE("@s/core/config")
 
-const ShowIf = __ATLAS_REQUIRE("@s/library/show_if")
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
-const AddCorner = Utils.AddCorner
-local textbox_instance: Frame?
+local ShowIf = __ATLAS_REQUIRE("@s/library/show_if")
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
+local AddCorner = Utils.AddCorner
+local textbox_instance
 
-const function clone_textbox()
+local function clone_textbox()
 	if not textbox_instance then
-		const frame = Instance.new("Frame")
+		local frame = Instance.new("Frame")
 		textbox_instance = frame
 
 		frame.BackgroundColor3 = Utils.ObjectColor
@@ -4997,7 +5048,7 @@ const function clone_textbox()
 		frame.Size = UDim2.new(1, -15, 0, 20)
 		AddCorner(frame, 4)
 
-		const textbox = Instance.new("TextBox")
+		local textbox = Instance.new("TextBox")
 		textbox.BackgroundTransparency = 1
 		textbox.ClearTextOnFocus = false
 		textbox.Font = Enum.Font.GothamBold
@@ -5012,26 +5063,26 @@ const function clone_textbox()
 		textbox.Parent = frame
 	end
 
-	return (textbox_instance :: Frame & {
-		read UICorner: UICorner,
-		read TextBox: TextBox,
-	}):Clone()
+	return (textbox_instance
+
+
+):Clone()
 end
 
 return function(
-	parent: Instance,
-	placeholder: string,
-	id: string,
-	initial_value: unknown,
-	on_changed: ((string, string | number, boolean?) -> ())?,
-	options: Types.TextBoxOptions?
+	parent,
+	placeholder,
+	id,
+	initial_value,
+	on_changed,
+	options
 )
-	const instance = clone_textbox()
-	const textbox = instance.TextBox
+	local instance = clone_textbox()
+	local textbox = instance.TextBox
 
-	const width = if options then options.Width else nil
-	const number_mode = if options then options.Number else nil
-	const clear_mode = if options then options.Clear else nil
+	local width = if options then options.Width else nil
+	local number_mode = if options then options.Number else nil
+	local clear_mode = if options then options.Clear else nil
 
 	if width then
 		instance.Size = UDim2.fromOffset(width, 20)
@@ -5039,7 +5090,7 @@ return function(
 
 	local text = if initial_value == nil then "" else tostring(initial_value)
 
-	const function render_text(editing: boolean)
+	local function render_text(editing)
 		textbox.Text = if editing then text elseif text == "" then placeholder else `{placeholder}: {text}`
 	end
 
@@ -5049,7 +5100,7 @@ return function(
 	-- stylua: ignore end
 
 	textbox.FocusLost:Connect(function()
-		const value = if number_mode then tonumber(textbox.Text) else textbox.Text
+		local value = if number_mode then tonumber(textbox.Text) else textbox.Text
 		if value then
 			text = tostring(value)
 			if on_changed then
@@ -5070,7 +5121,7 @@ return function(
 		if new_value == nil then
 			text = ""
 		elseif number_mode then
-			const parsed = tonumber(new_value)
+			local parsed = tonumber(new_value)
 			text = if parsed then tostring(parsed) else ""
 		else
 			text = tostring(new_value)
@@ -5085,7 +5136,7 @@ return function(
 		frame.BackgroundTransparency = 1
 		frame.Size = if width then UDim2.fromOffset(width + 22, 20) else instance.Size
 
-		const icon = Instance.new("ImageLabel")
+		local icon = Instance.new("ImageLabel")
 		icon.BackgroundTransparency = 1
 		icon.Image = Utils.IndentIcon
 		icon.Position = UDim2.fromOffset(5, 4)
@@ -5104,15 +5155,15 @@ end
 end
 
 __ATLAS_MODS["@s/library/elements/window"] = function()
-const TweenService = __ATLAS_REQUIRE("@s/services").TweenService
-const CreateBar = __ATLAS_REQUIRE("@s/library/elements/bar")
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
+local TweenService = __ATLAS_REQUIRE("@s/services").TweenService
+local CreateBar = __ATLAS_REQUIRE("@s/library/elements/bar")
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
 
-const function clamp_size(viewport: Vector2, minimum_size: Vector2, size: Vector2): Vector2
-	const max_width = math.max(120, viewport.X - 16)
-	const max_height = math.max(120, viewport.Y - 16)
-	const min_width = math.min(minimum_size.X, max_width)
-	const min_height = math.min(minimum_size.Y, max_height)
+local function clamp_size(viewport, minimum_size, size)
+	local max_width = math.max(120, viewport.X - 16)
+	local max_height = math.max(120, viewport.Y - 16)
+	local min_width = math.min(minimum_size.X, max_width)
+	local min_height = math.min(minimum_size.Y, max_height)
 
 	-- stylua: ignore
 	return Vector2.new(
@@ -5121,41 +5172,41 @@ const function clamp_size(viewport: Vector2, minimum_size: Vector2, size: Vector
 	)
 end
 
-type Options = {
-	OnSizeChanged: ((Vector2) -> ())?,
-	PreviewDrag: boolean?,
-}
+
+
+
+
 
 return function(
-	window: GuiObject,
-	title: string,
-	viewport: ScreenGui,
-	initial_size: Vector2,
-	minimum_size: Vector2,
-	options: Options?
+	window,
+	title,
+	viewport,
+	initial_size,
+	minimum_size,
+	options
 )
 	local expanded_size = clamp_size(viewport.AbsoluteSize, minimum_size, initial_size)
 	local collapsed = false
 
-	const function window_size(): UDim2
+	local function window_size()
 		return UDim2.fromOffset(expanded_size.X, if collapsed then 25 else expanded_size.Y)
 	end
 
-	const on_size_changed = if options then options.OnSizeChanged else nil
+	local on_size_changed = if options then options.OnSizeChanged else nil
 	window.Size = window_size()
 
-	const resize = Instance.new("Frame")
+	local resize = Instance.new("Frame")
 	resize.AnchorPoint = Vector2.new(1, 1)
 	resize.BackgroundTransparency = 1
 	resize.Position = UDim2.fromScale(1, 1)
 	resize.Size = UDim2.fromOffset(20, 20)
 	resize.Parent = window
 
-	const Bar, SetCollapsed = CreateBar(window, title, function(is_collapsed)
+	local Bar, SetCollapsed = CreateBar(window, title, function(is_collapsed)
 		collapsed = is_collapsed
 		resize.Visible = not collapsed
 
-		const tween = TweenService:Create(window, Utils.Tween10, {
+		local tween = TweenService:Create(window, Utils.Tween10, {
 			Size = window_size(),
 		})
 
@@ -5163,7 +5214,7 @@ return function(
 		return tween
 	end, if options and options.PreviewDrag then viewport else nil)
 
-	const function SetSize(width: number, height: number): Vector2
+	local function SetSize(width, height)
 		expanded_size = clamp_size(viewport.AbsoluteSize, minimum_size, Vector2.new(width, height))
 		window.Size = window_size()
 
@@ -5172,24 +5223,24 @@ return function(
 		return expanded_size
 	end
 
-	const drag = Instance.new("UIDragDetector")
+	local drag = Instance.new("UIDragDetector")
 	drag.ResponseStyle = Enum.UIDragDetectorResponseStyle.CustomOffset
 	drag.Parent = resize
 
-	local drag_start: Vector2
-	local size_start: Vector2
+	local drag_start
+	local size_start
 
-	drag.DragStart:Connect(function(position: Vector2)
+	drag.DragStart:Connect(function(position)
 		drag_start = position
 		size_start = window.AbsoluteSize
 	end)
 
-	drag.DragContinue:Connect(function(position: Vector2)
-		const size = size_start + (position - drag_start)
+	drag.DragContinue:Connect(function(position)
+		local size = size_start + (position - drag_start)
 		SetSize(size.X, size.Y)
 	end)
 
-	const function GetExpandedSize(): Vector2
+	local function GetExpandedSize()
 		return expanded_size
 	end
 
@@ -5204,22 +5255,22 @@ end
 end
 
 __ATLAS_MODS["@s/library/features/confirm"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const State = __ATLAS_REQUIRE("@s/state")
+local Types = __ATLAS_REQUIRE("@s/types")
+local State = __ATLAS_REQUIRE("@s/state")
 
-type ConfirmMode = index<Types.SwitchOptions, "ConfirmOn">
 
-return function(title: string, message: Types.Confirm, mode: ConfirmMode): (boolean?) -> boolean
+
+return function(title, message, mode)
 	local expires_at = 0
 
-	return function(value: boolean?): boolean
+	return function(value)
 		if (mode == "Enable" and value == false) or (mode == "Disable" and value == true) then
 			expires_at = 0
 			return true
 		end
 
-		const text = if type(message) == "function" then message() else message
-		const now = os.clock()
+		local text = if type(message) == "function" then message() else message
+		local now = os.clock()
 
 		if now < expires_at then
 			expires_at = 0
@@ -5227,7 +5278,7 @@ return function(title: string, message: Types.Confirm, mode: ConfirmMode): (bool
 		end
 
 		expires_at = now + 4
-		const notify = assert(State.Notify)
+		local notify = assert(State.Notify)
 		notify(title, text, { Type = "warning" })
 		return false
 	end
@@ -5235,53 +5286,53 @@ end
 end
 
 __ATLAS_MODS["@s/library/features/console"] = function()
-const SetupWindow = __ATLAS_REQUIRE("@s/library/elements/window")
-const Prefabs = __ATLAS_REQUIRE("@s/library/features/console/prefabs")
-const CreateOutput = __ATLAS_REQUIRE("@s/library/features/console/output")
+local SetupWindow = __ATLAS_REQUIRE("@s/library/elements/window")
+local Prefabs = __ATLAS_REQUIRE("@s/library/features/console/prefabs")
+local CreateOutput = __ATLAS_REQUIRE("@s/library/features/console/output")
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const GuiService = Services.GuiService
-const GAP = 8
+local Services = __ATLAS_REQUIRE("@s/services")
+local GuiService = Services.GuiService
+local GAP = 8
 
-type Console = {
-	read Toggle: (InputObject?, number?) -> (),
-	read Log: (...unknown) -> (),
-	read Warn: (...unknown) -> (),
-	read Error: (...unknown) -> (),
-	read Table: (...unknown) -> (),
-	read Status: (ignore: boolean?, ...unknown) -> (),
-	read GetRecentLines: (limit: number?) -> { string },
-}
 
-return function(parent: ScreenGui, main_window: GuiObject): Console
-	const console = Prefabs.CreateConsole()
-	const main = console.Main
 
-	const size = Vector2.new(450, main_window.AbsoluteSize.Y)
-	const window = SetupWindow(main, "Atlas Console", parent, size, Vector2.new(300, 180))
 
-	const output = CreateOutput(console.Box, console.Layout)
+
+
+
+
+
+
+
+return function(parent, main_window)
+	local console = Prefabs.CreateConsole()
+	local main = console.Main
+
+	local size = Vector2.new(450, main_window.AbsoluteSize.Y)
+	local window = SetupWindow(main, "Atlas Console", parent, size, Vector2.new(300, 180))
+
+	local output = CreateOutput(console.Box, console.Layout)
 	console.CopyButton.Activated:Connect(output.Copy)
 	console.ClearButton.Activated:Connect(output.Clear)
 
-	const function Toggle()
+	local function Toggle()
 		if main.Visible then
 			main.Visible = false
 		else
-			const size = window.SetSize(window.GetExpandedSize().X, main_window.AbsoluteSize.Y)
-			const width = size.X
+			local size = window.SetSize(window.GetExpandedSize().X, main_window.AbsoluteSize.Y)
+			local width = size.X
 
 			-- clamp within viewport
-			const viewport = parent.AbsoluteSize
-			const right = main_window.AbsolutePosition.X + main_window.AbsoluteSize.X + GAP
-			const x = math.clamp(right, GAP, math.max(GAP, viewport.X - width - GAP))
+			local viewport = parent.AbsoluteSize
+			local right = main_window.AbsolutePosition.X + main_window.AbsoluteSize.X + GAP
+			local x = math.clamp(right, GAP, math.max(GAP, viewport.X - width - GAP))
 
 			main.Position = UDim2.fromOffset(x, main_window.AbsolutePosition.Y + GuiService:GetGuiInset().Y)
 			main.Visible = true
 		end
 	end
 
-	const Console: Console = {
+	local Console = {
 		Toggle = Toggle,
 
 		Log = output.Log,
@@ -5298,25 +5349,25 @@ end
 end
 
 __ATLAS_MODS["@s/library/features/console/output"] = function()
-const State = __ATLAS_REQUIRE("@s/state")
-const RunService = __ATLAS_REQUIRE("@s/services").RunService
+local State = __ATLAS_REQUIRE("@s/state")
+local RunService = __ATLAS_REQUIRE("@s/services").RunService
 
-const Serializer = __ATLAS_REQUIRE("@s/utils/leopard-syn")
-const Prefabs = __ATLAS_REQUIRE("@s/library/features/console/prefabs")
+local Serializer = __ATLAS_REQUIRE("@s/utils/leopard-syn")
+local Prefabs = __ATLAS_REQUIRE("@s/library/features/console/prefabs")
 
-const MAX_LOG_ROWS = 30
-const INFO_COLOR = Color3.new(1, 1, 1)
-const WARN_COLOR = Color3.fromRGB(255, 230, 30)
-const ERROR_COLOR = Color3.fromRGB(255, 0, 0)
-const TABLE_COLOR = Color3.fromRGB(200, 200, 255)
+local MAX_LOG_ROWS = 30
+local INFO_COLOR = Color3.new(1, 1, 1)
+local WARN_COLOR = Color3.fromRGB(255, 230, 30)
+local ERROR_COLOR = Color3.fromRGB(255, 0, 0)
+local TABLE_COLOR = Color3.fromRGB(200, 200, 255)
 
-const function format_values(...: unknown): string
+local function format_values(...)
 	-- stylua: ignore start
-	const count = select("#", ...)
+	local count = select("#", ...)
 	if count == 1 then return tostring((...)) end
 	-- stylua: ignore end
 
-	const values = table.create(count)
+	local values = table.create(count)
 
 	for index = 1, count do
 		values[index] = tostring(select(index, ...))
@@ -5325,22 +5376,22 @@ const function format_values(...: unknown): string
 	return table.concat(values, " ")
 end
 
-return function(box: ScrollingFrame, layout: UIListLayout)
-	const label_pool: { TextLabel } = {}
-	const log_queue: { TextLabel } = {}
+return function(box, layout)
+	local label_pool = {}
+	local log_queue = {}
 
-	local status_label: TextLabel?
-	local status_text: string?
+	local status_label
+	local status_text
 	local status_print = false
 
-	const function create_label(): TextLabel
+	local function create_label()
 		return table.remove(label_pool) or Prefabs.CloneLogLabel()
 	end
 
 	local pinned = true
 	local scroll_pending = false
 
-	const function is_scrolled_to_bottom(): boolean
+	local function is_scrolled_to_bottom()
 		return box.CanvasPosition.Y >= box.AbsoluteCanvasSize.Y - box.AbsoluteWindowSize.Y - 1
 	end
 
@@ -5348,7 +5399,7 @@ return function(box: ScrollingFrame, layout: UIListLayout)
 		pinned = is_scrolled_to_bottom()
 	end)
 
-	const function scroll_to_bottom()
+	local function scroll_to_bottom()
 		if scroll_pending then
 			return
 		end
@@ -5356,17 +5407,17 @@ return function(box: ScrollingFrame, layout: UIListLayout)
 		scroll_pending = true
 		RunService.Heartbeat:Once(function()
 			scroll_pending = false
-			const bottom = math.max(0, layout.AbsoluteContentSize.Y - box.AbsoluteWindowSize.Y)
+			local bottom = math.max(0, layout.AbsoluteContentSize.Y - box.AbsoluteWindowSize.Y)
 			box.CanvasPosition = Vector2.new(box.CanvasPosition.X, bottom)
 			pinned = true
 		end)
 	end
 
-	const function should_follow(): boolean
+	local function should_follow()
 		return pinned or is_scrolled_to_bottom()
 	end
 
-	const function clear()
+	local function clear()
 		for _, label in log_queue do
 			label.Parent = nil
 			table.insert(label_pool, label)
@@ -5383,10 +5434,10 @@ return function(box: ScrollingFrame, layout: UIListLayout)
 		end
 	end
 
-	const function get_recent_lines(limit: number?): { string }
-		const max_n = if type(limit) == "number" and limit > 0 then math.floor(limit) else #log_queue
-		const start_i = math.max(1, #log_queue - max_n + 1)
-		const out = {}
+	local function get_recent_lines(limit)
+		local max_n = if type(limit) == "number" and limit > 0 then math.floor(limit) else #log_queue
+		local start_i = math.max(1, #log_queue - max_n + 1)
+		local out = {}
 
 		for i = start_i, #log_queue do
 			local text = string.gsub(log_queue[i].Text, '<font color="[^"]+">', "")
@@ -5397,16 +5448,16 @@ return function(box: ScrollingFrame, layout: UIListLayout)
 		return out
 	end
 
-	const function copy()
-		const notify = assert(State.Notify)
-		const lines = get_recent_lines()
+	local function copy()
+		local notify = assert(State.Notify)
+		local lines = get_recent_lines()
 
 		if #lines == 0 then
 			notify("Console", "There is nothing to copy", { Type = "warning" })
 			return
 		end
 
-		const ok, err = pcall(setclipboard, table.concat(lines, "\n"))
+		local ok, err = pcall(setclipboard, table.concat(lines, "\n"))
 		if ok then
 			notify("Console", "Console output copied", { Type = "success" })
 		else
@@ -5414,13 +5465,13 @@ return function(box: ScrollingFrame, layout: UIListLayout)
 		end
 	end
 
-	const function append_lines(lines: { string }, color: Color3)
-		const should_scroll = should_follow()
+	local function append_lines(lines, color)
+		local should_scroll = should_follow()
 		local next_order = if #log_queue == 0 then 1 else log_queue[#log_queue].LayoutOrder + 1
 
 		for _, line in lines do
-			const old = if #log_queue == MAX_LOG_ROWS then table.remove(log_queue, 1) else nil
-			const label = old or create_label()
+			local old = if #log_queue == MAX_LOG_ROWS then table.remove(log_queue, 1) else nil
+			local label = old or create_label()
 
 			label.LayoutOrder = next_order
 			next_order += 1
@@ -5442,34 +5493,34 @@ return function(box: ScrollingFrame, layout: UIListLayout)
 		end
 	end
 
-	const function print(message_type: string, color: Color3, ...: unknown)
-		const timestamp = `[{os.date("%X")}] [{message_type}] `
-		const lines = format_values(...):split("\n")
+	local function print(message_type, color, ...)
+		local timestamp = `[{os.date("%X")}] [{message_type}] `
+		local lines = format_values(...):split("\n")
 		lines[1] = timestamp .. lines[1]
 		append_lines(lines, color)
 	end
 
-	const function table_print(...: unknown)
+	local function table_print(...)
 		-- stylua: ignore start
-		const count = select("#", ...)
+		local count = select("#", ...)
 		if count == 0 then return end
 		-- stylua: ignore end
 
-		const timestamp = `[{os.date("%X")}] [Table] `
-		const lines: { string } = {}
+		local timestamp = `[{os.date("%X")}] [Table] `
+		local lines = {}
 
 		for index = 1, count do
-			const value = select(index, ...)
-			const serialized = tostring(if type(value) == "table" then Serializer.Serialize(value) else value)
-			const chunk = serialized:split("\n")
+			local value = select(index, ...)
+			local serialized = tostring(if type(value) == "table" then Serializer.Serialize(value) else value)
+			local chunk = serialized:split("\n")
 			chunk[1] = timestamp .. chunk[1]
 
 			if #chunk >= MAX_LOG_ROWS then
 				-- Keep only the last MAX_LOG_ROWS lines
 				table.move(chunk, #chunk - MAX_LOG_ROWS + 1, #chunk, 1, lines)
 			else
-				const drop = math.max(0, #lines + #chunk - MAX_LOG_ROWS)
-				const keep = #lines - drop
+				local drop = math.max(0, #lines + #chunk - MAX_LOG_ROWS)
+				local keep = #lines - drop
 
 				if drop > 0 then
 					-- Shift the old lines to keep to the front
@@ -5485,8 +5536,8 @@ return function(box: ScrollingFrame, layout: UIListLayout)
 	end
 
 	--- `ignore = true` means the label will be replaced and will not be in history.
-	const function status(ignore: boolean?, ...: unknown)
-		const output = format_values(...)
+	local function status(ignore, ...)
+		local output = format_values(...)
 		if status_label and status_text == output then
 			status_print = not ignore
 			return
@@ -5496,7 +5547,7 @@ return function(box: ScrollingFrame, layout: UIListLayout)
 			print("Info", INFO_COLOR, status_text)
 		end
 
-		const label = status_label or create_label()
+		local label = status_label or create_label()
 		if not status_label then
 			label.LayoutOrder = if #log_queue == 0 then 1 else log_queue[#log_queue].LayoutOrder + 1
 			label.TextColor3 = INFO_COLOR
@@ -5508,7 +5559,7 @@ return function(box: ScrollingFrame, layout: UIListLayout)
 		status_text = output
 
 		if not label.Parent then
-			const should_scroll = should_follow()
+			local should_scroll = should_follow()
 			label.Parent = box
 
 			if should_scroll then
@@ -5532,21 +5583,21 @@ end
 end
 
 __ATLAS_MODS["@s/library/features/console/prefabs"] = function()
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
-const CreateBarButton = __ATLAS_REQUIRE("@s/library/elements/button_bar")
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
+local CreateBarButton = __ATLAS_REQUIRE("@s/library/elements/button_bar")
 
-local log_label_instance: TextLabel?
+local log_label_instance
 
-const function create_action_button(parent: GuiObject, name: string, x: number): TextButton
-	const button = CreateBarButton(parent, name, UDim2.fromOffset(x, 2))
+local function create_action_button(parent, name, x)
+	local button = CreateBarButton(parent, name, UDim2.fromOffset(x, 2))
 	button.Name = name .. "Button"
 	button.BackgroundTransparency = 0
 	button.Size = UDim2.fromOffset(60, 20)
 	return button
 end
 
-const function CreateConsole()
-	const main = Instance.new("Frame")
+local function CreateConsole()
+	local main = Instance.new("Frame")
 	main.Active = true
 	main.BackgroundColor3 = Utils.BackgroundColor
 	main.BackgroundTransparency = 0.05
@@ -5555,14 +5606,14 @@ const function CreateConsole()
 	main.Visible = false
 	Utils.AddCorner(main, 5)
 
-	const controls = Instance.new("Frame")
+	local controls = Instance.new("Frame")
 	controls.Name = "Controls"
 	controls.BackgroundTransparency = 1
 	controls.Position = UDim2.fromOffset(5, 29)
 	controls.Size = UDim2.new(1, -10, 0, 24)
 	controls.Parent = main
 
-	const box = Instance.new("ScrollingFrame")
+	local box = Instance.new("ScrollingFrame")
 	box.AutomaticCanvasSize = Enum.AutomaticSize.XY
 	box.BackgroundTransparency = 1
 	box.BorderSizePixel = 0
@@ -5572,7 +5623,7 @@ const function CreateConsole()
 	box.ScrollingDirection = Enum.ScrollingDirection.XY
 	box.Position = UDim2.fromOffset(5, 58)
 	box.Size = UDim2.new(1, -10, 1, -63)
-	const layout = Utils.AddListLayout(box, 4)
+	local layout = Utils.AddListLayout(box, 4)
 	box.Parent = main
 
 	return {
@@ -5584,13 +5635,13 @@ const function CreateConsole()
 	}
 end
 
-const function CloneLogLabel(): TextLabel
+local function CloneLogLabel()
 	-- stylua: ignore start
-	const instance = log_label_instance
+	local instance = log_label_instance
 	if instance then return instance:Clone() end
 	-- stylua: ignore end
 
-	const label = Instance.new("TextLabel")
+	local label = Instance.new("TextLabel")
 	label.AutomaticSize = Enum.AutomaticSize.X
 	label.BackgroundTransparency = 1
 	label.Font = Enum.Font.Ubuntu
@@ -5610,49 +5661,49 @@ return {
 end
 
 __ATLAS_MODS["@s/library/features/notification"] = function()
-const Prefabs = __ATLAS_REQUIRE("@s/library/features/notification/prefabs")
-const RunService = __ATLAS_REQUIRE("@s/services").RunService
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
+local Prefabs = __ATLAS_REQUIRE("@s/library/features/notification/prefabs")
+local RunService = __ATLAS_REQUIRE("@s/services").RunService
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
 
-const COLORS = {
+local COLORS = {
 	info = Utils.OriginalColor,
 	success = Color3.fromRGB(94, 196, 139),
 	warning = Color3.fromRGB(240, 177, 79),
 	error = Color3.fromRGB(234, 107, 112),
 }
 
-type NotificationOptions = {
-	read Type: string?,
-	read Duration: number?,
-	read Persistent: boolean?,
-	read Actions: {
-		read [number]: {
-			read Text: string,
-			read Callback: () -> (),
-		},
-	}?,
-}
+
+
+
+
+
+
+
+
+
+
+
 
 -- stylua: ignore
-type Notify = (
-	title: string,
-	description: string,
-	options: NotificationOptions?
-) -> () -> ()
 
-return function(parent: ScreenGui): Notify
-	const container = Instance.new("Frame")
+
+
+
+
+
+return function(parent)
+	local container = Instance.new("Frame")
 	container.AnchorPoint = Vector2.new(0, 1)
 	container.BackgroundTransparency = 1
 	container.Position = UDim2.new(0, 12, 1, -12)
 	container.Size = UDim2.new(1, -24, 1, -24)
 	container.Parent = parent
 
-	const size_limit = Instance.new("UISizeConstraint")
+	local size_limit = Instance.new("UISizeConstraint")
 	size_limit.MaxSize = Vector2.new(390, math.huge)
 	size_limit.Parent = container
 
-	const layout = Instance.new("UIListLayout")
+	local layout = Instance.new("UIListLayout")
 	layout.VerticalAlignment = Enum.VerticalAlignment.Bottom
 	layout.HorizontalAlignment = Enum.HorizontalAlignment.Left
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
@@ -5660,32 +5711,32 @@ return function(parent: ScreenGui): Notify
 	layout.Parent = container
 
 	--- `options`: `Type` (`"info" | "success" | "warning" | "error"`), `Duration` (`number`), `Persistent` (`boolean`), `Actions` (`{ { Text: string, Callback: () -> () } }`)
-	const function notify(title: string, description: string, options: NotificationOptions?): () -> ()
-		const notification = Prefabs.CloneNotification()
-		const progress = notification.Progress
-		const fill = progress.Fill
+	local function notify(title, description, options)
+		local notification = Prefabs.CloneNotification()
+		local progress = notification.Progress
+		local fill = progress.Fill
 
-		const type_name = (options and options.Type) or "info"
+		local type_name = (options and options.Type) or "info"
 		fill.BackgroundColor3 = COLORS[type_name] or COLORS.info
 
-		const actions = if options then options.Actions else nil
-		const action_count = if actions then #actions else 0
+		local actions = if options then options.Actions else nil
+		local action_count = if actions then #actions else 0
 		notification.Actions.Visible = action_count > 0
 
-		const duration = (options and options.Duration) or 4
-		const timed = not (options and options.Persistent) and duration > 0 and duration < math.huge
+		local duration = (options and options.Duration) or 4
+		local timed = not (options and options.Persistent) and duration > 0 and duration < math.huge
 		progress.Visible = timed
 
-		const message = notification.Message
+		local message = notification.Message
 		message.Description.Text = description
 		message.Description.Visible = description ~= ""
 
-		const header = message.Header
+		local header = message.Header
 		header.Title.Text = title
 		header.Title.Size = UDim2.new(1, if timed then -84 else -23, 0, 18)
 		header.Countdown.Visible = timed
 
-		const function dismiss()
+		local function dismiss()
 			if notification.Parent then
 				notification:Destroy()
 			end
@@ -5693,12 +5744,12 @@ return function(parent: ScreenGui): Notify
 
 		if actions then
 			for i, action in actions do
-				const button = Prefabs.CreateAction(action.Text, i, action_count)
+				local button = Prefabs.CreateAction(action.Text, i, action_count)
 				button.Parent = notification.Actions
 
 				button.Activated:Once(function()
 					dismiss()
-					const ok, err = pcall(action.Callback)
+					local ok, err = pcall(action.Callback)
 
 					if not ok then
 						notify("Action Failed", `Notification action failed: {err}`, { Type = "error" })
@@ -5708,19 +5759,19 @@ return function(parent: ScreenGui): Notify
 		end
 
 		if timed then
-			const end_time = os.clock() + duration
+			local end_time = os.clock() + duration
 			local seconds = math.ceil(duration)
 			header.Countdown.Text = `{seconds}s`
 
-			const timer = RunService.Heartbeat:Connect(function()
-				const remaining = end_time - os.clock()
+			local timer = RunService.Heartbeat:Connect(function()
+				local remaining = end_time - os.clock()
 				if remaining <= 0 then
 					dismiss()
 					return
 				end
 
 				fill.Size = UDim2.fromScale(remaining / duration, 1)
-				const next_seconds = math.ceil(remaining)
+				local next_seconds = math.ceil(remaining)
 
 				if next_seconds ~= seconds then
 					seconds = next_seconds
@@ -5743,13 +5794,13 @@ end
 end
 
 __ATLAS_MODS["@s/library/features/notification/prefabs"] = function()
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
 
-const BUTTON = Color3.fromRGB(44, 47, 61)
-const GAP = 8
+local BUTTON = Color3.fromRGB(44, 47, 61)
+local GAP = 8
 
-const function label(parent: Instance, name: string, font: Enum.Font, size: number): TextLabel
-	const text = Instance.new("TextLabel")
+local function label(parent, name, font, size)
+	local text = Instance.new("TextLabel")
 	text.Name = name
 	text.BackgroundTransparency = 1
 	text.Font = font
@@ -5762,8 +5813,8 @@ const function label(parent: Instance, name: string, font: Enum.Font, size: numb
 	return text
 end
 
-const function row(parent: Instance, name: string, height: number): Frame
-	const frame = Instance.new("Frame")
+local function row(parent, name, height)
+	local frame = Instance.new("Frame")
 	frame.Name = name
 	frame.BackgroundTransparency = 1
 	frame.BorderSizePixel = 0
@@ -5772,10 +5823,10 @@ const function row(parent: Instance, name: string, height: number): Frame
 	return frame
 end
 
-local notification_instance: Frame?
-const function clone_notification()
+local notification_instance
+local function clone_notification()
 	if not notification_instance then
-		const frame = Instance.new("Frame")
+		local frame = Instance.new("Frame")
 		notification_instance = frame
 
 		frame.Active = true
@@ -5788,26 +5839,26 @@ const function clone_notification()
 		Utils.AddPadding(frame, { Top = 14, Bottom = 14, Left = 14, Right = 14 })
 		Utils.AddListLayout(frame, 8)
 
-		const message = row(frame, "Message", 0)
+		local message = row(frame, "Message", 0)
 		message.AutomaticSize = Enum.AutomaticSize.Y
 		Utils.AddListLayout(message, 3)
 
-		const header = row(message, "Header", 18)
+		local header = row(message, "Header", 18)
 		header.AutomaticSize = Enum.AutomaticSize.Y
 
-		const title = label(header, "Title", Enum.Font.GothamBold, 14)
+		local title = label(header, "Title", Enum.Font.GothamBold, 14)
 		title.AutomaticSize = Enum.AutomaticSize.Y
 		title.Size = UDim2.fromScale(1, 0)
 		title.TextWrapped = true
 
-		const countdown = label(header, "Countdown", Enum.Font.GothamMedium, 11)
+		local countdown = label(header, "Countdown", Enum.Font.GothamMedium, 11)
 		countdown.AnchorPoint = Vector2.new(1, 0)
 		countdown.TextXAlignment = Enum.TextXAlignment.Right
 		countdown.TextYAlignment = Enum.TextYAlignment.Center
 		countdown.Position = UDim2.new(1, -20, 0, -3)
 		countdown.Size = UDim2.fromOffset(56, 18)
 
-		const close = Instance.new("ImageButton")
+		local close = Instance.new("ImageButton")
 		close.AnchorPoint = Vector2.new(1, 0)
 		close.BackgroundTransparency = 1
 		close.Image = Utils.Indicator
@@ -5816,40 +5867,40 @@ const function clone_notification()
 		close.Size = UDim2.fromOffset(16, 16)
 		close.Parent = header
 
-		const description = label(message, "Description", Enum.Font.Gotham, 12)
+		local description = label(message, "Description", Enum.Font.Gotham, 12)
 		description.AutomaticSize = Enum.AutomaticSize.Y
 		description.Size = UDim2.fromScale(1, 0)
 		description.TextWrapped = true
 
-		const actions = row(frame, "Actions", 30)
+		local actions = row(frame, "Actions", 30)
 		Utils.AddListLayout(actions, GAP).FillDirection = Enum.FillDirection.Horizontal
 
-		const progress = row(frame, "Progress", 3)
+		local progress = row(frame, "Progress", 3)
 		progress.BackgroundColor3 = BUTTON
 		progress.BackgroundTransparency = 0
 		Utils.AddCorner(progress, 2)
 
-		const fill = row(progress, "Fill", 3)
+		local fill = row(progress, "Fill", 3)
 		fill.BackgroundTransparency = 0
 		Utils.AddCorner(fill, 2)
 	end
 
-	return (notification_instance :: Frame & {
-		read Message: Frame & {
-			read Header: Frame & {
-				read Title: TextLabel,
-				read Countdown: TextLabel,
-				read ImageButton: ImageButton,
-			},
-			read Description: TextLabel,
-		},
-		read Actions: Frame,
-		read Progress: Frame & { read Fill: Frame },
-	}):Clone()
+	return (notification_instance
+
+
+
+
+
+
+
+
+
+
+):Clone()
 end
 
-const function create_action(text: string, order: number, count: number): TextButton
-	const button = Instance.new("TextButton")
+local function create_action(text, order, count)
+	local button = Instance.new("TextButton")
 	button.AutoButtonColor = true
 	button.BackgroundColor3 = if order == 1 then Utils.OriginalColor else BUTTON
 	button.BorderSizePixel = 0
@@ -5859,7 +5910,7 @@ const function create_action(text: string, order: number, count: number): TextBu
 	button.Text = text
 	button.TextTruncate = Enum.TextTruncate.AtEnd
 
-	const total_gap = GAP * (count - 1)
+	local total_gap = GAP * (count - 1)
 	button.Size = UDim2.new(1 / count, -total_gap / count, 1, 0)
 	Utils.AddCorner(button, 6)
 	return button
@@ -5872,67 +5923,67 @@ return {
 end
 
 __ATLAS_MODS["@s/library/features/search"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const State = __ATLAS_REQUIRE("@s/state")
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
+local Types = __ATLAS_REQUIRE("@s/types")
+local State = __ATLAS_REQUIRE("@s/state")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
 
-const UserInputService = __ATLAS_REQUIRE("@s/services").UserInputService
-const Listeners = __ATLAS_REQUIRE("@s/core/listeners")
+local UserInputService = __ATLAS_REQUIRE("@s/services").UserInputService
+local Listeners = __ATLAS_REQUIRE("@s/core/listeners")
 
-const CreateTab = __ATLAS_REQUIRE("@s/library/elements/tab")
-const CreateFolder = __ATLAS_REQUIRE("@s/library/elements/folder")
+local CreateTab = __ATLAS_REQUIRE("@s/library/elements/tab")
+local CreateFolder = __ATLAS_REQUIRE("@s/library/elements/folder")
 
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
-const Prefabs = __ATLAS_REQUIRE("@s/library/features/search/prefabs")
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
+local Prefabs = __ATLAS_REQUIRE("@s/library/features/search/prefabs")
 
-const MAX_RESULTS = 50
-type SearchKind = "Button" | "Switch" | "Dropdown" | "Slider" | "TextBox" | "ColorPicker"
+local MAX_RESULTS = 50
 
-type SearchItem = {
-	read Title: string,
-	read Path: string,
-	read Kind: SearchKind,
-	read ID: string?,
-	read SearchText: string,
-	read IsAvailable: () -> boolean,
-	read NavigateTo: () -> (),
-}
 
-type Search = {
-	read TextBox: TextBox,
-	read IsOpen: () -> boolean,
-	read Close: () -> (),
-	read Toggle: (InputObject?, number?) -> (),
-	read SetItems: (items: { SearchItem }) -> (),
-}
 
-const function is_open(): boolean
-	const sel = State.SelectedTab
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+local function is_open()
+	local sel = State.SelectedTab
 	return sel ~= nil and sel.Name == "Search"
 end
 
-return function(ui: Types.UI): Search
-	const search_tab = CreateTab(ui, "Search")
+return function(ui)
+	local search_tab = CreateTab(ui, "Search")
 	search_tab.Button:Destroy()
 
-	const page = search_tab.Left
-	const search_folder = CreateFolder(search_tab, "Search Results", page.Frame, nil, { Enabled = true })
+	local page = search_tab.Left
+	local search_folder = CreateFolder(search_tab, "Search Results", page.Frame, nil, { Enabled = true })
 
-	const results_box = search_folder.Box
-	const contents = Prefabs.CreateContents(results_box)
-	const result_count = contents.TextLabel
-	const text_box = contents.TextBox
+	local results_box = search_folder.Box
+	local contents = Prefabs.CreateContents(results_box)
+	local result_count = contents.TextLabel
+	local text_box = contents.TextBox
 
-	const result_buttons: { typeof(Prefabs.CloneResult()) } = {}
-	const button_items: { SearchItem? } = {}
-	local items: { SearchItem } = {}
+	local result_buttons = {}
+	local button_items = {}
+	local items = {}
 
-	local previous_tab: Types.Tab?
+	local previous_tab
 	local search_query, selected_slot = "", 0
 	local shown = 0
 
-	const function select_result(slot: number)
-		const old = selected_slot
+	local function select_result(slot)
+		local old = selected_slot
 		selected_slot = slot
 
 		if old ~= 0 then
@@ -5940,37 +5991,37 @@ return function(ui: Types.UI): Search
 		end
 
 		if slot ~= 0 then
-			const button = result_buttons[slot]
+			local button = result_buttons[slot]
 			button.SelectionOutline.Color = Utils.MainColor()
 			button.SelectionOutline.Enabled = true
 
-			const window_height = page.AbsoluteWindowSize.Y
-			const top = button.AbsolutePosition.Y - page.AbsolutePosition.Y
-			const bottom = top + button.AbsoluteSize.Y
+			local window_height = page.AbsoluteWindowSize.Y
+			local top = button.AbsolutePosition.Y - page.AbsolutePosition.Y
+			local bottom = top + button.AbsoluteSize.Y
 
 			if top < 0 or bottom > window_height then
-				const offset = if top < 0 or button.AbsoluteSize.Y >= window_height then top else bottom - window_height
-				const max_y = math.max(0, page.AbsoluteCanvasSize.Y - window_height)
+				local offset = if top < 0 or button.AbsoluteSize.Y >= window_height then top else bottom - window_height
+				local max_y = math.max(0, page.AbsoluteCanvasSize.Y - window_height)
 
-				const position = page.CanvasPosition
+				local position = page.CanvasPosition
 				page.CanvasPosition = Vector2.new(position.X, math.clamp(position.Y + offset, 0, max_y))
 			end
 		end
 	end
 
-	const function navigate_to(slot: number)
-		const item = button_items[slot]
+	local function navigate_to(slot)
+		local item = button_items[slot]
 		if item and item.IsAvailable() then
 			text_box:ReleaseFocus()
 			item.NavigateTo()
 		end
 	end
 
-	const function refresh()
+	local function refresh()
 		select_result(0)
 		page.CanvasPosition = Vector2.new()
 
-		const old_shown = shown
+		local old_shown = shown
 		shown = 0
 
 		if search_query == "" then
@@ -5988,18 +6039,18 @@ return function(ui: Types.UI): Search
 				end
 
 				shown = total
-				const slot = shown
+				local slot = shown
 				local button = result_buttons[slot]
 
 				if not button then
-					const btn = Prefabs.CloneResult()
+					local btn = Prefabs.CloneResult()
 					button = btn
 
 					btn.LayoutOrder = slot + 2
 					btn.Parent = results_box
 					result_buttons[slot] = btn
 
-					const function activate()
+					local function activate()
 						navigate_to(slot)
 					end
 
@@ -6021,15 +6072,15 @@ return function(ui: Types.UI): Search
 					button.Title.Text = item.Title
 				end
 
-				const id = item.ID
-				const value = if id then StateConfig[id] else nil
+				local id = item.ID
+				local value = if id then StateConfig[id] else nil
 
 				if value == nil then
 					button.Value.Text = item.Kind
 				elseif type(value) == "boolean" then
 					button.Value.Text = if value then "On" else "Off"
 				elseif type(value) == "table" then
-					const selected = {}
+					local selected = {}
 					for key, enabled in value do
 						if enabled then
 							table.insert(selected, key)
@@ -6055,17 +6106,17 @@ return function(ui: Types.UI): Search
 		end
 	end
 
-	const function close()
+	local function close()
 		text_box:ReleaseFocus()
 		if is_open() and previous_tab then
-			const tab = previous_tab
+			local tab = previous_tab
 			previous_tab = nil
 			tab.Select()
 		end
 	end
 
 	text_box.FocusLost:Connect(function(entered)
-		const slot = if selected_slot == 0 then 1 else selected_slot
+		local slot = if selected_slot == 0 then 1 else selected_slot
 		select_result(0)
 
 		if entered and is_open() then
@@ -6074,12 +6125,12 @@ return function(ui: Types.UI): Search
 	end)
 
 	-- stylua: ignore
-	Listeners.Add("search_navigation", UserInputService.InputBegan:Connect(function(input: InputObject)
+	Listeners.Add("search_navigation", UserInputService.InputBegan:Connect(function(input)
 		if input.KeyCode == Enum.KeyCode.Tab and is_open() and text_box:IsFocused() then
-			const count = shown
+			local count = shown
 
 			if count > 0 then
-				const back = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
+				local back = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
 					or UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
 
 				if back then
@@ -6092,31 +6143,31 @@ return function(ui: Types.UI): Search
 	end))
 
 	text_box:GetPropertyChangedSignal("Text"):Connect(function()
-		const text = text_box.Text
-		const cleaned, tabs = text:gsub("\t", "")
+		local text = text_box.Text
+		local cleaned, tabs = text:gsub("\t", "")
 
 		if tabs > 0 then
-			const cursor = text_box.CursorPosition
+			local cursor = text_box.CursorPosition
 			text_box.Text = cleaned
 
 			if cursor > 0 then
-				const _, tabs_before_cursor = text:sub(1, cursor - 1):gsub("\t", "")
+				local _, tabs_before_cursor = text:sub(1, cursor - 1):gsub("\t", "")
 				text_box.CursorPosition = cursor - tabs_before_cursor
 			end
 		end
 
-		const query = string.lower(cleaned:match("^%s*(.-)%s*$") or "")
+		local query = string.lower(cleaned:match("^%s*(.-)%s*$") or "")
 		if query ~= search_query then
 			search_query = query
 			refresh()
 		end
 	end)
 
-	const function Toggle()
+	local function Toggle()
 		if is_open() then
 			close()
 		else
-			const sel = State.SelectedTab
+			local sel = State.SelectedTab
 			previous_tab = if sel then ui.Tabs[sel.Index] else nil
 			search_tab.Select()
 
@@ -6125,7 +6176,7 @@ return function(ui: Types.UI): Search
 		end
 	end
 
-	const function SetItems(new_items: { SearchItem })
+	local function SetItems(new_items)
 		items = new_items
 		refresh()
 	end
@@ -6142,11 +6193,11 @@ end
 end
 
 __ATLAS_MODS["@s/library/features/search/highlight"] = function()
-const TweenService = __ATLAS_REQUIRE("@s/services").TweenService
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
+local TweenService = __ATLAS_REQUIRE("@s/services").TweenService
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
 
-return function(target: GuiObject)
-	const stroke = Instance.new("UIStroke")
+return function(target)
+	local stroke = Instance.new("UIStroke")
 	stroke.Name = "SearchHighlight"
 	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	stroke.Color = Utils.MainColor()
@@ -6158,7 +6209,7 @@ return function(target: GuiObject)
 			return
 		end
 
-		const tween = TweenService:Create(stroke, Utils.Tween16, {
+		local tween = TweenService:Create(stroke, Utils.Tween16, {
 			Transparency = 1,
 		})
 
@@ -6170,13 +6221,13 @@ end
 end
 
 __ATLAS_MODS["@s/library/features/search/prefabs"] = function()
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
-const AddCorner = Utils.AddCorner
-const AddPadding = Utils.AddPadding
-local result_instance: any?
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
+local AddCorner = Utils.AddCorner
+local AddPadding = Utils.AddPadding
+local result_instance
 
-const function CreateContents(parent: Frame)
-	const text_box = Instance.new("TextBox")
+local function CreateContents(parent)
+	local text_box = Instance.new("TextBox")
 	text_box.BackgroundColor3 = Utils.ObjectColor
 	text_box.BorderSizePixel = 0
 	text_box.ClearTextOnFocus = false
@@ -6191,7 +6242,7 @@ const function CreateContents(parent: Frame)
 	AddPadding(text_box, { Left = 7 })
 	text_box.Parent = parent
 
-	const result_count = Instance.new("TextLabel")
+	local result_count = Instance.new("TextLabel")
 	result_count.BackgroundTransparency = 1
 	result_count.Font = Enum.Font.GothamMedium
 	result_count.TextColor3 = Color3.fromRGB(200, 200, 200)
@@ -6207,9 +6258,9 @@ const function CreateContents(parent: Frame)
 	}
 end
 
-const function CloneResult()
+local function CloneResult()
 	if not result_instance then
-		const button = Instance.new("TextButton")
+		local button = Instance.new("TextButton")
 		button.AutoButtonColor = false
 		button.BackgroundColor3 = Utils.FolderColor
 		button.BackgroundTransparency = 0
@@ -6218,14 +6269,14 @@ const function CloneResult()
 		button.Size = UDim2.new(1, -15, 0, 48)
 		AddCorner(button, 4)
 
-		const outline = Instance.new("UIStroke")
+		local outline = Instance.new("UIStroke")
 		outline.Name = "SelectionOutline"
 		outline.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 		outline.Thickness = 2
 		outline.Enabled = false
 		outline.Parent = button
 
-		const title = Instance.new("TextLabel")
+		local title = Instance.new("TextLabel")
 		title.Name = "Title"
 		title.BackgroundTransparency = 1
 		title.Font = Enum.Font.GothamMedium
@@ -6237,7 +6288,7 @@ const function CloneResult()
 		title.Size = UDim2.new(1, -190, 0, 18)
 		title.Parent = button
 
-		const path = Instance.new("TextLabel")
+		local path = Instance.new("TextLabel")
 		path.Name = "Path"
 		path.BackgroundTransparency = 1
 		path.Font = Enum.Font.Gotham
@@ -6250,7 +6301,7 @@ const function CloneResult()
 		path.Size = UDim2.new(1, -190, 0, 16)
 		path.Parent = button
 
-		const value = Instance.new("TextLabel")
+		local value = Instance.new("TextLabel")
 		value.Name = "Value"
 		value.BackgroundColor3 = Utils.ObjectLightColor
 		value.BorderSizePixel = 0
@@ -6263,7 +6314,7 @@ const function CloneResult()
 		AddCorner(value, 4)
 		value.Parent = button
 
-		const arrow = Instance.new("TextButton")
+		local arrow = Instance.new("TextButton")
 		arrow.Name = "Back"
 		arrow.AutoButtonColor = false
 		arrow.BackgroundTransparency = 1
@@ -6273,7 +6324,7 @@ const function CloneResult()
 		arrow.Parent = button
 
 		for i = 1, 2 do
-			const stroke = Instance.new("Frame")
+			local stroke = Instance.new("Frame")
 			stroke.Name = "Stroke"
 			stroke.AnchorPoint = Vector2.new(0.5, 0.5)
 			stroke.BackgroundColor3 = Color3.fromRGB(165, 170, 178)
@@ -6287,13 +6338,13 @@ const function CloneResult()
 		result_instance = button
 	end
 
-	return (result_instance :: TextButton & {
-		read SelectionOutline: UIStroke,
-		read Title: TextLabel,
-		read Path: TextLabel,
-		read Value: TextLabel,
-		read Back: TextButton,
-	}):Clone()
+	return (result_instance
+
+
+
+
+
+):Clone()
 end
 
 return {
@@ -6303,40 +6354,40 @@ return {
 end
 
 __ATLAS_MODS["@s/library/render_schema"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Config = __ATLAS_REQUIRE("@s/core/config")
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
+local Types = __ATLAS_REQUIRE("@s/types")
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
 
-const Highlight = __ATLAS_REQUIRE("@s/library/features/search/highlight")
-const CreateTab = __ATLAS_REQUIRE("@s/library/elements/tab")
-const CreateFolder = __ATLAS_REQUIRE("@s/library/elements/folder")
-const CreateSpace = __ATLAS_REQUIRE("@s/library/elements/space")
-const CreateLabel = __ATLAS_REQUIRE("@s/library/elements/label")
-const CreateSwitch = __ATLAS_REQUIRE("@s/library/elements/switch")
-const CreateDropdown = __ATLAS_REQUIRE("@s/library/elements/dropdown")
-const CreateSlider = __ATLAS_REQUIRE("@s/library/elements/slider")
-const CreateTextBox = __ATLAS_REQUIRE("@s/library/elements/textbox")
-const CreateButton = __ATLAS_REQUIRE("@s/library/elements/button")
-const CreateColorPicker = __ATLAS_REQUIRE("@s/library/elements/colorpicker")
+local Highlight = __ATLAS_REQUIRE("@s/library/features/search/highlight")
+local CreateTab = __ATLAS_REQUIRE("@s/library/elements/tab")
+local CreateFolder = __ATLAS_REQUIRE("@s/library/elements/folder")
+local CreateSpace = __ATLAS_REQUIRE("@s/library/elements/space")
+local CreateLabel = __ATLAS_REQUIRE("@s/library/elements/label")
+local CreateSwitch = __ATLAS_REQUIRE("@s/library/elements/switch")
+local CreateDropdown = __ATLAS_REQUIRE("@s/library/elements/dropdown")
+local CreateSlider = __ATLAS_REQUIRE("@s/library/elements/slider")
+local CreateTextBox = __ATLAS_REQUIRE("@s/library/elements/textbox")
+local CreateButton = __ATLAS_REQUIRE("@s/library/elements/button")
+local CreateColorPicker = __ATLAS_REQUIRE("@s/library/elements/colorpicker")
 
-const function set_value(id: string, value: Types.ConfigValue, silent: boolean?)
+local function set_value(id, value, silent)
 	Config.Set(id, value, silent)
 end
 
-const function create_search_item(
-	title: string,
-	path: string,
-	kind: Types.SearchKind,
-	id: string?,
-	target: GuiObject,
-	tab: Types.Tab,
-	folder: Types.Folder2
-): Types.SearchItem
-	const function is_available(): boolean
+local function create_search_item(
+	title,
+	path,
+	kind,
+	id,
+	target,
+	tab,
+	folder
+)
+	local function is_available()
 		return target.Visible and not folder.IsHidden()
 	end
 
-	const function navigate_to()
+	local function navigate_to()
 		tab.Select()
 		tab.SelectGroup(folder)
 		folder.SetOpen(true)
@@ -6351,8 +6402,8 @@ const function create_search_item(
 				return
 			end
 
-			const target_y = target.AbsolutePosition.Y - page.AbsolutePosition.Y + page.CanvasPosition.Y - 12
-			const max_y = math.max(0, page.AbsoluteCanvasSize.Y - page.AbsoluteWindowSize.Y)
+			local target_y = target.AbsolutePosition.Y - page.AbsolutePosition.Y + page.CanvasPosition.Y - 12
+			local max_y = math.max(0, page.AbsoluteCanvasSize.Y - page.AbsoluteWindowSize.Y)
 			page.CanvasPosition = Vector2.new(0, math.clamp(target_y, 0, max_y))
 			Highlight(target)
 		end)
@@ -6369,15 +6420,15 @@ const function create_search_item(
 	}
 end
 
-return function(ui: Types.UI, schema: Types.Schema): { Types.SearchItem }
-	const search_items = {}
+return function(ui, schema)
+	local search_items = {}
 
 	for _, tab_data in schema do
 		local has_nav = false
 		local use_right = false
 
-		const folders: { { Data: Types.SchemaFolder, Group: Types.SchemaNavBar? } } = {}
-		const groups: { [Types.SchemaNavBar]: { Types.Folder2 } } = {}
+		local folders = {}
+		local groups = {}
 
 		for _, child in tab_data.Children do
 			if child.Kind == "navbar" then
@@ -6398,7 +6449,7 @@ return function(ui: Types.UI, schema: Types.Schema): { Types.SearchItem }
 		end
 
 		for _, entry in folders do
-			const options = entry.Data.Options
+			local options = entry.Data.Options
 			if options and options.Right then
 				use_right = true
 				break
@@ -6406,13 +6457,13 @@ return function(ui: Types.UI, schema: Types.Schema): { Types.SearchItem }
 		end
 
 		-- stylua: ignore
-		const tab = CreateTab(ui, tab_data.Title, tab_data.Icon, use_right, has_nav)
+		local tab = CreateTab(ui, tab_data.Title, tab_data.Icon, use_right, has_nav)
 
 		for _, entry in folders do
-			const folder_data = entry.Data
-			const group = entry.Group
+			local folder_data = entry.Data
+			local group = entry.Group
 
-			const folder = CreateFolder(
+			local folder = CreateFolder(
 				tab,
 				folder_data.Title,
 				tab.Left.Frame,
@@ -6428,13 +6479,13 @@ return function(ui: Types.UI, schema: Types.Schema): { Types.SearchItem }
 				continue
 			end
 
-			const path = if group and group.Title ~= folder_data.Title
+			local path = if group and group.Title ~= folder_data.Title
 				then `{tab_data.Title} / {group.Title} / {folder_data.Title}`
 				else `{tab_data.Title} / {folder_data.Title}`
 
 			for _, item in folder_data.Children do
-				local target: GuiObject
-				local kind: Types.SearchKind
+				local target
+				local kind
 
 				if item.Kind == "label" then
 					CreateLabel(folder.Box, item.Text, item.ID, item.Options)
@@ -6446,19 +6497,19 @@ return function(ui: Types.UI, schema: Types.Schema): { Types.SearchItem }
 					target = CreateButton(folder.Box, item.Title, item.ID, item.Options)
 					kind = "Button"
 				elseif item.Kind == "switch" then
-					const saved = Config.Values[item.ID]
-					const initial_value = if type(saved) == "boolean" then saved else item.Default
+					local saved = Config.Values[item.ID]
+					local initial_value = if type(saved) == "boolean" then saved else item.Default
 
 					target = CreateSwitch(folder.Box, item.Title, item.ID, initial_value, set_value, item.Options)
 					kind = "Switch"
 				elseif item.Kind == "dropdown" then
-					const saved = Config.Values[item.ID]
-					const initial_value = if saved ~= nil then saved else item.Default
+					local saved = Config.Values[item.ID]
+					local initial_value = if saved ~= nil then saved else item.Default
 
-					const options = item.Options
-					const on_change = if options and options.Clear then Config.RunAction else set_value
+					local options = item.Options
+					local on_change = if options and options.Clear then Config.RunAction else set_value
 
-					local dropdown: Frame
+					local dropdown
 					dropdown = CreateDropdown(
 						folder.Box,
 						item.Title,
@@ -6476,9 +6527,9 @@ return function(ui: Types.UI, schema: Types.Schema): { Types.SearchItem }
 					kind = "Dropdown"
 				elseif item.Kind == "slider" then
 					kind = "Slider"
-					const saved = Config.Values[item.ID]
+					local saved = Config.Values[item.ID]
 
-					const initial_value = if type(saved) == "number"
+					local initial_value = if type(saved) == "number"
 							and saved <= item.Max
 							and saved >= item.Min
 						then saved
@@ -6495,20 +6546,20 @@ return function(ui: Types.UI, schema: Types.Schema): { Types.SearchItem }
 						item.Options
 					)
 				elseif item.Kind == "textbox" then
-					const saved = Config.Values[item.ID]
-					const initial_value = if saved ~= nil then saved else item.Default
-					const options = item.Options
+					local saved = Config.Values[item.ID]
+					local initial_value = if saved ~= nil then saved else item.Default
+					local options = item.Options
 
-					const on_change: (string, string | number, boolean?) -> () = if options and options.Clear
+					local on_change = if options and options.Clear
 						then Config.RunAction
 						else set_value
 
 					target = CreateTextBox(folder.Box, item.Title, item.ID, initial_value, on_change, options)
 					kind = "TextBox"
 				elseif item.Kind == "colorpicker" then
-					const saved = Config.Values[item.ID]
+					local saved = Config.Values[item.ID]
 
-					const initial_value = if type(saved) ~= "string"
+					local initial_value = if type(saved) ~= "string"
 						then (item.Default or `#{Utils.OriginalColor:ToHex()}`)
 						else saved
 
@@ -6536,24 +6587,24 @@ end
 end
 
 __ATLAS_MODS["@s/library/show_if"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Config = __ATLAS_REQUIRE("@s/core/config")
-const TweenService = __ATLAS_REQUIRE("@s/services").TweenService
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
+local Types = __ATLAS_REQUIRE("@s/types")
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local TweenService = __ATLAS_REQUIRE("@s/services").TweenService
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
 
-type Transition = {
-	Visible: boolean,
-	Size: UDim2,
-	Clipped: boolean,
-	Animation: { Tween: Tween, Visible: boolean }?,
-}
 
-type Handler = (GuiObject, boolean, boolean) -> ()
-const HANDLERS: { [Instance]: Handler? } = setmetatable({}, { __mode = "k" })
 
-const function SetVisible(instance: GuiObject, visible: boolean, animate: boolean)
-	const parent = instance.Parent
-	const handler = if parent then HANDLERS[parent] else nil
+
+
+
+
+
+
+local HANDLERS = setmetatable({}, { __mode = "k" })
+
+local function SetVisible(instance, visible, animate)
+	local parent = instance.Parent
+	local handler = if parent then HANDLERS[parent] else nil
 
 	if handler then
 		handler(instance, visible, animate)
@@ -6562,15 +6613,15 @@ const function SetVisible(instance: GuiObject, visible: boolean, animate: boolea
 	end
 end
 
-const function Bind(instance: GuiObject, condition: Types.ShowIf?, set_visible: ((boolean) -> ())?)
+local function Bind(instance, condition, set_visible)
 	if not condition then
 		return
 	end
 
-	const id = condition.Id
-	const value = if condition.Value ~= nil then condition.Value else true
+	local id = condition.Id
+	local value = if condition.Value ~= nil then condition.Value else true
 
-	const function update(visible: boolean, animate: boolean)
+	local function update(visible, animate)
 		if set_visible then
 			set_visible(visible)
 		else
@@ -6588,11 +6639,11 @@ const function Bind(instance: GuiObject, condition: Types.ShowIf?, set_visible: 
 	end
 end
 
-const function Track(box: GuiObject, refresh_folder: (Instance?) -> ())
-	const transitions: { [GuiObject]: Transition? } = {}
+local function Track(box, refresh_folder)
+	local transitions = {}
 
-	const function cancel_tween(transition: Transition)
-		const animation = transition.Animation
+	local function cancel_tween(transition)
+		local animation = transition.Animation
 		transition.Animation = nil
 
 		if animation then
@@ -6601,8 +6652,8 @@ const function Track(box: GuiObject, refresh_folder: (Instance?) -> ())
 		end
 	end
 
-	const function FinishTransition(child: GuiObject)
-		const transition = transitions[child]
+	local function FinishTransition(child)
+		local transition = transitions[child]
 		if not transition then
 			return
 		end
@@ -6616,7 +6667,7 @@ const function Track(box: GuiObject, refresh_folder: (Instance?) -> ())
 	end
 
 	HANDLERS[box] = function(child, visible, animate)
-		const transition = transitions[child]
+		local transition = transitions[child]
 
 		if not animate then
 			if transition then
@@ -6646,24 +6697,24 @@ const function Track(box: GuiObject, refresh_folder: (Instance?) -> ())
 		refresh_folder()
 	end
 
-	const function GetTargetHeight(child: GuiObject): number?
-		const transition = transitions[child]
+	local function GetTargetHeight(child)
+		local transition = transitions[child]
 
 		return if transition
 			then if transition.Visible then transition.Size.Y.Offset else nil
 			else if child.Visible then child.Size.Y.Offset else nil
 	end
 
-	const function ApplyPending(animate: boolean)
+	local function ApplyPending(animate)
 		for child, transition in transitions do
 			if not animate or child.Parent ~= box then
 				FinishTransition(child)
 				continue
 			end
 
-			const visible = transition.Visible
-			const animation = transition.Animation
-			const target = if animation then animation.Visible else child.Visible
+			local visible = transition.Visible
+			local animation = transition.Animation
+			local target = if animation then animation.Visible else child.Visible
 
 			if target == visible then
 				if not animation then
@@ -6673,7 +6724,7 @@ const function Track(box: GuiObject, refresh_folder: (Instance?) -> ())
 			end
 
 			cancel_tween(transition)
-			const collapsed = UDim2.new(transition.Size.X.Scale, transition.Size.X.Offset, 0, 0)
+			local collapsed = UDim2.new(transition.Size.X.Scale, transition.Size.X.Offset, 0, 0)
 			child.ClipsDescendants = true
 
 			if not child.Visible then
@@ -6681,12 +6732,12 @@ const function Track(box: GuiObject, refresh_folder: (Instance?) -> ())
 				child.Visible = true
 			end
 
-			const tween = TweenService:Create(child, Utils.LayoutTween, {
+			local tween = TweenService:Create(child, Utils.LayoutTween, {
 				Size = if visible then transition.Size else collapsed,
 			})
 
 			tween.Completed:Once(function()
-				const current = transition.Animation
+				local current = transition.Animation
 
 				if current and current.Tween == tween and transition.Visible == visible then
 					transition.Animation = nil
@@ -6729,47 +6780,47 @@ return {
 end
 
 __ATLAS_MODS["@s/library/utils"] = function()
-const INDICATOR = "https://www.roblox.com/Thumbs/Asset.ashx?width=420&height=420&assetId=4731371541"
-const SETTINGS_ICON = "rbxassetid://10734950309"
-const INDENT_ICON = "rbxassetid://10709812485"
+local INDICATOR = "https://www.roblox.com/Thumbs/Asset.ashx?width=420&height=420&assetId=4731371541"
+local SETTINGS_ICON = "rbxassetid://10734950309"
+local INDENT_ICON = "rbxassetid://10709812485"
 
 local MAIN_COLOR = Color3.fromRGB(41, 74, 122)
-const ORIGINAL_COLOR = MAIN_COLOR
+local ORIGINAL_COLOR = MAIN_COLOR
 
-const BACKGROUND_COLOR = Color3.fromRGB(21, 22, 23)
-const MODAL_BACKGROUND_COLOR = Color3.fromRGB(27, 27, 29)
-const TABS_BACK_COLOR = Color3.fromRGB(30, 30, 30)
-const MODAL_TABS_BACK_COLOR = Color3.fromRGB(33, 33, 33)
-const FOLDER_COLOR = Color3.fromRGB(42, 42, 42)
-const OBJECT_COLOR = Color3.fromRGB(52, 53, 56)
-const OBJECT_LIGHT_COLOR = Color3.fromRGB(65, 67, 71)
+local BACKGROUND_COLOR = Color3.fromRGB(21, 22, 23)
+local MODAL_BACKGROUND_COLOR = Color3.fromRGB(27, 27, 29)
+local TABS_BACK_COLOR = Color3.fromRGB(30, 30, 30)
+local MODAL_TABS_BACK_COLOR = Color3.fromRGB(33, 33, 33)
+local FOLDER_COLOR = Color3.fromRGB(42, 42, 42)
+local OBJECT_COLOR = Color3.fromRGB(52, 53, 56)
+local OBJECT_LIGHT_COLOR = Color3.fromRGB(65, 67, 71)
 
-const function AddCorner(parent: Instance, radius: number)
-	const corner = Instance.new("UICorner")
+local function AddCorner(parent, radius)
+	local corner = Instance.new("UICorner")
 	corner.CornerRadius = UDim.new(0, radius)
 	corner.Parent = parent
 	return corner
 end
 
-const function AddListLayout(parent: Instance, padding: number)
-	const layout = Instance.new("UIListLayout")
+local function AddListLayout(parent, padding)
+	local layout = Instance.new("UIListLayout")
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
 	layout.Padding = UDim.new(0, padding)
 	layout.Parent = parent
 	return layout
 end
 
-type PaddingValues = {
-	Top: number?,
-	Bottom: number?,
-	Left: number?,
-	Right: number?,
-}
+
+
+
+
+
+
 
 -- stylua: ignore
 --- `values`: Optional `Top`, `Bottom`, `Left` and `Right` offsets in pixels.
-const function AddPadding(parent: Instance, values: PaddingValues)
-	const padding = Instance.new("UIPadding")
+local function AddPadding(parent, values)
+	local padding = Instance.new("UIPadding")
 	if values.Top then    padding.PaddingTop = UDim.new(0, values.Top) end
 	if values.Bottom then padding.PaddingBottom = UDim.new(0, values.Bottom) end
 	if values.Left then   padding.PaddingLeft = UDim.new(0, values.Left) end
@@ -6779,18 +6830,18 @@ const function AddPadding(parent: Instance, values: PaddingValues)
 end
 
 -- stylua: ignore
-const function CenteredPosition(viewport: Vector2, size: Vector2): UDim2
+local function CenteredPosition(viewport, size)
 	return UDim2.fromOffset(
 		math.max(8, (viewport.X - size.X) / 2),
 		math.max(8, (viewport.Y - size.Y) / 2)
 	)
 end
 
-const accent_backgrounds: {
-	[GuiObject]: boolean?,
-} = setmetatable({}, { __mode = "k" })
+local accent_backgrounds
 
-const function BindMainColor(instance: GuiObject)
+ = setmetatable({}, { __mode = "k" })
+
+local function BindMainColor(instance)
 	instance.BackgroundColor3 = MAIN_COLOR
 	accent_backgrounds[instance] = true
 
@@ -6799,7 +6850,7 @@ const function BindMainColor(instance: GuiObject)
 	end)
 end
 
-const function SetMainColor(color: Color3)
+local function SetMainColor(color)
 	if color ~= MAIN_COLOR then
 		MAIN_COLOR = color
 
@@ -6844,22 +6895,22 @@ return {
 end
 
 __ATLAS_MODS["@s/listeners/events/balloons"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const State = __ATLAS_REQUIRE("@s/state")
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Types = __ATLAS_REQUIRE("@s/types")
+local State = __ATLAS_REQUIRE("@s/state")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 
-const Listeners = __ATLAS_REQUIRE("@s/core/listeners")
-const PlayerName = __ATLAS_REQUIRE("@s/services").LocalPlayer.Name
+local Listeners = __ATLAS_REQUIRE("@s/core/listeners")
+local PlayerName = __ATLAS_REQUIRE("@s/services").LocalPlayer.Name
 
-const Items = __ATLAS_REQUIRE("@s/listeners/state").Items
-const Balloons = Items.Balloon
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Balloons = Items.Balloon
 
-const function added(instance: Instance)
+local function added(instance)
 	-- stylua: ignore start
-	const name = instance:WaitForChild("PlayerName", 2)
+	local name = instance:WaitForChild("PlayerName", 2)
 	if not name or not name:IsA("StringValue") or name.Value ~= PlayerName or not State.Active then return end
 
-	const body = instance:WaitForChild("BalloonBody", 2)
+	local body = instance:WaitForChild("BalloonBody", 2)
 	if not body or not body:IsA("Part") or not State.Active then return end
 	-- stylua: ignore end
 
@@ -6868,13 +6919,13 @@ const function added(instance: Instance)
 	}
 end
 
-const function removed(instance: Instance)
+local function removed(instance)
 	Balloons[instance] = nil
 end
 
-return function(enabled: Types.ConfigValue?)
+return function(enabled)
 	if enabled and not Listeners.Get("balloons1") then
-		const balloons = workspace.Balloons:FindFirstChild("FieldBalloons")
+		local balloons = workspace.Balloons:FindFirstChild("FieldBalloons")
 
 		if balloons then
 			Listeners.Add("balloons1", balloons.ChildAdded:Connect(added))
@@ -6894,38 +6945,38 @@ end
 end
 
 __ATLAS_MODS["@s/listeners/events/monsters"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
-const Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Types = __ATLAS_REQUIRE("@s/types")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 
-const State = __ATLAS_REQUIRE("@s/state")
-const Context = State.Context
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
 
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const EnabledTasks = Manager.EnabledTasks
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local EnabledTasks = Manager.EnabledTasks
 
-const Player = __ATLAS_REQUIRE("@s/services").LocalPlayer
-const Listeners = __ATLAS_REQUIRE("@s/core/listeners")
-const FindField = __ATLAS_REQUIRE("@s/movement/field").Find
+local Player = __ATLAS_REQUIRE("@s/services").LocalPlayer
+local Listeners = __ATLAS_REQUIRE("@s/core/listeners")
+local FindField = __ATLAS_REQUIRE("@s/movement/field").Find
 
-const Mobs = Items.Mob
-const tracked_bosses: { [Instance]: BossKey? } = {}
-type BossKey = "CocoCrab" | "KingBeetle" | "StumpSnail" | "TunnelBear"
+local Mobs = Items.Mob
+local tracked_bosses = {}
 
-const boss_keys: { read [string]: BossKey? } = {
+
+local boss_keys = {
 	["Coconut Crab (Lvl 12)"] = "CocoCrab",
 	["King Beetle (Lvl 7)"] = "KingBeetle",
 	["Stump Snail (Lvl 6)"] = "StumpSnail",
 	["Tunnel Bear (Lvl 9)"] = "TunnelBear",
 }
-const partial_buckets: { read [string]: Types.MonsterBucket? } = {
+local partial_buckets = {
 	Stick = Items.StickBug,
 	Snowbear = Items.Snowbear,
 	["Windy Bee"] = Items.WindyMob,
 	["Commando Chick"] = Items.Commando,
 }
 
-const function find_bucket(name: string): Types.MonsterBucket?
+local function find_bucket(name)
 	for search, bucket in partial_buckets do
 		if string.find(name, search, 1, true) then
 			return bucket
@@ -6935,7 +6986,7 @@ const function find_bucket(name: string): Types.MonsterBucket?
 	return nil
 end
 
-const function set_boss(key: BossKey, model: Model?)
+local function set_boss(key, model)
 	Items[key] = model
 
 	if key == "StumpSnail" then
@@ -6943,13 +6994,13 @@ const function set_boss(key: BossKey, model: Model?)
 	end
 end
 
-const function added(instance: Instance)
+local function added(instance)
 	if not instance:IsA("Model") then
 		warn(instance.ClassName, instance:GetFullName())
 		return
 	end
 
-	const name = instance.Name
+	local name = instance.Name
 	if name == "Mondo Chick (Lvl 8)" then
 		Items.Mondo = instance
 		EnabledTasks.avoidmondo = true
@@ -6963,9 +7014,9 @@ const function added(instance: Instance)
 		return
 	end
 
-	const key = boss_keys[name]
+	local key = boss_keys[name]
 	if key then
-		const target = instance:WaitForChild("Target", 2)
+		local target = instance:WaitForChild("Target", 2)
 		if not target or not target:IsA("ObjectValue") or not instance.Parent or not State.Active then
 			return
 		end
@@ -6978,26 +7029,26 @@ const function added(instance: Instance)
 		return
 	end
 
-	const bucket = find_bucket(name)
+	local bucket = find_bucket(name)
 	if bucket then
 		bucket[instance] = true
 		return
 	end
 
-	const vicious = string.find(name, "Vicious", 1, true) ~= nil
-	const aphid = not vicious and string.find(name, "Aphid", 1, true) ~= nil
+	local vicious = string.find(name, "Vicious", 1, true) ~= nil
+	local aphid = not vicious and string.find(name, "Aphid", 1, true) ~= nil
 
 	if vicious or aphid then
 		if aphid and not StateConfig.aphid then
 			return
 		end
 
-		const root = instance:WaitForChild("HumanoidRootPart", 2)
+		local root = instance:WaitForChild("HumanoidRootPart", 2)
 		if not root or not root:IsA("BasePart") or not instance.Parent or not State.Active then
 			return
 		end
 
-		const field = FindField(root.Position)
+		local field = FindField(root.Position)
 		if not field then
 			return
 		end
@@ -7019,7 +7070,7 @@ const function added(instance: Instance)
 		end
 	else
 		Mobs[instance] = true
-		const t1 = State.Task1
+		local t1 = State.Task1
 
 		if t1 and t1.Name == "antchallenge" then
 			Context.Cancelled = true
@@ -7036,9 +7087,9 @@ const function added(instance: Instance)
 				or name == "Werewolf (Lvl 7)"
 			)
 		then
-			const target = instance:WaitForChild("Target", 2)
+			local target = instance:WaitForChild("Target", 2)
 			if target and target:IsA("ObjectValue") and instance.Parent and State.Active then
-				const value = target.Value
+				local value = target.Value
 
 				if value and value.Name == Player.Name then
 					Manager.Cancel("avoidmobs", true, State.Task2, "Cancelled2", true)
@@ -7048,9 +7099,9 @@ const function added(instance: Instance)
 	end
 end
 
-const function removed(instance: Instance)
-	const key = tracked_bosses[instance]
-	const vicious = Items.Vicious
+local function removed(instance)
+	local key = tracked_bosses[instance]
+	local vicious = Items.Vicious
 
 	if key then
 		tracked_bosses[instance] = nil
@@ -7070,7 +7121,7 @@ const function removed(instance: Instance)
 	elseif Mobs[instance] then
 		Mobs[instance] = nil
 	elseif instance:IsA("Model") then
-		const bucket = find_bucket(instance.Name)
+		local bucket = find_bucket(instance.Name)
 
 		if bucket then
 			bucket[instance] = nil
@@ -7078,7 +7129,7 @@ const function removed(instance: Instance)
 	end
 end
 
-const monsters = workspace.Monsters
+local monsters = workspace.Monsters
 Listeners.Add("monsters1", monsters.ChildAdded:Connect(added))
 Listeners.Add("monsters2", monsters.ChildRemoved:Connect(removed))
 
@@ -7090,39 +7141,39 @@ return true
 end
 
 __ATLAS_MODS["@s/listeners/events/particles"] = function()
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
-const Items = __ATLAS_REQUIRE("@s/listeners/state").Items
-const Listeners = __ATLAS_REQUIRE("@s/core/listeners")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Listeners = __ATLAS_REQUIRE("@s/core/listeners")
 
-const State = __ATLAS_REQUIRE("@s/state")
-const Context = State.Context
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
 
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const EnabledTasks = Manager.EnabledTasks
-const Cancel = Manager.Cancel
-const CancelTask2 = Manager.CancelTask2
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local EnabledTasks = Manager.EnabledTasks
+local Cancel = Manager.Cancel
+local CancelTask2 = Manager.CancelTask2
 
-const avoid = Items.Avoid
-const guiding = Items.Guiding
-const fuzzbombs = Items.Fuzzbomb
+local avoid = Items.Avoid
+local guiding = Items.Guiding
+local fuzzbombs = Items.Fuzzbomb
 
-const clock = os.clock
-const task_delay = task.delay
+local clock = os.clock
+local task_delay = task.delay
 local last_cancel = clock() - 10
 
-const function added(instance: Instance)
+local function added(instance)
 	if not instance:IsA("BasePart") and not instance:IsA("Folder") then
 		warn(instance.ClassName, instance:GetFullName())
 		return
 	end
 
-	const name = instance.Name
+	local name = instance.Name
 	if name == "WarningDisk" then
 		if instance.Size.X == 10 then
 			avoid[instance.Position] = 8
 
 			if State.Status == "farm" then
-				const now = clock()
+				local now = clock()
 				if now - last_cancel > 1 then
 					last_cancel = now
 					Context.Cancelled2 = true
@@ -7133,7 +7184,7 @@ const function added(instance: Instance)
 		guiding[instance] = {}
 		Cancel("guiding", StateConfig.guiding, State.Task1, "Cancelled", true)
 	elseif name == "DustBunnyInstance" and StateConfig.fuzzbombs then
-		const plane = instance:WaitForChild("Plane", 2)
+		local plane = instance:WaitForChild("Plane", 2)
 
 		if plane and plane:IsA("BasePart") and instance.Parent and State.Active then
 			fuzzbombs[instance] = {
@@ -7146,16 +7197,16 @@ const function added(instance: Instance)
 	end
 end
 
-const function removed(instance: Instance)
+local function removed(instance)
 	if not instance:IsA("BasePart") and not instance:IsA("Folder") then
 		warn(instance.ClassName, instance:GetFullName())
 		return
 	end
 
-	const name = instance.Name
+	local name = instance.Name
 	if name == "WarningDisk" then
 		if instance.Size.X == 10 then
-			const pos = instance.Position
+			local pos = instance.Position
 			task_delay(2, function()
 				avoid[pos] = nil
 			end)
@@ -7167,31 +7218,31 @@ const function removed(instance: Instance)
 	end
 end
 
-const particles = workspace.Particles
+local particles = workspace.Particles
 Listeners.Add("particles1", particles.ChildAdded:Connect(added))
 Listeners.Add("particles2", particles.ChildRemoved:Connect(removed))
 return true
 end
 
 __ATLAS_MODS["@s/listeners/functions/alerts"] = function()
-const State = __ATLAS_REQUIRE("@s/state")
-const Events = __ATLAS_REQUIRE("@s/remotes").Events
+local State = __ATLAS_REQUIRE("@s/state")
+local Events = __ATLAS_REQUIRE("@s/remotes").Events
 
-const StateHooks = __ATLAS_REQUIRE("@s/listeners/state")
-const Hooks = StateHooks.List
-const Items = StateHooks.Items
+local StateHooks = __ATLAS_REQUIRE("@s/listeners/state")
+local Hooks = StateHooks.List
+local Items = StateHooks.Items
 
-const func = getconnections(Events.ReceiveAlert.OnClientEvent)[1].Function
-local original: (...unknown) -> ...unknown
+local func = getconnections(Events.ReceiveAlert.OnClientEvent)[1].Function
+local original
 
-const function on_event(text: string, ...: unknown): ...unknown
+local function on_event(text, ...)
 	if text == "The Gummy Bee wants Gumdrops" then
 		Items.GummyBee = os.clock()
 
 		task.spawn(function()
-			const root = State.Root
-			const claimer = workspace.Toys:FindFirstChild("Gummy Bee Claimer")
-			const platform = if claimer then claimer:FindFirstChild("Platform") else nil
+			local root = State.Root
+			local claimer = workspace.Toys:FindFirstChild("Gummy Bee Claimer")
+			local platform = if claimer then claimer:FindFirstChild("Platform") else nil
 
 			if platform and platform:IsA("BasePart") then
 				while (root.Position - platform.Position).Magnitude < 50 do
@@ -7214,25 +7265,25 @@ return true
 end
 
 __ATLAS_MODS["@s/listeners/functions/blooms"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Types = __ATLAS_REQUIRE("@s/types")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 
-const StateHooks = __ATLAS_REQUIRE("@s/listeners/state")
-const Hooks = StateHooks.List
-const Blooms = StateHooks.Items.Bloom
+local StateHooks = __ATLAS_REQUIRE("@s/listeners/state")
+local Hooks = StateHooks.List
+local Blooms = StateHooks.Items.Bloom
 
-const Events = __ATLAS_REQUIRE("@s/remotes").Events
-const func_spawn = getconnections(Events.PoppablePlant_Spawn.OnClientEvent)[1].Function
-const func_update = getconnections(Events.PoppablePlant_Update.OnClientEvent)[1].Function
-const func_remove = getconnections(Events.PoppablePlant_Remove.OnClientEvent)[1].Function
+local Events = __ATLAS_REQUIRE("@s/remotes").Events
+local func_spawn = getconnections(Events.PoppablePlant_Spawn.OnClientEvent)[1].Function
+local func_update = getconnections(Events.PoppablePlant_Update.OnClientEvent)[1].Function
+local func_remove = getconnections(Events.PoppablePlant_Remove.OnClientEvent)[1].Function
 
-local orig_spawn: (...unknown) -> ...unknown
-local orig_update: (...unknown) -> ...unknown
-local orig_remove: (...unknown) -> ...unknown
+local orig_spawn
+local orig_update
+local orig_remove
 
-const function on_spawn(data: Types.BloomSpawnData, ...: unknown): ...unknown
-	const farm = StateConfig.blooms or StateConfig.quest_near_blooms
+local function on_spawn(data, ...)
+	local farm = StateConfig.blooms or StateConfig.quest_near_blooms
 
 	if farm or StateConfig.face_blooms then
 		Blooms[data.ID] = {
@@ -7250,20 +7301,20 @@ const function on_spawn(data: Types.BloomSpawnData, ...: unknown): ...unknown
 	end
 end
 
-const function on_update(...: unknown): ...unknown
+local function on_update(...)
 	if not StateConfig.hide_blooms then
 		return orig_update(...)
 	end
 end
 
-const function on_remove(id: number, ...: unknown): ...unknown
+local function on_remove(id, ...)
 	Blooms[id] = nil
 	return orig_remove(id, ...)
 end
 
-return function(enabled: Types.ConfigValue?)
+return function(enabled)
 	if func_spawn and func_update and func_remove then
-		const hooked = isfunctionhooked(func_spawn)
+		local hooked = isfunctionhooked(func_spawn)
 
 		if not enabled and not StateConfig.face_blooms then
 			if hooked then
@@ -7289,19 +7340,19 @@ end
 end
 
 __ATLAS_MODS["@s/listeners/functions/monsters"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Types = __ATLAS_REQUIRE("@s/types")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 
-const StateHooks = __ATLAS_REQUIRE("@s/listeners/state")
-const Hooks = StateHooks.List
-const KillTimes = StateHooks.Items.KillTime
+local StateHooks = __ATLAS_REQUIRE("@s/listeners/state")
+local Hooks = StateHooks.List
+local KillTimes = StateHooks.Items.KillTime
 
-const Events = __ATLAS_REQUIRE("@s/remotes").Events
-const func = getconnections(Events.ServerMonsterEvent.OnClientEvent)[1].Function
-local original: (Types.MonsterEventData, ...unknown) -> ...unknown
+local Events = __ATLAS_REQUIRE("@s/remotes").Events
+local func = getconnections(Events.ServerMonsterEvent.OnClientEvent)[1].Function
+local original
 
-const function on_event(data: Types.MonsterEventData, ...: unknown): ...unknown
-	const action = data.Action
+local function on_event(data, ...)
+	local action = data.Action
 
 	if action == "Kill" then
 		--[[ if webhook then
@@ -7319,8 +7370,8 @@ const function on_event(data: Types.MonsterEventData, ...: unknown): ...unknown
 			end
 		end ]]
 
-		const spawner = data.Spawner
-		const kill_time = data.KillTime
+		local spawner = data.Spawner
+		local kill_time = data.KillTime
 
 		if spawner and kill_time then
 			KillTimes[spawner] = kill_time
@@ -7341,13 +7392,13 @@ return true
 end
 
 __ATLAS_MODS["@s/listeners/functions/movement"] = function()
-const Context = __ATLAS_REQUIRE("@s/state").Context
-const Hooks = __ATLAS_REQUIRE("@s/listeners/state").List
+local Context = __ATLAS_REQUIRE("@s/state").Context
+local Hooks = __ATLAS_REQUIRE("@s/listeners/state").List
 
-const func = __ATLAS_REQUIRE("@s/remotes").CameraTools.DisablePlayerMovement
-local original: (...unknown) -> ...unknown
+local func = __ATLAS_REQUIRE("@s/remotes").CameraTools.DisablePlayerMovement
+local original
 
-const function on_event()
+local function on_event()
 	Context.Cancelled = true
 	return original()
 end
@@ -7360,47 +7411,47 @@ return true
 end
 
 __ATLAS_MODS["@s/listeners/functions/particles"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
-const Player = __ATLAS_REQUIRE("@s/services").LocalPlayer
+local Types = __ATLAS_REQUIRE("@s/types")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Player = __ATLAS_REQUIRE("@s/services").LocalPlayer
 
-const State = __ATLAS_REQUIRE("@s/state")
-const Context = State.Context
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
 
-const Field = __ATLAS_REQUIRE("@s/movement/field")
-const FieldNames = Field.FieldNames
-const FindField = Field.Find
+local Field = __ATLAS_REQUIRE("@s/movement/field")
+local FieldNames = Field.FieldNames
+local FindField = Field.Find
 
-const StateHooks = __ATLAS_REQUIRE("@s/listeners/state")
-const Hooks = StateHooks.List
-const Items = StateHooks.Items
+local StateHooks = __ATLAS_REQUIRE("@s/listeners/state")
+local Hooks = StateHooks.List
+local Items = StateHooks.Items
 
-const EnabledTasks = Manager.EnabledTasks
-const CancelTask1 = Manager.CancelTask1
-const CancelTask2 = Manager.CancelTask2
+local EnabledTasks = Manager.EnabledTasks
+local CancelTask1 = Manager.CancelTask1
+local CancelTask2 = Manager.CancelTask2
 
-const Showers = Items.Shower
-const Bubbles = Items.Bubble
-const CogSaws = Items.CogSaw
-const Flames = Items.Flame
+local Showers = Items.Shower
+local Bubbles = Items.Bubble
+local CogSaws = Items.CogSaw
+local Flames = Items.Flame
 
-const CrabCoconuts = Items.CrabCoconut
-const ComboCoconuts = Items.ComboCoconut
-const Coconuts = Items.Coconut
+local CrabCoconuts = Items.CrabCoconut
+local ComboCoconuts = Items.ComboCoconut
+local Coconuts = Items.Coconut
 
-const Precise = Items.Precise
-const PreciseGroup = Items.PreciseGroup
+local Precise = Items.Precise
+local PreciseGroup = Items.PreciseGroup
 
-const Fields = Items.Field
-const server_time = workspace.ServerTime
-const clock = os.clock
+local Fields = Items.Field
+local server_time = workspace.ServerTime
+local clock = os.clock
 
-const Events = __ATLAS_REQUIRE("@s/remotes").Events
-const func = getconnections(Events.LocalFX.OnClientEvent)[1].Function
-local original: (...unknown) -> ...unknown
+local Events = __ATLAS_REQUIRE("@s/remotes").Events
+local func = getconnections(Events.LocalFX.OnClientEvent)[1].Function
+local original
 
-const IGNORED = {
+local IGNORED = {
 	AquaWave = true,
 	BeamShot = true,
 	BubbleBloatCollect = true,
@@ -7444,16 +7495,16 @@ const IGNORED = {
 --FieldStar = true,
 --IceCube = true,
 
-const function is_hidden(name: string): boolean
+local function is_hidden(name)
 	return StateConfig.hide_particles and not StateConfig.hide_particles_bl[name]
 end
 
-const function on_event(name: string, t: unknown): ...unknown
+local function on_event(name, t)
 	if name == "FallingStar" or name == "BeesmasLightsFallingStar" then
-		const data = t :: Types.ShowerEventData
+		local data = t
 
 		if data.Target == Player and StateConfig.showers then
-			const now = clock()
+			local now = clock()
 			Showers[data.Pos] = {
 				Start = now,
 				End = now + 2,
@@ -7467,10 +7518,10 @@ const function on_event(name: string, t: unknown): ...unknown
 			return
 		end
 	elseif name == "PluckedPetal" then
-		const data = t :: Types.PetalEventData
+		local data = t
 
 		if (StateConfig.petals or StateConfig.blooms or StateConfig.quest_petals) and FieldNames[data.ZoneName] then
-			local bucket = Fields[data.ZoneName] :: Types.FieldBucket
+			local bucket = Fields[data.ZoneName]
 			bucket.Petal[data.GoalPos] = clock() + data.Duration
 
 			EnabledTasks.petals = true
@@ -7481,8 +7532,8 @@ const function on_event(name: string, t: unknown): ...unknown
 			return
 		end
 	elseif name == "Bubble" then
-		const data = t :: Types.BubbleEventData
-		const action = data.Action
+		local data = t
+		local action = data.Action
 
 		if action == "Pop" then
 			Bubbles[data.ID] = nil
@@ -7503,23 +7554,23 @@ const function on_event(name: string, t: unknown): ...unknown
 			return
 		end
 	elseif name == "CogSawProjectile" then
-		const data = t :: Types.CogSawEventData
+		local data = t
 
-		const cog_saw = {
+		local cog_saw = {
 			Start = data.Pos1,
 			EndPos = data.Pos2,
 			End = clock() + (data.EndTime - server_time.Value),
 		}
 
 		CogSaws[cog_saw] = true
-		const t1 = State.Task1
+		local t1 = State.Task1
 
 		if State.Status == "farm" and t1 and t1.Name == "rbc" then
 			Context.Cancelled2 = true
 		end
 	elseif name == "FallingCoconut" then
-		const data = t :: Types.CoconutEventData
-		const radius = data.Radius
+		local data = t
+		local radius = data.Radius
 
 		if data.Target == Player or data.Combo then
 			if radius == 20 then
@@ -7561,14 +7612,14 @@ const function on_event(name: string, t: unknown): ...unknown
 			return
 		end
 	elseif name == "PrecisionPopUp" then
-		const data = t :: Types.TargetEventData
+		local data = t
 
 		if data.Player ~= Player or is_hidden("Precise Targets") then
 			return
 		end
 	elseif name == "LocalTargetPracticeBeam" then
-		const data = t :: Types.TargetEventData
-		const action = data.Action
+		local data = t
+		local action = data.Action
 
 		if action == "Make" then
 			if
@@ -7604,7 +7655,7 @@ const function on_event(name: string, t: unknown): ...unknown
 				return
 			end
 		elseif action == "Touch" then
-			const target = Precise[data.ID]
+			local target = Precise[data.ID]
 			if target then
 				target.Touched = true
 			end
@@ -7616,12 +7667,12 @@ const function on_event(name: string, t: unknown): ...unknown
 			return
 		end
 	elseif name == "LocalFlames" then
-		const data = t :: Types.FlameEventData
+		local data = t
 
 		if data.PID == Player.UserId and (StateConfig.flames or StateConfig.scorching or StateConfig.face_fires) then
-			const id = data.P
-			const flame = Flames[id]
-			const end_time = clock() + math.min(data.T, 12)
+			local id = data.P
+			local flame = Flames[id]
+			local end_time = clock() + math.min(data.T, 12)
 
 			if not flame then
 				Flames[id] = {
@@ -7738,29 +7789,29 @@ return true
 end
 
 __ATLAS_MODS["@s/listeners/functions/tokens"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Types = __ATLAS_REQUIRE("@s/types")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 
-const FindField = __ATLAS_REQUIRE("@s/movement/field").Find
+local FindField = __ATLAS_REQUIRE("@s/movement/field").Find
 
-const StateHooks = __ATLAS_REQUIRE("@s/listeners/state")
-const Hooks = StateHooks.List
-const Items = StateHooks.Items
+local StateHooks = __ATLAS_REQUIRE("@s/listeners/state")
+local Hooks = StateHooks.List
+local Items = StateHooks.Items
 
-const Fields = Items.Field
-const TokensIdMap = Items.TokensIdMap
+local Fields = Items.Field
+local TokensIdMap = Items.TokensIdMap
 
-const clock = os.clock
-const strmatch = string.match
+local clock = os.clock
+local strmatch = string.match
 
 --todo const autofarm_prio = StateConfig.priority
 --const loot_prio = StateConfig.priority_loot
 
-const icon_id_cache: {
-	[string]: number | false,
-} = {}
+local icon_id_cache
 
-const buff_tokens: { read [string]: string? } = {
+ = {}
+
+local buff_tokens = {
 	["rbxassetid://1629649299"] = "Focus",
 	["rbxassetid://1472256444"] = "Baby Love",
 	["rbxassetid://4097473201"] = "Dark Heat",
@@ -7771,52 +7822,52 @@ const buff_tokens: { read [string]: string? } = {
 	["rbxassetid://1442863423"] = "Blue Boost",
 }
 
-const Events = __ATLAS_REQUIRE("@s/remotes").Events
-const func = getconnections(Events.CollectibleEvent.OnClientEvent)[1].Function
-local original: (...unknown) -> ...unknown
+local Events = __ATLAS_REQUIRE("@s/remotes").Events
+local func = getconnections(Events.CollectibleEvent.OnClientEvent)[1].Function
+local original
 
-const function on_event(name: string, t: unknown): ...unknown
+local function on_event(name, t)
 	if name == "Spawn" then
-		const data = t :: Types.TokenSpawnData
-		const dur, pos, id, icon = data.Dur, data.Pos, data.ID, data.Icon
-		const rainbow = data.Rainbow
+		local data = t
+		local dur, pos, id, icon = data.Dur, data.Pos, data.ID, data.Icon
+		local rainbow = data.Rainbow
 
 		if not dur or not pos or not id or not icon then
 			return original(name, data)
 		end
 
-		const field = FindField(pos) or "None"
-		const field_bucket = Fields[field]
+		local field = FindField(pos) or "None"
+		local field_bucket = Fields[field]
 
 		if field_bucket then
-			local bucket1: Types.TokenBucket
-			local bucket2: Types.TokenBucket?
+			local bucket1
+			local bucket2
 
 			if icon == "rbxassetid://1472135114" or icon == "rbxassetid://2028574353" then
-				const target_bucket = field_bucket.TreatToken
+				local target_bucket = field_bucket.TreatToken
 				target_bucket[id] = pos
 				bucket1 = target_bucket
 			elseif icon == "rbxassetid://1629547638" then
-				const target_bucket = field_bucket.TokenLink
+				local target_bucket = field_bucket.TokenLink
 				target_bucket[id] = pos
 				bucket1 = target_bucket
 			else
-				const buff_name = buff_tokens[icon]
+				local buff_name = buff_tokens[icon]
 				if buff_name then
-					const target_bucket = field_bucket.BuffToken
+					local target_bucket = field_bucket.BuffToken
 					target_bucket[id] = { Pos = pos, Name = buff_name }
 					bucket1 = target_bucket
 				else
 					local asset_id = icon_id_cache[icon]
 					if asset_id == nil then
-						const match = strmatch(icon, "%d+")
+						local match = strmatch(icon, "%d+")
 						asset_id = if match then tonumber(match) else nil
 						icon_id_cache[icon] = asset_id
 					end
 
 					if rainbow then
-						const prio_bucket = field_bucket.PriorityToken
-						const loot_bucket = field_bucket.PriorityTokenLoot
+						local prio_bucket = field_bucket.PriorityToken
+						local loot_bucket = field_bucket.PriorityTokenLoot
 						prio_bucket[id] = pos
 						loot_bucket[id] = pos
 						bucket1 = prio_bucket
@@ -7830,7 +7881,7 @@ const function on_event(name: string, t: unknown): ...unknown
 						loot_bucket[id] = pos
 						bucket1 = loot_bucket ]]
 					else
-						const token_bucket = field_bucket.Token
+						local token_bucket = field_bucket.Token
 						token_bucket[id] = pos
 						bucket1 = token_bucket
 					end
@@ -7848,15 +7899,15 @@ const function on_event(name: string, t: unknown): ...unknown
 			return original(name, data)
 		end
 	elseif name == "Collect" then
-		const data = t :: Types.TokenCollectData
-		const id = data.ID
-		const token = TokensIdMap[id]
+		local data = t
+		local id = data.ID
+		local token = TokensIdMap[id]
 
 		if token then
 			TokensIdMap[id] = nil
 			token.Bucket1[id] = nil
 
-			const bucket2 = token.Bucket2
+			local bucket2 = token.Bucket2
 			if bucket2 then
 				bucket2[id] = nil
 			end
@@ -7876,19 +7927,19 @@ return true
 end
 
 __ATLAS_MODS["@s/listeners/hooks"] = function()
-const Items = __ATLAS_REQUIRE("@s/listeners/state").Items
-const Listeners = __ATLAS_REQUIRE("@s/core/listeners")
-const Tasks = __ATLAS_REQUIRE("@s/core/tasks")
-const Config = __ATLAS_REQUIRE("@s/core/config")
-const StateConfig = Config.State
-const Webhook = __ATLAS_REQUIRE("@s/integrations/webhook")
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Listeners = __ATLAS_REQUIRE("@s/core/listeners")
+local Tasks = __ATLAS_REQUIRE("@s/core/tasks")
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local StateConfig = Config.State
+local Webhook = __ATLAS_REQUIRE("@s/integrations/webhook")
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const Player = Services.LocalPlayer
-const GuiService = Services.GuiService
-const TeleportService = Services.TeleportService :: any
+local Services = __ATLAS_REQUIRE("@s/services")
+local Player = Services.LocalPlayer
+local GuiService = Services.GuiService
+local TeleportService = Services.TeleportService
 
-const expire_buckets = {
+local expire_buckets = {
 	Items.Shower,
 	Items.CrabCoconut,
 	Items.ComboCoconut,
@@ -7904,15 +7955,15 @@ end))
 -- Auto-rejoin & disconnect webhook alert on Roblox disconnect error prompt
 local disconnect_handled = false
 Listeners.Add("disconnect_watch", GuiService.ErrorMessageChanged:Connect(function()
-	const err_msg = GuiService:GetErrorMessage()
+	local err_msg = GuiService:GetErrorMessage()
 	if type(err_msg) ~= "string" or err_msg == "" or disconnect_handled then
 		return
 	end
 	disconnect_handled = true
 
 	if StateConfig.webhook and StateConfig.webhook_disconnect then
-		const ping_id = StateConfig.webhook_disconnect_id
-		const ping = if type(ping_id) == "string" and ping_id:match("^%d+$") then `<@{ping_id}> ` else ""
+		local ping_id = StateConfig.webhook_disconnect_id
+		local ping = if type(ping_id) == "string" and ping_id:match("^%d+$") then `<@{ping_id}> ` else ""
 		task.spawn(function()
 			Webhook.SendEmbed("Disconnected from Bee Swarm Simulator", `{ping}{err_msg}`, nil, 0xC62828)
 		end)
@@ -7928,28 +7979,28 @@ Listeners.Add("disconnect_watch", GuiService.ErrorMessageChanged:Connect(functio
 end))
 
 Tasks.Add("items", function()
-	const clock = os.clock
-	const wait = task.wait
-	const min = math.min
-	const clamp = math.clamp
+	local clock = os.clock
+	local wait = task.wait
+	local min = math.min
+	local clamp = math.clamp
 
-	const duped_id_map = Items.DupedIdMap
-	const tokens_id_map = Items.TokensIdMap
-	const fields = Items.Field
+	local duped_id_map = Items.DupedIdMap
+	local tokens_id_map = Items.TokensIdMap
+	local fields = Items.Field
 
-	const precise = Items.Precise
-	const precise_group = Items.PreciseGroup
-	const precise_collected = Items.PreciseCollected
+	local precise = Items.Precise
+	local precise_group = Items.PreciseGroup
+	local precise_collected = Items.PreciseCollected
 
-	const flames = Items.Flame
-	const cog_saws = Items.CogSaw
+	local flames = Items.Flame
+	local cog_saws = Items.CogSaw
 
 	while true do
-		const now = clock()
+		local now = clock()
 		local nextwake = 1
 
 		for pos, flame in flames do
-			const remaining = flame.End - now
+			local remaining = flame.End - now
 
 			if remaining <= 0 then
 				flames[pos] = nil
@@ -7962,13 +8013,13 @@ Tasks.Add("items", function()
 		end
 
 		for id, data in tokens_id_map do
-			const remaining = data.End - now
+			local remaining = data.End - now
 
 			if remaining <= 0 then
 				tokens_id_map[id] = nil
 				data.Bucket1[id] = nil
 
-				const bucket2 = data.Bucket2
+				local bucket2 = data.Bucket2
 				if bucket2 then
 					bucket2[id] = nil
 				end
@@ -7978,7 +8029,7 @@ Tasks.Add("items", function()
 		end
 
 		for id, data in precise do
-			const remaining = data.End - now
+			local remaining = data.End - now
 
 			if remaining <= 0 then
 				precise[id] = nil
@@ -7990,7 +8041,7 @@ Tasks.Add("items", function()
 		end
 
 		for id, token in duped_id_map do
-			const remaining = token.End - now
+			local remaining = token.End - now
 
 			if remaining <= 0 then
 				duped_id_map[id] = nil
@@ -8002,7 +8053,7 @@ Tasks.Add("items", function()
 
 		for _, bucket in expire_buckets do
 			for pos, data in bucket do
-				const remaining = data.End - now
+				local remaining = data.End - now
 
 				if remaining <= 0 then
 					bucket[pos] = nil
@@ -8013,7 +8064,7 @@ Tasks.Add("items", function()
 		end
 
 		for data in cog_saws do
-			const remaining = data.End - now
+			local remaining = data.End - now
 
 			if remaining <= 0 then
 				cog_saws[data] = nil
@@ -8023,9 +8074,9 @@ Tasks.Add("items", function()
 		end
 
 		for _, data in fields do
-			const petals = data.Petal
+			local petals = data.Petal
 			for pos, end_time in petals do
-				const remaining = end_time - now
+				local remaining = end_time - now
 
 				if remaining <= 0 then
 					petals[pos] = nil
@@ -8051,28 +8102,28 @@ return true
 end
 
 __ATLAS_MODS["@s/listeners/state"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Hooks: { [(...any) -> ...any]: boolean? } = setmetatable({}, { __mode = "k" }) :: any
+local Types = __ATLAS_REQUIRE("@s/types")
+local Hooks = setmetatable({}, { __mode = "k" })
 
-type ItemsState =
-	Types.AlertsState
-	& Types.BalloonsState
-	& Types.BloomsState
-	& Types.CloudsState
-	& Types.DupedState
-	& Types.FlowersState
-	& Types.MarksState
-	& Types.MonstersState
-	& Types.ParticlesState
-	& Types.PassivesState
-	& Types.RbcMobsState
-	& Types.SproutsState
-	& Types.TokensState
 
-const Items: ItemsState = {} :: ItemsState
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+local Items = {}
 
 --darklua breaks if I do require()()
-const list = {
+local list = {
 	__ATLAS_REQUIRE("@s/listeners/state/alerts"),
 	__ATLAS_REQUIRE("@s/listeners/state/balloons"),
 	__ATLAS_REQUIRE("@s/listeners/state/blooms"),
@@ -8098,104 +8149,104 @@ return {
 end
 
 __ATLAS_MODS["@s/listeners/state/alerts"] = function()
-type AlertsState = {
-	CorruptedField: string?,
-	GummyBee: number?,
-}
+
+
+
+
 
 return nil
 end
 
 __ATLAS_MODS["@s/listeners/state/balloons"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
+local Types = __ATLAS_REQUIRE("@s/types")
 
-type BalloonData = {
-	read Body: BasePart,
-	Field: string?,
-}
 
-type BalloonsState = {
-	Balloon: { [Instance]: BalloonData? },
-}
 
-return function(items: Types.ItemsState)
+
+
+
+
+
+
+
+return function(items)
 	items.Balloon = {}
 end
 end
 
 __ATLAS_MODS["@s/listeners/state/blooms"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
+local Types = __ATLAS_REQUIRE("@s/types")
 
-type BloomSpawnData = {
-	read ID: number,
-	read Position: Vector3,
-}
 
-type Bloom = {
-	read Position: Vector3,
-	Field: string?,
-}
 
-type BloomsState = {
-	Bloom: { [number]: Bloom? },
-}
 
-return function(items: Types.ItemsState)
+
+
+
+
+
+
+
+
+
+
+
+return function(items)
 	items.Bloom = {}
 end
 end
 
 __ATLAS_MODS["@s/listeners/state/clouds"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
+local Types = __ATLAS_REQUIRE("@s/types")
 
-type CloudData = {
-	read Plane: Part,
-	Field: string?,
-}
 
-type CloudsState = {
-	Cloud: { [Instance]: CloudData? },
-}
 
-return function(items: Types.ItemsState)
+
+
+
+
+
+
+
+return function(items)
 	items.Cloud = {}
 end
 end
 
 __ATLAS_MODS["@s/listeners/state/duped"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
+local Types = __ATLAS_REQUIRE("@s/types")
 
-type DupedSpawnData = {
-	read ID: number,
-	read Pos: Vector3,
-	read Icon: string,
-	read EndTime: number,
-}
 
-type DupedBucket = {
-	[number]: DupedToken?,
-}
 
-type DupedToken = {
-	read Bucket: DupedBucket,
-	read Position: Vector3,
-	read Icon: string,
-	read IconId: string?,
-	read Start: number,
-	read End: number,
 
-	ChargeStart: number?,
-	Field: string?,
-}
 
-type DupedState = {
-	DupedIdMap: DupedBucket,
-	DupedTokens: DupedBucket,
-	DupedBear: DupedBucket,
-	DupedSmiley: DupedBucket,
-}
 
-return function(items: Types.ItemsState)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+return function(items)
 	items.DupedIdMap = {}
 	items.DupedTokens = {}
 	items.DupedBear = {}
@@ -8204,19 +8255,19 @@ end
 end
 
 __ATLAS_MODS["@s/listeners/state/flowers"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
+local Types = __ATLAS_REQUIRE("@s/types")
 
-type FlowerEffectData = {
-	Field: string?,
-}
 
-type FlowersState = {
-	Leaves: { [BasePart]: FlowerEffectData? },
-	Sparkles: { [BasePart]: FlowerEffectData? },
-	AntFire: { [Instance]: boolean? },
-}
 
-return function(items: Types.ItemsState)
+
+
+
+
+
+
+
+
+return function(items)
 	items.Leaves = {}
 	items.Sparkles = {}
 	items.AntFire = {}
@@ -8224,90 +8275,90 @@ end
 end
 
 __ATLAS_MODS["@s/listeners/state/marks"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
+local Types = __ATLAS_REQUIRE("@s/types")
 
-type MarkSpawnData = {
-	read Id: number,
-	read Radius: number,
-	read Targets: { Player }?,
 
-	read Model: Model & {
-		read Base: Part?,
-		read Sign: (Part & {
-			read FrontDecal: Decal,
-		})?,
-	},
-}
 
-type MarkCollectData = {
-	read Id: number,
-}
 
-type MarkData = {
-	read Position: Vector3,
-	read Radius: number,
-	Field: string?,
-}
 
-type MarksState = {
-	Mark: { [number]: MarkData? },
-	PreciseMark: { [number]: boolean? },
-}
 
-return function(items: Types.ItemsState)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+return function(items)
 	items.Mark = {}
 	items.PreciseMark = {}
 end
 end
 
 __ATLAS_MODS["@s/listeners/state/monsters"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
+local Types = __ATLAS_REQUIRE("@s/types")
 
-type MonsterEventData = {
-	read Action: string,
-	read MonsterType: string,
-	read Amount: number?,
-	read KillTime: number?,
-	read Spawner: string?,
-}
 
-type MonsterBucket = {
-	[Instance]: boolean?,
-}
 
-type ViciousData = {
-	read Instance: Model,
-	read Field: string,
-	read Gifted: boolean,
-	read Lvl: number,
-	read Root: BasePart,
-}
 
-type AphidData = {
-	read Field: string,
-	read Root: BasePart,
-}
 
-type MonstersState = {
-	Mondo: Model?,
-	Vicious: ViciousData?,
 
-	CocoCrab: Model?,
-	KingBeetle: Model?,
-	StumpSnail: Model?,
-	TunnelBear: Model?,
 
-	KillTime: { [string]: number },
-	Mob: MonsterBucket,
 
-	Aphid: { [Instance]: AphidData? },
-	StickBug: MonsterBucket,
-	Snowbear: MonsterBucket,
-	WindyMob: MonsterBucket,
-	Commando: MonsterBucket,
-}
 
-return function(items: Types.ItemsState)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+return function(items)
 	items.KillTime = {}
 	items.Mob = {}
 
@@ -8320,138 +8371,138 @@ end
 end
 
 __ATLAS_MODS["@s/listeners/state/particles"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
+local Types = __ATLAS_REQUIRE("@s/types")
 
 --FX
-type ShowerEventData = {
-	read Target: Player,
-	read Pos: Vector3,
-}
 
-type ShowerData = {
-	read Start: number,
-	read End: number,
-	Field: string?,
-}
 
-type PetalEventData = {
-	read ZoneName: string,
-	read GoalPos: Vector3,
-	read Duration: number,
-}
 
-type BubbleEventData = {
-	read Action: string,
-	read ID: number,
-	read Pos: Vector3,
-	read Gold: boolean?,
-}
 
-type BubbleData = {
-	Field: string?,
-	read Position: Vector3,
-	read Gold: boolean?,
-}
 
-type CogSawEventData = {
-	read Pos1: Vector3,
-	read Pos2: Vector3,
-	read EndTime: number,
-}
 
-type CogSawData = {
-	read Start: Vector3,
-	read EndPos: Vector3,
-	read End: number,
-}
 
-type CoconutEventData = {
-	read Target: Player?,
-	read Friendly: boolean?,
-	read Radius: number,
-	read Pos: Vector3,
-	read FallDuration: number,
-	read Dur: number,
 
-	read Combo: boolean?,
-	read Points: number?,
-}
 
-type CoconutData = {
-	read Start: number,
-	read End: number,
-	Field: string?,
-}
 
-type ComboCoconutData = {
-	read End: number,
-	read Points: number,
-	Field: string?,
-}
 
-type TargetEventData = {
-	read Action: string,
-	read Player: Player?,
-	read Pos: Vector3,
-	read ID: number,
-	read FEID: number,
-	read Mark: boolean?,
-}
 
-type TargetData = {
-	read Field: string,
-	read Position: Vector3,
-	read End: number,
-	read Mark: boolean?,
-	Touched: boolean?,
-}
 
-type FlameEventData = {
-	read A: string,
-	read PID: number,
-	read P: Vector3,
-	read T: number,
-	read D: boolean?,
-}
 
-type FlameData = {
-	read Position: Vector3,
-	Active: boolean,
-	Dark: boolean?,
-	End: number,
-	Field: string?,
-}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 --Events
-type GuidingStarData = {
-	Field: string?,
-}
 
-type FuzzbombData = {
-	read Plane: BasePart,
-	Field: string?,
-}
 
-type ParticlesState = {
-	Avoid: Types.AvoidMap,
-	Shower: { [Vector3]: ShowerData? },
-	Bubble: { [number]: BubbleData? },
-	CogSaw: { [CogSawData]: boolean? },
-	Flame: { [Vector3]: FlameData? },
 
-	CrabCoconut: { [Vector3]: CoconutData? },
-	ComboCoconut: { [Vector3]: ComboCoconutData? },
-	Coconut: { [Vector3]: CoconutData? },
 
-	Precise: { [number]: TargetData? },
-	PreciseGroup: { [number]: number? },
-	PreciseCollected: { [number | Instance | Vector3]: boolean? },
 
-	Guiding: { [Instance]: GuidingStarData? },
-	Fuzzbomb: { [Instance]: FuzzbombData? },
-}
 
-return function(items: Types.ItemsState)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+return function(items)
 	items.Avoid = {}
 
 	--FX
@@ -8475,39 +8526,39 @@ end
 end
 
 __ATLAS_MODS["@s/listeners/state/rbc_mobs"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-type Entity = EntityData & {}
+local Types = __ATLAS_REQUIRE("@s/types")
 
-type EntityData = {
-	read TypeName: string,
-	read ClientParams: {
-		read Gold: boolean?,
-		read Party: boolean?,
-	}?,
-}
 
-type RbcMobsBucket = { [number]: Entity? }
 
-type RbcMobsState = {
-	RbcMobsIdToBucket: { [number]: RbcMobsBucket? },
-	GoldCog: RbcMobsBucket,
 
-	Cog: RbcMobsBucket,
-	CogTurret: RbcMobsBucket,
-	Mech: RbcMobsBucket,
-	MegaMech: RbcMobsBucket,
 
-	PartyCog: RbcMobsBucket,
-	PartyCogTurret: RbcMobsBucket,
-	PartyMech: RbcMobsBucket,
-	PartyMegaMech: RbcMobsBucket,
-}
 
-const function weak_values(): { [any]: any? }
-	return setmetatable({}, { __mode = "v" }) :: any
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+local function weak_values()
+	return setmetatable({}, { __mode = "v" })
 end
 
-return function(items: Types.ItemsState)
+return function(items)
 	items.RbcMobsIdToBucket = weak_values()
 	items.GoldCog = weak_values()
 
@@ -8524,71 +8575,71 @@ end
 end
 
 __ATLAS_MODS["@s/listeners/state/sprouts"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
+local Types = __ATLAS_REQUIRE("@s/types")
 
-type Sprout = {
-	read Rarity: number,
-	read RarityName: Types.SproutRarities,
 
-	read Pos: Vector3,
-	read Field: string,
-}
 
-type SproutsState = {
-	Sprout: { [Instance]: Sprout? },
-	SproutCurrentRarity: number?,
-	SproutLooting: boolean?,
-}
 
-return function(items: Types.ItemsState)
+
+
+
+
+
+
+
+
+
+
+
+return function(items)
 	items.Sprout = {}
 end
 end
 
 __ATLAS_MODS["@s/listeners/state/tokens"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
+local Types = __ATLAS_REQUIRE("@s/types")
 
-type TokenSpawnData = {
-	read ID: number,
-	read Pos: Vector3,
-	read Dur: number?,
-	read Icon: string,
-	read Rainbow: boolean?,
-}
 
-type TokenCollectData = {
-	read ID: number,
-}
 
-type BuffToken = {
-	read Pos: Vector3,
-	read Name: string,
-}
-type Token = {
-	read End: number,
-	read Bucket1: TokenBucket,
-	read Bucket2: TokenBucket?,
-}
-type TokenBucket = { [number]: Vector3? } | { [number]: BuffToken? }
 
-type FieldBucket = {
-	read Token: { [number]: Vector3? },
-	read PriorityToken: { [number]: Vector3? },
-	read PriorityTokenLoot: { [number]: Vector3? },
-	read TreatToken: { [number]: Vector3? },
-	read TokenLink: { [number]: Vector3? },
 
-	read BuffToken: { [number]: BuffToken? },
-	read Petal: { [Vector3]: number? },
-}
 
-type TokensState = {
-	TokensIdMap: { [number]: Token? },
-	Field: { [string]: FieldBucket? },
-	Rare: { [number]: Vector3? },
-}
 
-const function create_field_bucket(): FieldBucket
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+local function create_field_bucket()
 	return {
 		Token = {},
 		PriorityToken = {},
@@ -8601,8 +8652,8 @@ const function create_field_bucket(): FieldBucket
 	}
 end
 
-return function(items: Types.ItemsState)
-	const fields = { None = create_field_bucket() }
+return function(items)
+	local fields = { None = create_field_bucket() }
 	for _, field in workspace.FlowerZones:GetChildren() do
 		fields[field.Name] = create_field_bucket()
 	end
@@ -8614,43 +8665,43 @@ end
 end
 
 __ATLAS_MODS["@s/movement"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Types = __ATLAS_REQUIRE("@s/types")
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 
-const State = __ATLAS_REQUIRE("@s/state")
-const Context = State.Context
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const RunService = Services.RunService
-const Player = Services.LocalPlayer
-const WaitWhile = Services.WaitWhile
+local Services = __ATLAS_REQUIRE("@s/services")
+local RunService = Services.RunService
+local Player = Services.LocalPlayer
+local WaitWhile = Services.WaitWhile
 
-const Remotes = __ATLAS_REQUIRE("@s/remotes")
-const Shops = __ATLAS_REQUIRE("@s/movement/shops")
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local Shops = __ATLAS_REQUIRE("@s/movement/shops")
 
-const Pathfind = __ATLAS_REQUIRE("@s/movement/pathfinding").Pathfind
-const Walk = __ATLAS_REQUIRE("@s/movement/walk")
-const Stopped = Walk.Stopped
+local Pathfind = __ATLAS_REQUIRE("@s/movement/pathfinding").Pathfind
+local Walk = __ATLAS_REQUIRE("@s/movement/walk")
+local Stopped = Walk.Stopped
 
-const MenuTask = __ATLAS_REQUIRE("@s/tasks/main/2.menus")
-const DoDialog = MenuTask.DoDialog
-const Dialog = MenuTask.Dialog
+local MenuTask = __ATLAS_REQUIRE("@s/tasks/main/2.menus")
+local DoDialog = MenuTask.DoDialog
+local Dialog = MenuTask.Dialog
 
-const CAVE_RANGE = 500
-const JUMP_POS = Vector3.new(-2, 0, 8)
+local CAVE_RANGE = 500
+local JUMP_POS = Vector3.new(-2, 0, 8)
 
-const params = RaycastParams.new()
+local params = RaycastParams.new()
 params.FilterDescendantsInstances = { workspace.Cave }
 params.FilterType = Enum.RaycastFilterType.Include
 
-local GummyLeave: () -> boolean
-local MoveToGlueDispenser: (Vector3) -> boolean
+local GummyLeave
+local MoveToGlueDispenser
 
 --todo pathfinding to glue dispenser > use cannon
 --todo if glider is active, disable it
 --todo use glider for movement
 
-const function Move(waypoint: Vector3, name: string?, waypoints: { Types.Waypoint }?, skip_cave_exit: boolean?): boolean
+local function Move(waypoint, name, waypoints, skip_cave_exit)
 	if name == "Glue Dispenser" or name == "Gummy Mask" or name == "Gummyballer" then
 		return MoveToGlueDispenser(waypoint)
 	end
@@ -8659,7 +8710,7 @@ const function Move(waypoint: Vector3, name: string?, waypoints: { Types.Waypoin
 		return false
 	end
 
-	const root = State.Root
+	local root = State.Root
 	if (root.Position - waypoint).Magnitude > 9 then
 		if not Pathfind(waypoint, name, waypoints) then
 			return false
@@ -8677,14 +8728,14 @@ const function Move(waypoint: Vector3, name: string?, waypoints: { Types.Waypoin
 end
 
 --todo update glue dispenser
-MoveToGlueDispenser = function(waypoint: Vector3): boolean
-	const character = State.Character
-	const humanoid = State.Humanoid
-	const root = State.Root
+MoveToGlueDispenser = function(waypoint)
+	local character = State.Character
+	local humanoid = State.Humanoid
+	local root = State.Root
 
 	if (root.Position - waypoint).Magnitude > CAVE_RANGE then
-		const claimer = workspace.Toys:FindFirstChild("Gummy Bee Claimer")
-		const platform = if claimer then claimer:FindFirstChild("Platform") else nil
+		local claimer = workspace.Toys:FindFirstChild("Gummy Bee Claimer")
+		local platform = if claimer then claimer:FindFirstChild("Platform") else nil
 
 		if
 			not platform
@@ -8694,8 +8745,8 @@ MoveToGlueDispenser = function(waypoint: Vector3): boolean
 			return false
 		end
 
-		const now = workspace:GetServerTimeNow()
-		const last = Remotes.Cache().PlayerActiveTimes.Gumdrops
+		local now = workspace:GetServerTimeNow()
+		local last = Remotes.Cache().PlayerActiveTimes.Gumdrops
 		local cooldown = if type(last) == "number" then math.clamp(2 - (now - last), 0, 2) else 0
 
 		while cooldown > 0 and not Stopped(humanoid) do
@@ -8707,7 +8758,7 @@ MoveToGlueDispenser = function(waypoint: Vector3): boolean
 		end
 
 		Walk.Jump()
-		const end_time = os.clock() + 4
+		local end_time = os.clock() + 4
 
 		while not Items.GummyBee and os.clock() < end_time and RunService.Heartbeat:Wait() do
 			if Stopped(humanoid) then
@@ -8735,28 +8786,28 @@ MoveToGlueDispenser = function(waypoint: Vector3): boolean
 	return Walk.WalkTo(humanoid, root, waypoint, 8, true)
 end
 
-GummyLeave = function(): boolean
+GummyLeave = function()
 	if (State.Root.Position - Shops.GummyBearShop).Magnitude >= CAVE_RANGE then
 		return true
 	end
 
 	if table.find(Remotes.Cache().Accessories, "Gummy Mask") then
-		const npc = workspace.NPCs["Gummy Bear"]
+		local npc = workspace.NPCs["Gummy Bear"]
 		if not Move(npc.Platform.Position, "Gummy Bear", nil, true) then
 			return false
 		end
 
 		-- stylua: ignore start
 		Remotes.Button("NPCs", nil, Player, npc)
-		const visible = WaitWhile(function() return not Dialog.Visible end, 4)
+		local visible = WaitWhile(function() return not Dialog.Visible end, 4)
 		-- stylua: ignore end
 
 		if not visible then
 			return false
 		end
 
-		const root = State.Root
-		const ok = DoDialog()
+		local root = State.Root
+		local ok = DoDialog()
 
 		if not ok then
 			return false
@@ -8778,26 +8829,26 @@ GummyLeave = function(): boolean
 	return not Context.Cancelled
 end
 
-const CLOUD_BOOSTS = {
+local CLOUD_BOOSTS = {
 	"Cloud Boost",
 	"Cloud Boost+",
 }
 
-const function FarmParticle<K, V>(
-	target: Vector3 | BasePart,
-	range: number,
-	bucket: ({ [K]: V? } | Types.TokenBucket)?,
-	id: K?,
-	remove: boolean?,
-	collect: boolean?,
-	moving: boolean?,
-	cloud: boolean?
-): boolean
-	const root = State.Root
-	const humanoid = State.Humanoid
+local function FarmParticle(
+	target,
+	range,
+	bucket,
+	id,
+	remove,
+	collect,
+	moving,
+	cloud
+)
+	local root = State.Root
+	local humanoid = State.Humanoid
 
-	const range_sq = range * range
-	const start = os.clock()
+	local range_sq = range * range
+	local start = os.clock()
 
 	local last, walking = root.Position, nil
 	local stuck = 0
@@ -8807,18 +8858,18 @@ const function FarmParticle<K, V>(
 			return false
 		end
 
-		const player_pos = root.Position
-		const pos = if moving then target.Position else target
+		local player_pos = root.Position
+		local pos = if moving then target.Position else target
 
-		const dx = pos.X - player_pos.X
-		const dz = pos.Z - player_pos.Z
-		const distance = dx * dx + dz * dz
+		local dx = pos.X - player_pos.X
+		local dz = pos.Z - player_pos.Z
+		local distance = dx * dx + dz * dz
 
 		if distance < range_sq then
 			if cloud then
-				const now = os.time()
+				local now = os.time()
 				for _, v in CLOUD_BOOSTS do
-					const started = Remotes.GetBuffInfo(v)
+					local started = Remotes.GetBuffInfo(v)
 					if started and now - started < 1 then
 						cloud = nil
 						break
@@ -8843,7 +8894,7 @@ const function FarmParticle<K, V>(
 
 		walking = true
 		humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
-		const dt = RunService.PreRender:Wait()
+		local dt = RunService.PreRender:Wait()
 
 		if os.clock() - start > 0.2 and (root.Position - last).Magnitude < 0.1 then
 			stuck += dt
@@ -8865,29 +8916,29 @@ return {
 end
 
 __ATLAS_MODS["@s/movement/face"] = function()
-const State = __ATLAS_REQUIRE("@s/state")
-const Stopped = __ATLAS_REQUIRE("@s/movement/walk").Stopped
+local State = __ATLAS_REQUIRE("@s/state")
+local Stopped = __ATLAS_REQUIRE("@s/movement/walk").Stopped
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const UserInputService = Services.UserInputService
-const Heartbeat = Services.RunService.Heartbeat
-const Player = Services.LocalPlayer
+local Services = __ATLAS_REQUIRE("@s/services")
+local UserInputService = Services.UserInputService
+local Heartbeat = Services.RunService.Heartbeat
+local Player = Services.LocalPlayer
 
-const function is_enabled(): boolean
+local function is_enabled()
 	return UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter
 end
 
-const function lock_button(): GuiButton?
-	const gui = Player.PlayerGui
+local function lock_button()
+	local gui = Player.PlayerGui
 	--ShiftLockButton is mobile
 	--BottomLeftControl is desktop
 
 	for _, name in { "ShiftLockButton", "BottomLeftControl" } do
-		const container = gui:FindFirstChild(name)
+		local container = gui:FindFirstChild(name)
 
 		if container then
 			-- stylua: ignore start
-			const button = container:FindFirstChild("ShiftLockButton")
+			local button = container:FindFirstChild("ShiftLockButton")
 			if button and button:IsA("GuiButton") then return button end
 		end
 	end
@@ -8895,17 +8946,17 @@ const function lock_button(): GuiButton?
 	return nil
 end
 
-const function ShiftLock(enabled: boolean): boolean
+local function ShiftLock(enabled)
 	if enabled == is_enabled() then
 		return true
 	end
 
-	const humanoid = State.Humanoid
+	local humanoid = State.Humanoid
 	local button = lock_button()
 
 	if not button then
 		UserSettings().GameSettings.ControlMode = Enum.ControlMode.MouseLockSwitch
-		const end_time = os.clock() + 1
+		local end_time = os.clock() + 1
 
 		while not button and os.clock() < end_time and Heartbeat:Wait() do
 			if Stopped(humanoid) then
@@ -8929,27 +8980,27 @@ return {
 end
 
 __ATLAS_MODS["@s/movement/field"] = function()
-const State = __ATLAS_REQUIRE("@s/state")
-const Remotes = __ATLAS_REQUIRE("@s/remotes")
+local State = __ATLAS_REQUIRE("@s/state")
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
 
-const flower_zones = workspace.FlowerZones :: any
-const FieldNames: { [string]: boolean? } = {}
+local flower_zones = workspace.FlowerZones
+local FieldNames = {}
 
-const FieldSearch: {
-	{
-		read name: string,
-		read min: Vector3,
-		read max: Vector3,
-	}
-} = {}
+local FieldSearch
 
-const AllFields: { string } = {}
-const BlueFields: { string } = {}
-const RedFields: { string } = {}
-const WhiteFields: { string } = {}
 
-const DEFAULT_SIZE_OFFSET = Vector3.new(-5, 0, -5)
-const SIZE_OFFSETS: { read [string]: Vector3? } = {
+
+
+
+ = {}
+
+local AllFields = {}
+local BlueFields = {}
+local RedFields = {}
+local WhiteFields = {}
+
+local DEFAULT_SIZE_OFFSET = Vector3.new(-5, 0, -5)
+local SIZE_OFFSETS = {
 	["Ant Field"] = Vector3.new(1, 0, 9),
 	["Bamboo Field"] = Vector3.new(-11, 0, -13),
 	["Clover Field"] = Vector3.new(-10, 0, -10),
@@ -8967,22 +9018,22 @@ const SIZE_OFFSETS: { read [string]: Vector3? } = {
 	["Sunflower Field"] = Vector3.new(-10, 0, -10),
 }
 
-const DEFAULT_HALF = Vector3.new(5, 100, 5)
-const HALF: { read [string]: Vector3? } = {
+local DEFAULT_HALF = Vector3.new(5, 100, 5)
+local HALF = {
 	["Clover Field"] = Vector3.new(0, 100, 5),
 	["Blue Flower Field"] = Vector3.new(5, 100, 0),
 	["Stump Field"] = Vector3.new(-5, 100, -5),
 	["Pepper Patch"] = Vector3.new(5, 100, 15),
 }
 
-const SKIP_COLOR_GROUP: { read [string]: boolean? } = {
+local SKIP_COLOR_GROUP = {
 	["Clover Field"] = true,
 	["Cactus Field"] = true,
 	["Mountain Top Field"] = true,
 }
 
 -- stylua: ignore
-const BEE_ZONES = {
+local BEE_ZONES = {
 	{ req = 0, fields = { "Blue Flower Field", "Clover Field", "Dandelion Field", "Sunflower Field", "Mushroom Field" } },
 	{ req = 5, fields = { "Bamboo Field", "Spider Field", "Strawberry Field" } },
 	{ req = 10, fields = { "Pineapple Patch", "Stump Field" } },
@@ -8991,10 +9042,10 @@ const BEE_ZONES = {
 	{ req = 35, fields = { "Coconut Field", "Pepper Patch" } },
 }
 
-const function Set(name: string, farming: boolean?, follow: boolean?)
-	const offset = SIZE_OFFSETS[name] or DEFAULT_SIZE_OFFSET
-	const field = flower_zones[name]
-	const size = field.Size
+local function Set(name, farming, follow)
+	local offset = SIZE_OFFSETS[name] or DEFAULT_SIZE_OFFSET
+	local field = flower_zones[name]
+	local size = field.Size
 
 	State.Field = field
 	State.FieldPosition = field.Position
@@ -9007,10 +9058,10 @@ const function Set(name: string, farming: boolean?, follow: boolean?)
 	end
 end
 
-const function Find(pos: Vector3): string?
-	const px, py, pz = pos.X, pos.Y, pos.Z
+local function Find(pos)
+	local px, py, pz = pos.X, pos.Y, pos.Z
 	for _, f in FieldSearch do
-		const min, max = f.min, f.max
+		local min, max = f.min, f.max
 		if px >= min.X and px <= max.X and py >= min.Y and py <= max.Y and pz >= min.Z and pz <= max.Z then
 			return f.name
 		end
@@ -9018,7 +9069,7 @@ const function Find(pos: Vector3): string?
 	return nil
 end
 
-const function Load()
+local function Load()
 	table.clear(FieldSearch)
 	table.clear(AllFields)
 
@@ -9026,12 +9077,12 @@ const function Load()
 	table.clear(RedFields)
 	table.clear(WhiteFields)
 
-	const bees = Remotes.StatTools.CountBees() or 0
+	local bees = Remotes.StatTools.CountBees() or 0
 	State.Bees = bees
 
 	for _, zone in BEE_ZONES do
 		table.move(zone.fields, 1, #zone.fields, #AllFields + 1, AllFields)
-		const req = zone.req
+		local req = zone.req
 
 		if bees < req then
 			break
@@ -9041,8 +9092,8 @@ const function Load()
 			FieldNames[name] = true
 
 			if not SKIP_COLOR_GROUP[name] then
-				const color: StringValue? = flower_zones[name]:FindFirstChild("ColorGroup")
-				const group = if color then color.Value else nil
+				local color = flower_zones[name]:FindFirstChild("ColorGroup")
+				local group = if color then color.Value else nil
 
 				if group == "Blue" then
 					table.insert(BlueFields, name)
@@ -9056,9 +9107,9 @@ const function Load()
 	end
 
 	for name in FieldNames do
-		const field = flower_zones[name]
-		const half = field.Size * 0.5 + (HALF[name] or DEFAULT_HALF)
-		const pos = field.Position
+		local field = flower_zones[name]
+		local half = field.Size * 0.5 + (HALF[name] or DEFAULT_HALF)
+		local pos = field.Position
 
 		-- stylua: ignore
 		table.insert(FieldSearch, {
@@ -9087,49 +9138,49 @@ return {
 end
 
 __ATLAS_MODS["@s/movement/pathfinding"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const State = __ATLAS_REQUIRE("@s/state")
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Types = __ATLAS_REQUIRE("@s/types")
+local State = __ATLAS_REQUIRE("@s/state")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 
-const Search = __ATLAS_REQUIRE("@s/movement/pathfinding/search")
-const Blocked = __ATLAS_REQUIRE("@s/movement/pathfinding/route_rules")
-const FindNodes = __ATLAS_REQUIRE("@s/movement/pathfinding/find_nodes")
-const RunCustomPath = __ATLAS_REQUIRE("@s/movement/pathfinding/paths")
+local Search = __ATLAS_REQUIRE("@s/movement/pathfinding/search")
+local Blocked = __ATLAS_REQUIRE("@s/movement/pathfinding/route_rules")
+local FindNodes = __ATLAS_REQUIRE("@s/movement/pathfinding/find_nodes")
+local RunCustomPath = __ATLAS_REQUIRE("@s/movement/pathfinding/paths")
 
-const Walk = __ATLAS_REQUIRE("@s/movement/walk")
-const DistanceSq = Walk.HorizontalDistanceSquared
-const Stopped = Walk.Stopped
-const InAir = Walk.InAir
-const Jump = Walk.Jump
-const WalkTo = Walk.WalkTo
+local Walk = __ATLAS_REQUIRE("@s/movement/walk")
+local DistanceSq = Walk.HorizontalDistanceSquared
+local Stopped = Walk.Stopped
+local InAir = Walk.InAir
+local Jump = Walk.Jump
+local WalkTo = Walk.WalkTo
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const WaitWhile = Services.WaitWhile
-const Player = Services.LocalPlayer
+local Services = __ATLAS_REQUIRE("@s/services")
+local WaitWhile = Services.WaitWhile
+local Player = Services.LocalPlayer
 
-type Waypoint = {
-	read Position: Vector3,
-	read Label: string,
-	read Id: number?,
-}
 
-type Path = { Waypoint }
-type Connections = { [number]: { [number]: string? } }
-type Waypoints = { Vector3 }
 
-const Waypoints: Waypoints = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_data/waypoints")
-const Connections = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_data/connections") :: Connections
-const EdgeRules = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_data/edge_rules") :: Types.EdgeRules
-const NodeRules = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_data/node_rules") :: Types.NodeRules
-const CannonLinks = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_data/cannonlinks") :: Connections
-const JumpLinks = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_data/jumplinks") :: Connections
+
+
+
+
+
+
+
+
+local Waypoints = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_data/waypoints")
+local Connections = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_data/connections")
+local EdgeRules = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_data/edge_rules")
+local NodeRules = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_data/node_rules")
+local CannonLinks = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_data/cannonlinks")
+local JumpLinks = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_data/jumplinks")
 
 local cannon_enabled = false
 local jumps_enabled = false
 
-const function apply_links(links: Connections, enabled: boolean)
+local function apply_links(links, enabled)
 	for from, edges in links do
-		const neighbors = Connections[from]
+		local neighbors = Connections[from]
 		if not neighbors then
 			continue
 		end
@@ -9140,53 +9191,53 @@ const function apply_links(links: Connections, enabled: boolean)
 	end
 end
 
-const function GetPath(
-	start: Vector3,
-	destination: Vector3,
-	cannon: boolean?,
-	custom_waypoints: Waypoints?,
-	custom_connections: Connections?
-): Path?
+local function GetPath(
+	start,
+	destination,
+	cannon,
+	custom_waypoints,
+	custom_connections
+)
 	if not custom_connections then
-		const use_cannon = cannon == true
+		local use_cannon = cannon == true
 		if cannon_enabled ~= use_cannon then
 			cannon_enabled = use_cannon
 			apply_links(CannonLinks, use_cannon)
 		end
 
-		const use_jumps = StateConfig.jump_shortcuts == true
+		local use_jumps = StateConfig.jump_shortcuts == true
 		if jumps_enabled ~= use_jumps then
 			jumps_enabled = use_jumps
 			apply_links(JumpLinks, use_jumps)
 		end
 	end
 
-	const waypoints = custom_waypoints or Waypoints
-	const connections = custom_connections or Connections
-	const blocked = if not custom_connections then Blocked(EdgeRules, NodeRules) else nil
+	local waypoints = custom_waypoints or Waypoints
+	local connections = custom_connections or Connections
+	local blocked = if not custom_connections then Blocked(EdgeRules, NodeRules) else nil
 
 	-- stylua: ignore start
-	const from, to = FindNodes(start, destination, waypoints, blocked and blocked.Nodes)
+	local from, to = FindNodes(start, destination, waypoints, blocked and blocked.Nodes)
 	if not from or not to then return nil end
 	-- stylua: ignore end
 
-	const cannon_links = if cannon and not custom_connections then CannonLinks else nil
+	local cannon_links = if cannon and not custom_connections then CannonLinks else nil
 	return Search(waypoints, connections, from, to, start, destination, cannon_links, blocked)
 end
 
-const function Pathfind(waypoint: Vector3, name: string?, waypoints: Path?): boolean
-	const character = State.Character
-	const humanoid = State.Humanoid
-	const root = State.Root
+local function Pathfind(waypoint, name, waypoints)
+	local character = State.Character
+	local humanoid = State.Humanoid
+	local root = State.Root
 
 	-- stylua: ignore start
 	Walk.WaitUntilLanded(character, humanoid)
 	if Stopped(humanoid) then return false end
 	-- stylua: ignore end
 
-	const path = waypoints or GetPath(root.Position, waypoint, StateConfig.cannon)
+	local path = waypoints or GetPath(root.Position, waypoint, StateConfig.cannon)
 	if not path then
-		const notify = State.Notify
+		local notify = State.Notify
 		if notify then
 			notify("No path found", name or "<no name>", { Type = "error" })
 		else
@@ -9195,7 +9246,7 @@ const function Pathfind(waypoint: Vector3, name: string?, waypoints: Path?): boo
 
 		if DistanceSq(root.Position, Player.SpawnPos.Value.Position) > 81 then
 			humanoid.Health = 0
-			const wait_end = os.clock() + 10
+			local wait_end = os.clock() + 10
 			while State.Active and os.clock() < wait_end and (not State.Humanoid or State.Humanoid.Health <= 0) do
 				task.wait(0.25)
 			end
@@ -9205,11 +9256,11 @@ const function Pathfind(waypoint: Vector3, name: string?, waypoints: Path?): boo
 		return false
 	end
 
-	const draw_route = if _G.dev and StateConfig.dev_draw_paths
+	local draw_route = if _G.dev and StateConfig.dev_draw_paths
 		then __ATLAS_NOOP()
 		else nil
 
-	const overlay = if draw_route then draw_route.Draw(root.Position, path) else nil
+	local overlay = if draw_route then draw_route.Draw(root.Position, path) else nil
 	local success = true
 
 	for i, point in path do
@@ -9218,8 +9269,8 @@ const function Pathfind(waypoint: Vector3, name: string?, waypoints: Path?): boo
 			break
 		end
 
-		const label = point.Label
-		const should_jump = label == "Jump" or label == "Jump1"
+		local label = point.Label
+		local should_jump = label == "Jump" or label == "Jump1"
 
 		if label ~= "" and not should_jump then
 			if RunCustomPath(label, point.Position) == false then
@@ -9227,15 +9278,15 @@ const function Pathfind(waypoint: Vector3, name: string?, waypoints: Path?): boo
 				break
 			end
 		else
-			const target = point.Position
-			const start_y = root.Position.Y
+			local target = point.Position
+			local start_y = root.Position.Y
 
 			if should_jump then
 				if label == "Jump1" and humanoid.WalkSpeed > 55 then
 					task.wait(0.1)
 				end
 
-				local distance: number
+				local distance
 
 				WaitWhile(function()
 					distance = DistanceSq(root.Position, target)
@@ -9252,7 +9303,7 @@ const function Pathfind(waypoint: Vector3, name: string?, waypoints: Path?): boo
 				end
 			end
 
-			const next_point = path[i + 1]
+			local next_point = path[i + 1]
 			if not WalkTo(humanoid, root, target, 4, false, next_point and next_point.Position, start_y) then
 				success = false
 				break
@@ -9273,13 +9324,13 @@ return {
 end
 
 __ATLAS_MODS["@s/movement/pathfinding/find_nodes"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const BuildNearestIndex = __ATLAS_REQUIRE("@s/movement/pathfinding/nearest")
+local Types = __ATLAS_REQUIRE("@s/types")
+local BuildNearestIndex = __ATLAS_REQUIRE("@s/movement/pathfinding/nearest")
 
-const Waypoints: Types.Waypoints = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_data/waypoints")
-local nearest_index: typeof(BuildNearestIndex(Waypoints))?
+local Waypoints = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_data/waypoints")
+local nearest_index
 
-const filter: { Instance } = {
+local filter = {
 	workspace.Map,
 	workspace.Gates,
 	workspace:FindFirstChild("Leaderboards"),
@@ -9291,31 +9342,31 @@ for _, v in workspace.Decorations:GetDescendants() do
 	end
 end
 
-const params = RaycastParams.new()
+local params = RaycastParams.new()
 params.FilterDescendantsInstances = filter
 params.FilterType = Enum.RaycastFilterType.Include
 
-const START_LIMIT = 100
-const START_LIMIT_SQ = START_LIMIT * START_LIMIT
+local START_LIMIT = 100
+local START_LIMIT_SQ = START_LIMIT * START_LIMIT
 
-const function FindNodes(
-	start: Vector3,
-	destination: Vector3?,
-	points: Types.Waypoints,
-	blocked_nodes: Types.BlockedNodes?
-): (number?, number?)
+local function FindNodes(
+	start,
+	destination,
+	points,
+	blocked_nodes
+)
 	if points == Waypoints then
-		const nearest = nearest_index or BuildNearestIndex(Waypoints)
+		local nearest = nearest_index or BuildNearestIndex(Waypoints)
 		nearest_index = nearest
 
-		const from = nearest(start, START_LIMIT, params, blocked_nodes)
+		local from = nearest(start, START_LIMIT, params, blocked_nodes)
 		return from, if from and destination then nearest(destination, nil, nil, blocked_nodes) else nil
 	end
 
-	local start_serial: number?
+	local start_serial
 	local start_best = START_LIMIT_SQ
 
-	local goal_serial: number?
+	local goal_serial
 	local goal_best = math.huge
 
 	for serial, position in points do
@@ -9323,8 +9374,8 @@ const function FindNodes(
 			continue
 		end
 
-		const diff = position - start
-		const start_dist = diff:Dot(diff)
+		local diff = position - start
+		local start_dist = diff:Dot(diff)
 
 		if start_dist < start_best and not workspace:Raycast(start, diff, params) then
 			start_serial = serial
@@ -9332,8 +9383,8 @@ const function FindNodes(
 		end
 
 		if destination then
-			const goal_diff = destination - position
-			const goal_dist = goal_diff:Dot(goal_diff)
+			local goal_diff = destination - position
+			local goal_dist = goal_diff:Dot(goal_diff)
 
 			if goal_dist < goal_best then
 				goal_serial = serial
@@ -9349,38 +9400,38 @@ return FindNodes
 end
 
 __ATLAS_MODS["@s/movement/pathfinding/mesh"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
+local Types = __ATLAS_REQUIRE("@s/types")
 
-const SPACING = 3
-const BOUNDARY_DIST_SQUARED = (SPACING * 2) ^ 2
-const FLOOR_OFFSET = 1
+local SPACING = 3
+local BOUNDARY_DIST_SQUARED = (SPACING * 2) ^ 2
+local FLOOR_OFFSET = 1
 
-type AvoidZone = {
-	X: number,
-	Y: number,
-	Z: number,
-	RadiusSquared: number,
-}
 
-const function connect_waypoints(connections: Types.Connections, serial1: number, serial2: number)
+
+
+
+
+
+
+local function connect_waypoints(connections, serial1, serial2)
 	connections[serial1][serial2] = ""
 	connections[serial2][serial1] = ""
 end
 
-const function get_axis_bounds(center: number, size: number): (number, number)
-	const span = if size > SPACING then size - SPACING else size
-	const steps = math.floor(span / SPACING)
-	const start = center - (steps * SPACING) * 0.5
+local function get_axis_bounds(center, size)
+	local span = if size > SPACING then size - SPACING else size
+	local steps = math.floor(span / SPACING)
+	local start = center - (steps * SPACING) * 0.5
 	return start, steps + 1
 end
 
-const function hit(zones: { AvoidZone }, point: Vector3): boolean
-	const px, py, pz = point.X, point.Y, point.Z
+local function hit(zones, point)
+	local px, py, pz = point.X, point.Y, point.Z
 
 	for _, zone in zones do
-		const dx = zone.X - px
-		const dy = zone.Y - py
-		const dz = zone.Z - pz
+		local dx = zone.X - px
+		local dy = zone.Y - py
+		local dz = zone.Z - pz
 
 		if dx * dx + dy * dy + dz * dz < zone.RadiusSquared then
 			return true
@@ -9390,20 +9441,20 @@ const function hit(zones: { AvoidZone }, point: Vector3): boolean
 	return false
 end
 
-return function(field_pos: Vector3, field_size: Vector3, avoid: Types.AvoidMap?)
-	const start_x, cols = get_axis_bounds(field_pos.X, field_size.X)
-	const start_z, rows = get_axis_bounds(field_pos.Z, field_size.Z)
-	const floor_y = math.floor(field_pos.Y - field_size.Y * 0.5 + FLOOR_OFFSET)
+return function(field_pos, field_size, avoid)
+	local start_x, cols = get_axis_bounds(field_pos.X, field_size.X)
+	local start_z, rows = get_axis_bounds(field_pos.Z, field_size.Z)
+	local floor_y = math.floor(field_pos.Y - field_size.Y * 0.5 + FLOOR_OFFSET)
 
-	const waypoints: Types.Waypoints = {}
-	const connections: Types.Connections = {}
+	local waypoints = {}
+	local connections = {}
 
-	const grid: { { number? } } = {}
-	const avoid_zones: { AvoidZone } = {}
+	local grid = {}
+	local avoid_zones = {}
 
 	if avoid then
 		for target, radius in avoid do
-			const pos = if typeof(target) == "Vector3" then target else target.Position
+			local pos = if typeof(target) == "Vector3" then target else target.Position
 
 			table.insert(avoid_zones, {
 				X = pos.X,
@@ -9414,19 +9465,19 @@ return function(field_pos: Vector3, field_size: Vector3, avoid: Types.AvoidMap?)
 		end
 	end
 
-	const has_avoid_zones = #avoid_zones > 0
+	local has_avoid_zones = #avoid_zones > 0
 	local next_serial = 1
 
 	for x = 1, cols do
-		const pos_x = math.floor(start_x + SPACING * (x - 1))
-		const col: { number? } = {}
+		local pos_x = math.floor(start_x + SPACING * (x - 1))
+		local col = {}
 
 		for z = 1, rows do
-			const pos_z = math.floor(start_z + SPACING * (z - 1))
-			const pos = Vector3.new(pos_x, floor_y, pos_z)
+			local pos_z = math.floor(start_z + SPACING * (z - 1))
+			local pos = Vector3.new(pos_x, floor_y, pos_z)
 
 			if not has_avoid_zones or not hit(avoid_zones, pos) then
-				const serial = next_serial
+				local serial = next_serial
 				next_serial += 1
 
 				waypoints[serial] = pos
@@ -9439,35 +9490,35 @@ return function(field_pos: Vector3, field_size: Vector3, avoid: Types.AvoidMap?)
 	end
 
 	for x = 1, cols do
-		const prev_col = grid[x - 1]
-		const col = grid[x]
-		const next_col = grid[x + 1]
+		local prev_col = grid[x - 1]
+		local col = grid[x]
+		local next_col = grid[x + 1]
 
 		for z = 1, rows do
 			-- stylua: ignore start
-			const serial = col[z]
+			local serial = col[z]
 			if not serial then continue end
 			-- stylua: ignore end
 
-			const bottom = col[z + 1]
+			local bottom = col[z + 1]
 			if bottom then
 				connect_waypoints(connections, serial, bottom)
 			end
 
 			if next_col then
-				const right = next_col[z]
+				local right = next_col[z]
 				if right then
 					connect_waypoints(connections, serial, right)
 				end
 
-				const right_bottom = next_col[z + 1]
+				local right_bottom = next_col[z + 1]
 				if right_bottom then
 					connect_waypoints(connections, serial, right_bottom)
 				end
 			end
 
 			if prev_col then
-				const left_bottom = prev_col[z + 1]
+				local left_bottom = prev_col[z + 1]
 				if left_bottom then
 					connect_waypoints(connections, serial, left_bottom)
 				end
@@ -9475,16 +9526,16 @@ return function(field_pos: Vector3, field_size: Vector3, avoid: Types.AvoidMap?)
 		end
 	end
 
-	const boundary_nodes: { number } = {}
+	local boundary_nodes = {}
 	local boundary_count = 0
 
 	for x = 1, cols do
-		const col = grid[x]
-		const is_x_edge = x == 1 or x == cols
+		local col = grid[x]
+		local is_x_edge = x == 1 or x == cols
 
 		for z = 1, rows do
 			-- stylua: ignore start
-			const serial = col[z]
+			local serial = col[z]
 			if not serial then continue end
 			-- stylua: ignore end
 
@@ -9499,19 +9550,19 @@ return function(field_pos: Vector3, field_size: Vector3, avoid: Types.AvoidMap?)
 	end
 
 	for i = 1, boundary_count - 1 do
-		const serial_a = boundary_nodes[i]
-		const adj_a = connections[serial_a]
-		const pos_a = waypoints[serial_a]
-		const ax, ay, az = pos_a.X, pos_a.Y, pos_a.Z
+		local serial_a = boundary_nodes[i]
+		local adj_a = connections[serial_a]
+		local pos_a = waypoints[serial_a]
+		local ax, ay, az = pos_a.X, pos_a.Y, pos_a.Z
 
 		for j = i + 1, boundary_count do
-			const serial_b = boundary_nodes[j]
+			local serial_b = boundary_nodes[j]
 
 			if not adj_a[serial_b] then
-				const pos_b = waypoints[serial_b]
-				const dx = pos_b.X - ax
-				const dy = pos_b.Y - ay
-				const dz = pos_b.Z - az
+				local pos_b = waypoints[serial_b]
+				local dx = pos_b.X - ax
+				local dy = pos_b.Y - ay
+				local dz = pos_b.Z - az
 
 				if dx * dx + dy * dy + dz * dz < BOUNDARY_DIST_SQUARED then
 					connect_waypoints(connections, serial_a, serial_b)
@@ -9525,23 +9576,23 @@ end
 end
 
 __ATLAS_MODS["@s/movement/pathfinding/mesh_cache"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const GenerateMesh = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh")
+local Types = __ATLAS_REQUIRE("@s/types")
+local GenerateMesh = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh")
 
-type CachedMesh = {
-	FieldPosition: Vector3,
-	FieldSize: Vector3,
-	Avoid: Types.AvoidMap,
-	Positions: { [BasePart]: Vector3? },
-	AvoidCount: number,
-	Waypoints: Types.Waypoints,
-	Connections: Types.Connections,
-	PointIds: { number },
-}
 
-local cached: CachedMesh?
 
-const function matches(mesh: CachedMesh, field_pos: Vector3, field_size: Vector3, avoid: Types.AvoidMap?): boolean
+
+
+
+
+
+
+
+
+
+local cached
+
+local function matches(mesh, field_pos, field_size, avoid)
 	if mesh.FieldPosition ~= field_pos or mesh.FieldSize ~= field_size then
 		return false
 	end
@@ -9564,13 +9615,13 @@ const function matches(mesh: CachedMesh, field_pos: Vector3, field_size: Vector3
 	return count == mesh.AvoidCount
 end
 
-return function(field_pos: Vector3, field_size: Vector3, avoid: Types.AvoidMap?): CachedMesh
-	const old = cached
+return function(field_pos, field_size, avoid)
+	local old = cached
 	if old and matches(old, field_pos, field_size, avoid) then
 		return old
 	end
 
-	const positions: { [BasePart]: Vector3? } = {}
+	local positions = {}
 	local count = 0
 
 	if avoid then
@@ -9582,14 +9633,14 @@ return function(field_pos: Vector3, field_size: Vector3, avoid: Types.AvoidMap?)
 		end
 	end
 
-	const waypoints, connections = GenerateMesh(field_pos, field_size, avoid)
-	const point_ids = {}
+	local waypoints, connections = GenerateMesh(field_pos, field_size, avoid)
+	local point_ids = {}
 
 	for id in waypoints do
 		table.insert(point_ids, id)
 	end
 
-	const mesh: CachedMesh = {
+	local mesh = {
 		FieldPosition = field_pos,
 		FieldSize = field_size,
 		Avoid = if avoid then table.clone(avoid) else {},
@@ -18012,21 +18063,21 @@ return {
 end
 
 __ATLAS_MODS["@s/movement/pathfinding/nearest"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
+local Types = __ATLAS_REQUIRE("@s/types")
 
-type Entry = { Id: number, Position: Vector3 }
-type Axis = "X" | "Y" | "Z"
 
-type Node = {
-	Entry: Entry,
-	Axis: Axis,
-	Left: Node?,
-	Right: Node?,
-}
 
-const function build(entries: { Entry }): Node?
+
+
+
+
+
+
+
+
+local function build(entries)
 	-- stylua: ignore start
-	const count = #entries
+	local count = #entries
 	if count == 0 then return nil end
 	-- stylua: ignore end
 
@@ -18034,12 +18085,12 @@ const function build(entries: { Entry }): Node?
 		return { Entry = entries[1], Axis = "X" }
 	end
 
-	const first = entries[1].Position
+	local first = entries[1].Position
 	local min_x, min_y, min_z = first.X, first.Y, first.Z
 	local max_x, max_y, max_z = min_x, min_y, min_z
 
 	for i = 2, count do
-		const point = entries[i].Position
+		local point = entries[i].Position
 		min_x = math.min(min_x, point.X)
 		min_y = math.min(min_y, point.Y)
 		min_z = math.min(min_z, point.Z)
@@ -18049,16 +18100,16 @@ const function build(entries: { Entry }): Node?
 		max_z = math.max(max_z, point.Z)
 	end
 
-	const x, y, z = max_x - min_x, max_y - min_y, max_z - min_z
-	const axis: Axis = if x >= y and x >= z then "X" elseif y >= z then "Y" else "Z"
+	local x, y, z = max_x - min_x, max_y - min_y, max_z - min_z
+	local axis = if x >= y and x >= z then "X" elseif y >= z then "Y" else "Z"
 
-	table.sort(entries, function(a: any, b: any)
+	table.sort(entries, function(a, b)
 		return a.Position[axis] < b.Position[axis]
 	end)
 
-	const middle = (count + 1) // 2
-	const left: { Entry } = {}
-	const right: { Entry } = {}
+	local middle = (count + 1) // 2
+	local left = {}
+	local right = {}
 
 	table.move(entries, 1, middle - 1, 1, left)
 	table.move(entries, middle + 1, count, 1, right)
@@ -18071,19 +18122,19 @@ const function build(entries: { Entry }): Node?
 	}
 end
 
-const function visit(
-	node: Node,
-	point: Vector3,
-	best: number?,
-	best_sq: number,
-	params: RaycastParams?,
-	blocked_nodes: Types.BlockedNodes?
-): (number?, number)
-	const entry, axis = node.Entry, node.Axis
+local function visit(
+	node,
+	point,
+	best,
+	best_sq,
+	params,
+	blocked_nodes
+)
+	local entry, axis = node.Entry, node.Axis
 	local near, far = node.Left, node.Right
 
-	const offset: number = (point :: any)[axis] - (entry :: any).Position[axis]
-	const split_sq = offset * offset
+	local offset = (point)[axis] - (entry).Position[axis]
+	local split_sq = offset * offset
 
 	if offset > 0 then
 		near, far = far, near
@@ -18097,8 +18148,8 @@ const function visit(
 		return best, best_sq
 	end
 
-	const delta = entry.Position - point
-	const distance_sq = delta:Dot(delta)
+	local delta = entry.Position - point
+	local distance_sq = delta:Dot(delta)
 	if
 		distance_sq < best_sq
 		and not (blocked_nodes and blocked_nodes[entry.Id])
@@ -18114,36 +18165,36 @@ const function visit(
 	return best, best_sq
 end
 
-return function(points: { Vector3 })
-	const entries: { Entry } = {}
+return function(points)
+	local entries = {}
 	for id, position in points do
 		entries[#entries + 1] = { Id = id, Position = position }
 	end
 
-	const root = build(entries)
-	return function(point: Vector3, limit: number?, params: RaycastParams?, blocked: Types.BlockedNodes?): number?
+	local root = build(entries)
+	return function(point, limit, params, blocked)
 		if not root then
 			return nil
 		end
 
-		const radius = limit or math.huge
+		local radius = limit or math.huge
 		return (visit(root, point, nil, radius * radius, params, blocked))
 	end
 end
 end
 
 __ATLAS_MODS["@s/movement/pathfinding/paths"] = function()
-const Cannon = __ATLAS_REQUIRE("@s/movement/pathfinding/paths/cannon")
-const UseToy = __ATLAS_REQUIRE("@s/movement/pathfinding/paths/toys")
+local Cannon = __ATLAS_REQUIRE("@s/movement/pathfinding/paths/cannon")
+local UseToy = __ATLAS_REQUIRE("@s/movement/pathfinding/paths/toys")
 
-type Handler = (Vector3) -> boolean
-type CannonTime = { read Delay: number, read Duration: number }
 
-const handlers: { [string]: Handler? } = {
+
+
+local handlers = {
 	KingBeetle = __ATLAS_REQUIRE("@s/movement/pathfinding/paths/kingbeetle"),
 }
 
-const groups = {
+local groups = {
 	__ATLAS_REQUIRE("@s/movement/pathfinding/paths/diamond"),
 	__ATLAS_REQUIRE("@s/movement/pathfinding/paths/drop"),
 	__ATLAS_REQUIRE("@s/movement/pathfinding/paths/jump"),
@@ -18155,7 +18206,7 @@ for _, group in groups do
 	end
 end
 
-const toy_names: { [string]: string? } = {
+local toy_names = {
 	BluePortal = "Blue Portal",
 	RedPortal = "Red Portal",
 	BlueCannon = "Blue Cannon",
@@ -18163,7 +18214,7 @@ const toy_names: { [string]: string? } = {
 	Slingshot = "Slingshot",
 }
 
-const cannon_times: { [string]: CannonTime? } = {
+local cannon_times = {
 	["20BeeGate"] = { Delay = 0.6, Duration = 5 },
 	["Badge Guild"] = { Delay = 0.95, Duration = 4.7 },
 	["Bamboo Field"] = { Delay = 1.25, Duration = 2 },
@@ -18189,18 +18240,18 @@ const cannon_times: { [string]: CannonTime? } = {
 
 --- nil   = no handler,
 --- false = handler failed
-return function(label: string, target: Vector3): boolean?
-	const handler = handlers[label]
+return function(label, target)
+	local handler = handlers[label]
 	if handler then
 		return handler(target)
 	end
 
-	const timing = cannon_times[label]
+	local timing = cannon_times[label]
 	if timing then
 		return Cannon(target, timing.Delay, timing.Duration)
 	end
 
-	const toy = toy_names[label]
+	local toy = toy_names[label]
 	if toy then
 		return UseToy(toy)
 	end
@@ -18210,24 +18261,24 @@ end
 end
 
 __ATLAS_MODS["@s/movement/pathfinding/paths/cannon"] = function()
-const State = __ATLAS_REQUIRE("@s/state")
-const WaitWhile = __ATLAS_REQUIRE("@s/services").WaitWhile
-const UseToy = __ATLAS_REQUIRE("@s/movement/pathfinding/paths/toys")
+local State = __ATLAS_REQUIRE("@s/state")
+local WaitWhile = __ATLAS_REQUIRE("@s/services").WaitWhile
+local UseToy = __ATLAS_REQUIRE("@s/movement/pathfinding/paths/toys")
 
-const Walk = __ATLAS_REQUIRE("@s/movement/walk")
-const DistanceSq = Walk.HorizontalDistanceSquared
-const Stopped = Walk.Stopped
-const MoveTowardFor = Walk.MoveTowardFor
-const WaitUntilLanded = Walk.WaitUntilLanded
+local Walk = __ATLAS_REQUIRE("@s/movement/walk")
+local DistanceSq = Walk.HorizontalDistanceSquared
+local Stopped = Walk.Stopped
+local MoveTowardFor = Walk.MoveTowardFor
+local WaitUntilLanded = Walk.WaitUntilLanded
 
-return function(target: Vector3, delay: number, duration: number): boolean
+return function(target, delay, duration)
 	if not UseToy("Red Cannon") then
 		return false
 	end
 
-	const character = State.Character
-	const humanoid = State.Humanoid
-	const root = State.Root
+	local character = State.Character
+	local humanoid = State.Humanoid
+	local root = State.Root
 
 	if duration == 0 then
 		-- stylua: ignore
@@ -18259,26 +18310,26 @@ end
 end
 
 __ATLAS_MODS["@s/movement/pathfinding/paths/diamond"] = function()
-const State = __ATLAS_REQUIRE("@s/state")
-const Services = __ATLAS_REQUIRE("@s/services")
-const Heartbeat = Services.RunService.Heartbeat
+local State = __ATLAS_REQUIRE("@s/state")
+local Services = __ATLAS_REQUIRE("@s/services")
+local Heartbeat = Services.RunService.Heartbeat
 
-const Movement = __ATLAS_REQUIRE("@s/movement/walk")
-const Stopped = Movement.Stopped
+local Movement = __ATLAS_REQUIRE("@s/movement/walk")
+local Stopped = Movement.Stopped
 
-const Face = __ATLAS_REQUIRE("@s/movement/face")
-const ShiftLock = Face.ShiftLock
+local Face = __ATLAS_REQUIRE("@s/movement/face")
+local ShiftLock = Face.ShiftLock
 
-const RIGHT = Vector3.new(1, 0, 0)
-const UP = Vector3.new(0, 1, -0.5)
-const DOWN = Vector3.new(0, -1, -0.5)
-const START = Vector3.new(-340, 132, -378)
+local RIGHT = Vector3.new(1, 0, 0)
+local UP = Vector3.new(0, 1, -0.5)
+local DOWN = Vector3.new(0, -1, -0.5)
+local START = Vector3.new(-340, 132, -378)
 
-const function glide(target: Vector3, duration: number): boolean
-	const character, humanoid, root = State.Character, State.Humanoid, State.Root
+local function glide(target, duration)
+	local character, humanoid, root = State.Character, State.Humanoid, State.Root
 	task.wait(0.3)
 
-	const end_time = os.clock() + 1
+	local end_time = os.clock() + 1
 	while not character:FindFirstChild("Glider") and not Stopped(humanoid) and os.clock() < end_time do
 		humanoid.Jump = true
 		Heartbeat:Wait()
@@ -18299,9 +18350,9 @@ const function glide(target: Vector3, duration: number): boolean
 	return false
 end
 
-const function aimed_glide(target: Vector3, up: Vector3): boolean
-	const humanoid = State.Humanoid
-	const camera = workspace.CurrentCamera
+local function aimed_glide(target, up)
+	local humanoid = State.Humanoid
+	local camera = workspace.CurrentCamera
 
 	if ShiftLock(true) then
 		camera.CFrame = CFrame.fromMatrix(camera.CFrame.Position, RIGHT, up)
@@ -18316,44 +18367,44 @@ const function aimed_glide(target: Vector3, up: Vector3): boolean
 end
 
 return {
-	DiamondGlider = function(target: Vector3): boolean
+	DiamondGlider = function(target)
 		return glide(target, 2.6)
 	end,
-	Diamond1 = function(target: Vector3): boolean
+	Diamond1 = function(target)
 		return aimed_glide(target, UP)
 	end,
-	Diamond2 = function(target: Vector3): boolean
+	Diamond2 = function(target)
 		return Movement.WalkTo(State.Humanoid, State.Root, START, 5) and aimed_glide(target, DOWN)
 	end,
-	Diamond3 = function(target: Vector3): boolean
+	Diamond3 = function(target)
 		return aimed_glide(target, DOWN)
 	end,
 }
 end
 
 __ATLAS_MODS["@s/movement/pathfinding/paths/drop"] = function()
-const State = __ATLAS_REQUIRE("@s/state")
-const WAIT_OFFSET = Vector3.new(0, 0, 2)
+local State = __ATLAS_REQUIRE("@s/state")
+local WAIT_OFFSET = Vector3.new(0, 0, 2)
 
-const Walk = __ATLAS_REQUIRE("@s/movement/walk")
-const Stopped = Walk.Stopped
-const MoveTowardFor = Walk.MoveTowardFor
-const Jump = Walk.Jump
-const WaitUntilLanded = Walk.WaitUntilLanded
+local Walk = __ATLAS_REQUIRE("@s/movement/walk")
+local Stopped = Walk.Stopped
+local MoveTowardFor = Walk.MoveTowardFor
+local Jump = Walk.Jump
+local WaitUntilLanded = Walk.WaitUntilLanded
 
-const function DropWait(_target: Vector3): boolean
+local function DropWait(_target)
 	task.wait(0.5)
 	return WaitUntilLanded(State.Character, State.Humanoid)
 end
 
-const function TunnelBearDrop(target: Vector3): boolean
+local function TunnelBearDrop(target)
 	task.wait(0.2)
-	const humanoid, root = State.Humanoid, State.Root
+	local humanoid, root = State.Humanoid, State.Root
 	return MoveTowardFor(humanoid, root, target, 0.2) and MoveTowardFor(humanoid, root, target + WAIT_OFFSET, 0.2)
 end
 
-const function Night(target: Vector3): boolean
-	const character, humanoid, root = State.Character, State.Humanoid, State.Root
+local function Night(target)
+	local character, humanoid, root = State.Character, State.Humanoid, State.Root
 	task.wait(0.25)
 
 	if Stopped(humanoid) then
@@ -18372,17 +18423,17 @@ return {
 end
 
 __ATLAS_MODS["@s/movement/pathfinding/paths/jump"] = function()
-const State = __ATLAS_REQUIRE("@s/state")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const RunService = Services.RunService
-const Player = Services.LocalPlayer
+local Services = __ATLAS_REQUIRE("@s/services")
+local RunService = Services.RunService
+local Player = Services.LocalPlayer
 
-const Movement = __ATLAS_REQUIRE("@s/movement/walk")
-const Stopped = Movement.Stopped
-const Jump = Movement.Jump
+local Movement = __ATLAS_REQUIRE("@s/movement/walk")
+local Stopped = Movement.Stopped
+local Jump = Movement.Jump
 
-const function Reset(_target: Vector3): boolean
+local function Reset(_target)
 	State.Humanoid.Health = 0
 	Player.CharacterAdded:Wait()
 
@@ -18390,18 +18441,18 @@ const function Reset(_target: Vector3): boolean
 	return not Stopped(State.Humanoid)
 end
 
-const function jump_to(target: Vector3, coconut: boolean): boolean
-	const humanoid, root = State.Humanoid, State.Root
-	const x, y, z = target.X, target.Y, target.Z + (if coconut then 10 else 0)
-	const end_time = os.clock() + 2
+local function jump_to(target, coconut)
+	local humanoid, root = State.Humanoid, State.Root
+	local x, y, z = target.X, target.Y, target.Z + (if coconut then 10 else 0)
+	local end_time = os.clock() + 2
 
 	while not Stopped(humanoid) and os.clock() < end_time do
-		const pos = root.Position
-		const height = math.abs(pos.Y - y)
+		local pos = root.Position
+		local height = math.abs(pos.Y - y)
 
-		const dx = x - pos.X
-		const dz = z - pos.Z
-		const distance = dx * dx + dz * dz
+		local dx = x - pos.X
+		local dz = z - pos.Z
+		local distance = dx * dx + dz * dz
 
 		if
 			coconut and height < 2 and humanoid:GetState() == Enum.HumanoidStateType.Landed
@@ -18421,11 +18472,11 @@ const function jump_to(target: Vector3, coconut: boolean): boolean
 	return false
 end
 
-const function MultiJump(target: Vector3): boolean
+local function MultiJump(target)
 	return jump_to(target, false)
 end
 
-const function CoconutJump(target: Vector3): boolean
+local function CoconutJump(target)
 	return jump_to(target, true)
 end
 
@@ -18437,20 +18488,20 @@ return {
 end
 
 __ATLAS_MODS["@s/movement/pathfinding/paths/kingbeetle"] = function()
-const State = __ATLAS_REQUIRE("@s/state")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const Walk = __ATLAS_REQUIRE("@s/movement/walk")
-const Stopped = Walk.Stopped
-const WalkTo = Walk.WalkTo
-const Jump = Walk.Jump
+local Walk = __ATLAS_REQUIRE("@s/movement/walk")
+local Stopped = Walk.Stopped
+local WalkTo = Walk.WalkTo
+local Jump = Walk.Jump
 
-const START = Vector3.new(219, 4, 125)
-const FLOWER_START = Vector3.new(227, 4, 120)
-const FLOWER_EDGE = Vector3.new(219, 18, 132)
+local START = Vector3.new(219, 4, 125)
+local FLOWER_START = Vector3.new(227, 4, 120)
+local FLOWER_EDGE = Vector3.new(219, 18, 132)
 
-return function(target: Vector3): boolean
-	const humanoid, root = State.Humanoid, State.Root
-	const flower = workspace.Decorations.Misc:FindFirstChild("Blue Flower 5")
+return function(target)
+	local humanoid, root = State.Humanoid, State.Root
+	local flower = workspace.Decorations.Misc:FindFirstChild("Blue Flower 5")
 
 	if not WalkTo(humanoid, root, if flower then FLOWER_START else START, 2) then
 		return false
@@ -18471,31 +18522,31 @@ end
 end
 
 __ATLAS_MODS["@s/movement/pathfinding/paths/toys"] = function()
-const State = __ATLAS_REQUIRE("@s/state")
-const Player = __ATLAS_REQUIRE("@s/services").LocalPlayer
+local State = __ATLAS_REQUIRE("@s/state")
+local Player = __ATLAS_REQUIRE("@s/services").LocalPlayer
 
-const Button = __ATLAS_REQUIRE("@s/remotes").Button
-const WalkTo = __ATLAS_REQUIRE("@s/movement/walk").WalkTo
+local Button = __ATLAS_REQUIRE("@s/remotes").Button
+local WalkTo = __ATLAS_REQUIRE("@s/movement/walk").WalkTo
 
-return function(name: string): boolean
-	const humanoid = State.Humanoid
-	const root = State.Root
+return function(name)
+	local humanoid = State.Humanoid
+	local root = State.Root
 
-	const toy = workspace.Toys:FindFirstChild(name)
-	const platform = if toy then toy:FindFirstChild("Platform") else nil
+	local toy = workspace.Toys:FindFirstChild(name)
+	local platform = if toy then toy:FindFirstChild("Platform") else nil
 
 	if not toy or not platform or not platform:IsA("BasePart") then
 		return false
 	end
 
-	const target = platform.Position
-	const delta = root.Position - target
+	local target = platform.Position
+	local delta = root.Position - target
 
 	if delta:Dot(delta) > 12 * 12 and not WalkTo(humanoid, root, target, 8, true) then
 		return false
 	end
 
-	const _text, color = Button("Toys", true, Player, toy)
+	local _text, color = Button("Toys", true, Player, toy)
 	if color == "Red" then
 		return false
 	end
@@ -18507,25 +18558,25 @@ end
 end
 
 __ATLAS_MODS["@s/movement/pathfinding/route_rules"] = function()
-const State = __ATLAS_REQUIRE("@s/state")
-const Config = __ATLAS_REQUIRE("@s/core/config")
+local State = __ATLAS_REQUIRE("@s/state")
+local Config = __ATLAS_REQUIRE("@s/core/config")
 
-type Edge = {
-	From: number,
-	To: number,
-	BothWays: boolean?,
-}
 
-type EdgeRules = { [string]: { Edge } }
-type NodeRules = { [string]: { number } }
 
-type BlockedEdges = { [number]: { [number]: boolean? } }
-type BlockedNodes = { [number]: boolean? }
 
-type Blocked = {
-	Edges: BlockedEdges?,
-	Nodes: BlockedNodes?,
-}
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 local decorations_destroyed = Config.State.hide_decorations == true
 Config.Subscribe("hide_decorations", function(value)
@@ -18534,7 +18585,7 @@ Config.Subscribe("hide_decorations", function(value)
 	end
 end)
 
-const is_blocked_fns: { [string]: (() -> boolean)? } = {
+local is_blocked_fns = {
 	Requires35Bees = function()
 		return State.Bees < 35
 	end,
@@ -18543,7 +18594,7 @@ const is_blocked_fns: { [string]: (() -> boolean)? } = {
 	end,
 }
 
-const function block_edge(blocked: BlockedEdges, from: number, to: number)
+local function block_edge(blocked, from, to)
 	local row = blocked[from]
 
 	if not row then
@@ -18554,18 +18605,18 @@ const function block_edge(blocked: BlockedEdges, from: number, to: number)
 	row[to] = true
 end
 
-return function(edge_rules: EdgeRules, node_rules: NodeRules): Blocked?
-	const blocked_edges: BlockedEdges = {}
-	const blocked_nodes: BlockedNodes = {}
-	const checked: { [string]: boolean? } = {}
+return function(edge_rules, node_rules)
+	local blocked_edges = {}
+	local blocked_nodes = {}
+	local checked = {}
 
-	const function check_condition(condition: string): boolean
-		const previous = checked[condition]
+	local function check_condition(condition)
+		local previous = checked[condition]
 		if previous ~= nil then
 			return previous
 		end
 
-		const is_blocked_fn = is_blocked_fns[condition]
+		local is_blocked_fn = is_blocked_fns[condition]
 		local blocked = true
 
 		if is_blocked_fn then
@@ -18598,37 +18649,37 @@ return function(edge_rules: EdgeRules, node_rules: NodeRules): Blocked?
 		end
 	end
 
-	const edges = if next(blocked_edges) then blocked_edges else nil
-	const nodes = if next(blocked_nodes) then blocked_nodes else nil
+	local edges = if next(blocked_edges) then blocked_edges else nil
+	local nodes = if next(blocked_nodes) then blocked_nodes else nil
 	return if edges or nodes then { Edges = edges, Nodes = nodes } else nil
 end
 end
 
 __ATLAS_MODS["@s/movement/pathfinding/search"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
+local Types = __ATLAS_REQUIRE("@s/types")
 
-type SearchNode = {
-	Serial: number,
-	Cost: number,
-	Heuristic: number,
-	Priority: number,
-	Index: number,
-	Parent: number?,
-	Label: string,
-}
 
-type SearchNodes = { [number]: SearchNode? }
 
-const function comes_before(a: SearchNode, b: SearchNode): boolean
+
+
+
+
+
+
+
+
+
+
+local function comes_before(a, b)
 	return a.Priority < b.Priority or (a.Priority == b.Priority and a.Serial < b.Serial)
 end
 
-const function move_up(open_set: { SearchNode }, node: SearchNode)
+local function move_up(open_set, node)
 	local index = node.Index
 
 	while index > 1 do
-		const parent_index = math.floor(index / 2)
-		const parent = open_set[parent_index]
+		local parent_index = math.floor(index / 2)
+		local parent = open_set[parent_index]
 
 		if not comes_before(node, parent) then
 			break
@@ -18643,10 +18694,10 @@ const function move_up(open_set: { SearchNode }, node: SearchNode)
 	node.Index = index
 end
 
-const function take_next(open_set: { SearchNode }): SearchNode
-	const first = open_set[1]
-	const last = table.remove(open_set)
-	const size = #open_set
+local function take_next(open_set)
+	local first = open_set[1]
+	local last = table.remove(open_set)
+	local size = #open_set
 
 	if size > 0 and last then
 		local index = 1
@@ -18658,7 +18709,7 @@ const function take_next(open_set: { SearchNode }): SearchNode
 			end
 
 			-- stylua: ignore start
-			const node = open_set[child]
+			local node = open_set[child]
 			if not comes_before(node, last) then break end
 			-- stylua: ignore end
 
@@ -18674,23 +18725,23 @@ const function take_next(open_set: { SearchNode }): SearchNode
 	return first
 end
 
-const function build_path(
-	nodes: SearchNodes,
-	waypoints: Types.Waypoints,
-	goal: number,
-	destination: Vector3
-): Types.Path
-	const path: Types.Path = {}
+local function build_path(
+	nodes,
+	waypoints,
+	goal,
+	destination
+)
+	local path = {}
 	local serial = goal
 	local node = nodes[serial]
 
 	while node do
 		-- stylua: ignore start
-		const parent = node.Parent
+		local parent = node.Parent
 		if not parent then break end
 		-- stylua: ignore end
 
-		const point = {
+		local point = {
 			Position = waypoints[serial],
 			Label = node.Label,
 		}
@@ -18703,13 +18754,13 @@ const function build_path(
 		path[#path + 1] = point
 	end
 
-	const count = #path
+	local count = #path
 	for i = 1, math.floor(count / 2) do
-		const j = count - i + 1
+		local j = count - i + 1
 		path[i], path[j] = path[j], path[i]
 	end
 
-	const point = {
+	local point = {
 		Position = destination,
 		Label = "",
 	}
@@ -18723,30 +18774,30 @@ const function build_path(
 end
 
 return function(
-	waypoints: Types.Waypoints,
-	connections: Types.Connections,
-	start_serial: number,
-	goal_serial: number,
-	start: Vector3,
-	destination: Vector3,
-	cannon_links: Types.Connections?,
-	blocked: Types.Blocked?
-): Types.Path?
-	const blocked_edges = if blocked then blocked.Edges else nil
-	const blocked_nodes = if blocked then blocked.Nodes else nil
+	waypoints,
+	connections,
+	start_serial,
+	goal_serial,
+	start,
+	destination,
+	cannon_links,
+	blocked
+)
+	local blocked_edges = if blocked then blocked.Edges else nil
+	local blocked_nodes = if blocked then blocked.Nodes else nil
 
 	if blocked_nodes and (blocked_nodes[start_serial] or blocked_nodes[goal_serial]) then
 		return nil
 	end
 
-	const goal = waypoints[goal_serial]
-	const discounted_links = if cannon_links
+	local goal = waypoints[goal_serial]
+	local discounted_links = if cannon_links
 			and next(cannon_links)
 			and (destination - start).Magnitude >= 300
 		then cannon_links
 		else nil
 
-	const first: SearchNode = {
+	local first = {
 		Serial = start_serial,
 		Cost = 0,
 		Heuristic = 0,
@@ -18755,42 +18806,42 @@ return function(
 		Label = "",
 	}
 
-	const open_set = { first }
-	const nodes: SearchNodes = { [start_serial] = first }
+	local open_set = { first }
+	local nodes = { [start_serial] = first }
 
 	while #open_set > 0 do
-		const current = take_next(open_set)
-		const serial = current.Serial
+		local current = take_next(open_set)
+		local serial = current.Serial
 
 		if serial == goal_serial then
 			return build_path(nodes, waypoints, serial, destination)
 		end
 
 		current.Index = 0
-		const neighbors = connections[serial]
-		const blocked_neighbors = if blocked_edges then blocked_edges[serial] else nil
+		local neighbors = connections[serial]
+		local blocked_neighbors = if blocked_edges then blocked_edges[serial] else nil
 
 		if not neighbors then
 			continue
 		end
 
-		const position = waypoints[serial]
-		const shortcuts = if discounted_links then discounted_links[serial] else nil
-		local cannon_cost: number?
+		local position = waypoints[serial]
+		local shortcuts = if discounted_links then discounted_links[serial] else nil
+		local cannon_cost
 
 		for neighbor, label in neighbors do
 			if (blocked_neighbors and blocked_neighbors[neighbor]) or (blocked_nodes and blocked_nodes[neighbor]) then
 				continue
 			end
 
-			const known = nodes[neighbor]
-			const target = waypoints[neighbor]
+			local known = nodes[neighbor]
+			local target = waypoints[neighbor]
 
 			if (known and known.Index == 0) or not target then
 				continue
 			end
 
-			local edge_cost: number?
+			local edge_cost
 			if shortcuts and shortcuts[neighbor] == label then
 				edge_cost = cannon_cost or (start - position).Magnitude * 0.7
 				cannon_cost = edge_cost
@@ -18798,7 +18849,7 @@ return function(
 				edge_cost = (target - position).Magnitude
 			end
 
-			const cost = current.Cost + edge_cost
+			local cost = current.Cost + edge_cost
 
 			if known then
 				if cost >= known.Cost then
@@ -18811,9 +18862,9 @@ return function(
 				known.Label = label
 				move_up(open_set, known)
 			else
-				const heuristic = if discounted_links then 0 else (target - goal).Magnitude
+				local heuristic = if discounted_links then 0 else (target - goal).Magnitude
 
-				const node: SearchNode = {
+				local node = {
 					Serial = neighbor,
 					Cost = cost,
 					Heuristic = heuristic,
@@ -18860,36 +18911,36 @@ return {
 end
 
 __ATLAS_MODS["@s/movement/walk"] = function()
-const State = __ATLAS_REQUIRE("@s/state")
-const Context = State.Context
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const UserInputService = Services.UserInputService
-const Heartbeat = Services.RunService.Heartbeat
-const PreRender = Services.RunService.PreRender
+local Services = __ATLAS_REQUIRE("@s/services")
+local UserInputService = Services.UserInputService
+local Heartbeat = Services.RunService.Heartbeat
+local PreRender = Services.RunService.PreRender
 
-const function InAir(character: Model, humanoid: Humanoid): boolean
+local function InAir(character, humanoid)
 	if humanoid.Jump then
 		return true
 	end
 
-	const state = humanoid:GetState()
+	local state = humanoid:GetState()
 	return state == Enum.HumanoidStateType.Freefall
 		or state == Enum.HumanoidStateType.Landed
 		or character:FindFirstChild("Glider") ~= nil
 end
 
-const function HorizontalDistanceSquared(from: Vector3, to: Vector3): number
-	const dx, dz = to.X - from.X, to.Z - from.Z
+local function HorizontalDistanceSquared(from, to)
+	local dx, dz = to.X - from.X, to.Z - from.Z
 	return dx * dx + dz * dz
 end
 
-const function Stopped(humanoid: Humanoid): boolean
+local function Stopped(humanoid)
 	return humanoid.Health == 0 or Context.Cancelled == true
 end
 
-const function Jump()
-	const disabled: { ConnectionGarbage? } = {}
+local function Jump()
+	local disabled = {}
 	for _, v in getconnections(UserInputService.JumpRequest) do
 		table.insert(disabled, v)
 		v:Disable()
@@ -18900,8 +18951,8 @@ const function Jump()
 	for _, v in disabled do v:Enable() end
 end
 
-const function WaitUntilLanded(character: Model, humanoid: Humanoid): boolean
-	const end_time = os.clock() + 4
+local function WaitUntilLanded(character, humanoid)
+	local end_time = os.clock() + 4
 
 	while not Stopped(humanoid) and os.clock() < end_time do
 		if not InAir(character, humanoid) then
@@ -18914,12 +18965,12 @@ const function WaitUntilLanded(character: Model, humanoid: Humanoid): boolean
 	return false
 end
 
-const function MoveTowardFor(humanoid: Humanoid, root: BasePart, target: Vector3, duration: number): boolean
-	const x, z = target.X, target.Z
+local function MoveTowardFor(humanoid, root, target, duration)
+	local x, z = target.X, target.Z
 
 	while not Stopped(humanoid) do
-		const pos = root.Position
-		const dx, dz = x - pos.X, z - pos.Z
+		local pos = root.Position
+		local dx, dz = x - pos.X, z - pos.Z
 
 		if dx * dx + dz * dz < 16 or duration <= 0 then
 			return true
@@ -18932,27 +18983,27 @@ const function MoveTowardFor(humanoid: Humanoid, root: BasePart, target: Vector3
 	return false
 end
 
-const function WalkTo(
-	humanoid: Humanoid,
-	root: BasePart,
-	target: Vector3,
-	radius: number,
-	spatial: boolean?,
-	next_target: Vector3?,
-	route_start_y: number?,
-	farm_path: boolean?
-): boolean
-	const limit = radius * radius
-	const bounded = not route_start_y and not farm_path
-	const x, y, z = target.X, target.Y, target.Z
+local function WalkTo(
+	humanoid,
+	root,
+	target,
+	radius,
+	spatial,
+	next_target,
+	route_start_y,
+	farm_path
+)
+	local limit = radius * radius
+	local bounded = not route_start_y and not farm_path
+	local x, y, z = target.X, target.Y, target.Z
 	local elapsed, stuck = 0, 0
 	local last = root.Position
 	local pos = last
 
 	while not Stopped(humanoid) and not (farm_path and Context.Cancelled2) do
-		const dx, dz = x - pos.X, z - pos.Z
-		const dy = if spatial then y - pos.Y else 0
-		const horizontal = dx * dx + dz * dz
+		local dx, dz = x - pos.X, z - pos.Z
+		local dy = if spatial then y - pos.Y else 0
+		local horizontal = dx * dx + dz * dz
 
 		if horizontal + dy * dy < limit then
 			return true
@@ -18969,7 +19020,7 @@ const function WalkTo(
 		end
 
 		humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
-		const dt = PreRender:Wait()
+		local dt = PreRender:Wait()
 		elapsed += dt
 
 		pos = root.Position
@@ -19000,90 +19051,137 @@ return {
 end
 
 __ATLAS_MODS["@s/remotes"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Services = __ATLAS_REQUIRE("@s/services")
-const SecureCall = __ATLAS_REQUIRE("@s/remotes/secure_call")
+local Types = __ATLAS_REQUIRE("@s/types")
+local Services = __ATLAS_REQUIRE("@s/services")
+local SecureCall = __ATLAS_REQUIRE("@s/remotes/secure_call")
 
-const ReplicatedStorage = game:GetService("ReplicatedStorage")
-const Activatables = ReplicatedStorage.Activatables
+local ReplicatedStorage = Services.ReplicatedStorage
+local Activatables = ReplicatedStorage.Activatables
 
-const Events = ReplicatedStorage.Events
-const ClientCall = require(Events).ClientCall
+local Events = ReplicatedStorage.Events
+local ClientCall = require(Events).ClientCall
 
-const ClientStatCache = require(ReplicatedStorage.ClientStatCache)
-const StatTools2 = require(ReplicatedStorage.StatTools)
+local ClientStatCache = require(ReplicatedStorage.ClientStatCache)
+local StatTools2 = require(ReplicatedStorage.StatTools)
 
-const BuffTile = require(ReplicatedStorage.Gui.TileDisplay.BuffTile)
-const ClientMonsterTools = require(ReplicatedStorage.ClientMonsterTools)
-const LocalPlanters = require(ReplicatedStorage.LocalPlanters).CheckForNearbyHarvestablePlanters
-const IsBeesmas = Services.ReplicatedFirst.IsBeesmas.Value
+local BuffTile = require(ReplicatedStorage.Gui.TileDisplay.BuffTile)
+local ClientMonsterTools = require(ReplicatedStorage.ClientMonsterTools)
+local LocalPlanters = require(ReplicatedStorage.LocalPlanters).CheckForNearbyHarvestablePlanters
+local IsBeesmas = Services.ReplicatedFirst.IsBeesmas.Value
 
-const CameraTools = require(ReplicatedStorage.CameraTools)
-const LocalFlyingEntity = require(ReplicatedStorage.LocalFlyingEntity).new
+local CameraTools = require(ReplicatedStorage.CameraTools)
+local LocalFlyingEntity = require(ReplicatedStorage.LocalFlyingEntity).new
 
-const Quests = require(ReplicatedStorage.Quests)
+local Quests = require(ReplicatedStorage.Quests)
 
-const activatables_fns = {
+local HealthIssues = {}
+
+local function record_issue(msg)
+	table.insert(HealthIssues, msg)
+end
+
+local function safe_upvalue(fn, idx, label)
+	if type(fn) ~= "function" or type(debug) ~= "table" or type(debug.getupvalue) ~= "function" then
+		record_issue(`{label}: upvalue source unavailable`)
+		return {}
+	end
+	local ok, val = pcall(debug.getupvalue, fn, idx)
+	if ok and type(val) == "table" then
+		return val
+	end
+	record_issue(`{label}: upvalue #{idx} missing or shifted (game update?)`)
+	return {}
+end
+
+local activatables_fns = {
 	Hives = require(Activatables.Hives),
 	NPCs = require(Activatables.NPCs),
 	Shops = require(Activatables.Shops),
 	Toys = require(Activatables.Toys),
 }
 
-const Button: Types.ButtonFn = function(kind: string, text: boolean?, ...: unknown): ...unknown
-	const action = if text then "ButtonText" else "ButtonEffect"
+local Button = function(kind, text, ...)
+	local action = if text then "ButtonText" else "ButtonEffect"
 	return SecureCall(activatables_fns[kind][action], Activatables, ...)
-end :: any
-
-const function Cache(): Types.ClientStatCache
-	return debug.getupvalue(ClientStatCache.Get, 1)
 end
 
-const StatTools: Types.StatTools = setmetatable({}, {
-	__index = function(_, name: string)
-		return function(data: Types.ClientStatCache?, ...: unknown): ...unknown
-			const fn = (StatTools2 :: any)[name]
+local function Cache()
+	local ok, val = pcall(debug.getupvalue, ClientStatCache.Get, 1)
+	if ok and type(val) == "table" then
+		return val
+	end
+	return SecureCall(ClientStatCache.Get, ReplicatedStorage.ClientStatCache, ClientStatCache)
+end
+
+local StatTools = setmetatable({}, {
+	__index = function(_, name)
+		return function(data, ...)
+			local fn = (StatTools2)[name]
 			return SecureCall(fn, ReplicatedStorage.ClientStatCache, data or Cache(), ...)
 		end
 	end,
-}) :: any
+})
 
-const Event: Types.Events = setmetatable({}, {
-	__index = function(_, name: string)
-		return function(...: unknown): ...unknown
+local Event = setmetatable({}, {
+	__index = function(_, name)
+		return function(...)
 			return SecureCall(ClientCall, ReplicatedStorage.ClientStatTools, name, ...)
 		end
 	end,
-}) :: any
+})
 
-const buffs = debug.getupvalue(BuffTile.GetBuffTile, 1).TilesByTag
-const buffs_permanent = debug.getupvalue(BuffTile.GetBuffTile, 2).TilesByTag
+local buffs_cache = nil
+local buffs_permanent_cache = nil
 
-const function GetBuffInfo(name: string, permanent: boolean?): (number?, number?)
+local function resolve_buff_tables()
+	if not buffs_cache then
+		local ok1, u1 = pcall(debug.getupvalue, BuffTile.GetBuffTile, 1)
+		if ok1 and type(u1) == "table" and type(u1.TilesByTag) == "table" then
+			buffs_cache = u1.TilesByTag
+		end
+	end
+	if not buffs_permanent_cache then
+		local ok2, u2 = pcall(debug.getupvalue, BuffTile.GetBuffTile, 2)
+		if ok2 and type(u2) == "table" and type(u2.TilesByTag) == "table" then
+			buffs_permanent_cache = u2.TilesByTag
+		end
+	end
+	return buffs_cache, buffs_permanent_cache
+end
+
+local function GetBuffTile(name, permanent)
+	local regular, perm = resolve_buff_tables()
 	if permanent then
-		const tile = buffs_permanent[name]
-		if tile then
-			return tile.TimerStart, tile.Combo
+		if perm and perm[name] then
+			return perm[name]
 		end
-	else
-		const tile = buffs[name]
-		if tile then
-			return tile.TimerStart, tile.Combo
+	elseif regular and regular[name] then
+		return regular[name]
+	end
+	-- Public API fallback if upvalue indices shift in a future BSS update
+	if type(BuffTile.GetBuffTile) == "function" then
+		local ok, tile = pcall(BuffTile.GetBuffTile, name)
+		if ok and tile then
+			return tile
 		end
+	end
+	return nil
+end
+
+local function GetBuffInfo(name, permanent)
+	local tile = GetBuffTile(name, permanent)
+	if tile then
+		return tile.TimerStart, tile.Combo
 	end
 	return nil, nil
 end
 
-const function GetBuffTile(name: string): Types.BuffTile?
-	return buffs[name]
-end
-
-const function IsPlayerFrozen(): boolean
+local function IsPlayerFrozen()
 	return CameraTools.PlayerFrozen
 end
 
-const function GetMobCooldown(mob: string): number?
-	const ok, cooldown = pcall(
+local function GetMobCooldown(mob)
+	local ok, cooldown = pcall(
 		SecureCall,
 		ClientMonsterTools.GetSpawnerCooldown,
 		ReplicatedStorage.ClientScripts.Listeners.MonsterListener,
@@ -19094,26 +19192,26 @@ const function GetMobCooldown(mob: string): number?
 		return nil
 	end
 
-	const last = Cache().MonsterTimes[mob]
+	local last = Cache().MonsterTimes[mob]
 	if type(last) ~= "number" then
 		return 0
 	end
 
-	const remaining = cooldown - (workspace:GetServerTimeNow() - last)
+	local remaining = cooldown - (workspace:GetServerTimeNow() - last)
 	return if remaining > 0 then remaining else 0
 end
 
-const function IsMobReady(mob: string): boolean
-	const remaining = GetMobCooldown(mob)
+local function IsMobReady(mob)
+	local remaining = GetMobCooldown(mob)
 	return remaining ~= nil and remaining <= 0
 end
 
-const function QuestProgress(
-	tasks: index<Types.Quest, "Tasks">,
-	data: Types.ClientStatCache,
-	start_values: { number },
-	name: string
-): { [number]: { number } }
+local function QuestProgress(
+	tasks,
+	data,
+	start_values,
+	name
+)
 	return SecureCall(
 		Quests.GetProgression,
 		ReplicatedStorage.Quests,
@@ -19125,13 +19223,52 @@ const function QuestProgress(
 	)
 end
 
-const function CreateLocalFlyingEntity(
-	id: number,
-	pos: Vector3?,
-	facing: Vector3?,
-	data: Types.EntityData
-): Types.Entity
+local function CreateLocalFlyingEntity(
+	id,
+	pos,
+	facing,
+	data
+)
 	return SecureCall(LocalFlyingEntity, ReplicatedStorage.LocalFlyingEntity, id, pos, facing, data)
+end
+
+local EXPECTED_FOLDERS = { "FlowerZones", "Toys", "MonsterSpawners", "Honeycombs" }
+local EXPECTED_TOYS = { "Wealth Clock", "Sprout Summoner", "Field Booster" }
+local EXPECTED_SPAWNERS = { "Commando Chick", "CoconutCrab", "TunnelBear", "King Beetle Cave", "StumpSnail" }
+
+local function CheckCompatibility()
+	local issues = table.clone(HealthIssues)
+
+	local regular, perm = resolve_buff_tables()
+	if not regular and not perm then
+		table.insert(issues, "BuffTile.GetBuffTile upvalues not yet mounted (using public fallback)")
+	end
+
+	for _, folder_name in EXPECTED_FOLDERS do
+		if not workspace:FindFirstChild(folder_name) then
+			table.insert(issues, `workspace.{folder_name} not found (game layout changed?)`)
+		end
+	end
+
+	local toys_folder = workspace:FindFirstChild("Toys")
+	if toys_folder then
+		for _, toy_name in EXPECTED_TOYS do
+			if not toys_folder:FindFirstChild(toy_name) then
+				table.insert(issues, `workspace.Toys['{toy_name}'] missing (toy renamed?)`)
+			end
+		end
+	end
+
+	local spawners = workspace:FindFirstChild("MonsterSpawners")
+	if spawners then
+		for _, mob_name in EXPECTED_SPAWNERS do
+			if not spawners:FindFirstChild(mob_name) then
+				table.insert(issues, `workspace.MonsterSpawners['{mob_name}'] missing (spawner renamed?)`)
+			end
+		end
+	end
+
+	return issues
 end
 
 return {
@@ -19151,10 +19288,13 @@ return {
 	GetMobCooldown = GetMobCooldown,
 	IsMobReady = IsMobReady,
 
+	HealthIssues = HealthIssues,
+	CheckCompatibility = CheckCompatibility,
+
 	--for rbc mobs
 	LocalAnimation = ReplicatedStorage.LocalAnimation,
 	CreateLocalFlyingEntity = CreateLocalFlyingEntity,
-	FlyingEntitiesByID = debug.getupvalue(require(ReplicatedStorage.LocalFlyingEntity).new, 1),
+	FlyingEntitiesByID = safe_upvalue(LocalFlyingEntity, 1, "LocalFlyingEntity.new"),
 
 	--for planters upvalue
 	LocalPlanters = LocalPlanters,
@@ -19174,12 +19314,12 @@ return {
 	MemoryMatchGameTypes = require(ReplicatedStorage.MemoryMatchGameTypes),
 
 	--for stickers
-	StickerTypes = debug.getupvalue(require(ReplicatedStorage.Stickers.StickerTypes).GetTypes, 1) :: Types.Stickers,
+	StickerTypes = safe_upvalue(require(ReplicatedStorage.Stickers.StickerTypes).GetTypes, 1, "StickerTypes.GetTypes"),
 
 	--for quests
-	Collectors = debug.getupvalue(require(ReplicatedStorage.Collectors).SyncStats, 1) :: Types.Collectors,
-	NPCData = debug.getupvalue(require(ReplicatedStorage.NPCs).Get, 1) :: Types.Npcs,
-	QuestData = debug.getupvalue(Quests.Get, 1) :: Types.Quests,
+	Collectors = safe_upvalue(require(ReplicatedStorage.Collectors).SyncStats, 1, "Collectors.SyncStats"),
+	NPCData = safe_upvalue(require(ReplicatedStorage.NPCs).Get, 1, "NPCs.Get"),
+	QuestData = safe_upvalue(Quests.Get, 1, "Quests.Get"),
 	QuestProgress = QuestProgress,
 }
 end
@@ -19189,8 +19329,8 @@ __ATLAS_MODS["@s/remotes/secure_call"] = function()
 --dont ask me to explain this, I don't know how it works and don't have time to learn, credits go to semtex: https://v3rmillion.net/threads/release-secure_call.29648/
 --also deepseek changed it because it hung at args = table.pack(coroutine.yield(unpack(result, 2, result.n)))
 
-const LAYERS = 2
-const lines: { string } = {
+local LAYERS = 2
+local lines = {
 	"return function(__renv, __func, ...)",
 	"\tsetfenv(0, __renv)",
 	`\tlocal function l{LAYERS}(...) return __func(...) end`,
@@ -19201,12 +19341,12 @@ end
 lines[#lines + 1] = "\treturn l1(...)"
 lines[#lines + 1] = "end"
 
-const TEMPLATE = table.concat(lines, "\n")
+local TEMPLATE = table.concat(lines, "\n")
 local cache = setmetatable({}, { __mode = "k" })
 
-local function buildArtifacts(mask: Instance, renv: { [any]: any })
+local function buildArtifacts(mask, renv)
 	local path = mask:GetFullName()
-	local ok, env: any = pcall(getsenv, mask)
+	local ok, env = pcall(getsenv, mask)
 
 	if not ok or type(env) ~= "table" then
 		env = setmetatable({ script = mask }, { __index = renv, __newindex = renv })
@@ -19218,10 +19358,17 @@ local function buildArtifacts(mask: Instance, renv: { [any]: any })
 	end
 
 	setfenv(loader, env)
-	return (loader :: (...any) -> ...any)()
+	return (loader)()
 end
 
-return function(func: (...any) -> ...any, mask: Instance, ...: any): ...any
+local function resolve_identity_fns()
+	local get_id = getthreadidentity or getidentity or (type(syn) == "table" and syn.get_thread_identity)
+	local set_id = setthreadidentity or setidentity or (type(syn) == "table" and syn.set_thread_identity)
+	assert(type(get_id) == "function" and type(set_id) == "function", "Executor missing thread identity API")
+	return get_id, set_id
+end
+
+return function(func, mask, ...)
 	assert(type(func) == "function", `invalid argument #1 to 'secure_call' (function expected, got {typeof(func)})`)
 	assert(
 		debug.info(func, "s") ~= "[C]",
@@ -19232,8 +19379,9 @@ return function(func: (...any) -> ...any, mask: Instance, ...: any): ...any
 		`invalid argument #2 to 'secure_call' (LuaSourceContainer expected, got {typeof(mask)})`
 	)
 
-	local level: number = getthreadidentity()
-	local renv: { [any]: any } = getrenv()
+	local get_id, set_id = resolve_identity_fns()
+	local level = get_id()
+	local renv = getrenv()
 	local cached = cache[mask]
 
 	if not cached then
@@ -19242,7 +19390,7 @@ return function(func: (...any) -> ...any, mask: Instance, ...: any): ...any
 	end
 
 	local sentinel = cached
-	local snapshot: { unknown } = debug.getupvalues(func)
+	local snapshot = debug.getupvalues(func)
 
 	for index = 1, #snapshot do
 		local value = snapshot[index]
@@ -19252,11 +19400,11 @@ return function(func: (...any) -> ...any, mask: Instance, ...: any): ...any
 	end
 
 	local haveSavedEnv, savedThreadEnv = pcall(getfenv, 0)
-	setthreadidentity(2)
+	set_id(2)
 
 	local args = table.pack(...)
 	local response = table.pack(pcall(sentinel, renv, func, table.unpack(args, 1, args.n)))
-	setthreadidentity(level)
+	set_id(level)
 
 	if haveSavedEnv then
 		pcall(setfenv, 0, savedThreadEnv)
@@ -19274,29 +19422,29 @@ end
 end
 
 __ATLAS_MODS["@s/services"] = function()
-type ClientPlayer = Player & {
-	read SpawnPos: CFrameValue,
-	read Honeycomb: ObjectValue & {
-		read Value: typeof(workspace.Honeycombs.Hive1)?,
-	},
-	read CoreStats: Folder & {
-		read Capacity: NumberValue,
-		read Honey: NumberValue,
-		read Pollen: NumberValue,
-	},
-}
 
-const function gs(s: string)
-	const service = game:GetService(s)
+
+
+
+
+
+
+
+
+
+
+
+local function gs(s)
+	local service = game:GetService(s)
 	return if cloneref then cloneref(service) else service
 end
 
-const Players = gs("Players") :: Players
-const RunService = gs("RunService") :: RunService
+local Players = gs("Players")
+local RunService = gs("RunService")
 
-const function WaitWhile(predicate: () -> boolean, timeout: number?): boolean
-	const limit = timeout or 2
-	const end_time = os.clock() + limit
+local function WaitWhile(predicate, timeout)
+	local limit = timeout or 2
+	local end_time = os.clock() + limit
 
 	while predicate() do
 		-- stylua: ignore
@@ -19312,150 +19460,150 @@ return {
 	Players = Players,
 	RunService = RunService,
 
-	LocalPlayer = (Players.LocalPlayer :: any) :: ClientPlayer,
-	ReplicatedStorage = gs("ReplicatedStorage") :: ReplicatedStorage,
-	ReplicatedFirst = gs("ReplicatedFirst") :: ReplicatedFirst,
+	LocalPlayer = (Players.LocalPlayer),
+	ReplicatedStorage = gs("ReplicatedStorage"),
+	ReplicatedFirst = gs("ReplicatedFirst"),
 
-	CoreGui = gs("CoreGui") :: CoreGui,
-	TweenService = gs("TweenService") :: TweenService,
-	TextService = gs("TextService") :: TextService,
+	CoreGui = gs("CoreGui"),
+	TweenService = gs("TweenService"),
+	TextService = gs("TextService"),
 
-	StarterGui = gs("StarterGui") :: StarterGui,
-	GuiService = gs("GuiService") :: GuiService,
+	StarterGui = gs("StarterGui"),
+	GuiService = gs("GuiService"),
 
-	VirtualUser = gs("VirtualUser") :: VirtualUser,
-	UserInputService = gs("UserInputService") :: UserInputService,
-	HttpService = gs("HttpService") :: HttpService,
-	TeleportService = gs("TeleportService") :: TeleportService,
-	Lighting = gs("Lighting") :: Lighting,
+	VirtualUser = gs("VirtualUser"),
+	UserInputService = gs("UserInputService"),
+	HttpService = gs("HttpService"),
+	TeleportService = gs("TeleportService"),
+	Lighting = gs("Lighting"),
 }
 end
 
 __ATLAS_MODS["@s/state"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Player = __ATLAS_REQUIRE("@s/services").LocalPlayer
-const Listeners = __ATLAS_REQUIRE("@s/core/listeners")
+local Types = __ATLAS_REQUIRE("@s/types")
+local Player = __ATLAS_REQUIRE("@s/services").LocalPlayer
+local Listeners = __ATLAS_REQUIRE("@s/core/listeners")
 
-type _G = {
-	read atlas: ScreenGui?,
-	read folder: Folder?,
 
-	read loading: boolean?,
-	read dev: boolean?,
 
-	read hive: number?,
-	read disable_hive: boolean?,
-}
 
-type RootPart = BasePart & {
-	read RootAttachment: Attachment,
-}
 
-type SelectedProfile = {
-	UserId: string?,
-	Username: string,
-	Autoload: string,
-}
 
-type AvoidMap = {
-	[Vector3 | BasePart]: number?,
-}
 
-type TaskSkipCondition =
-	"ComboField"
-	| "Loot"
-	| "NoWait"
-	| "IgnoreConvert"
-	| "IgnoreSprinklers"
-	| "IgnoreField"
-	| "IgnoreFlower"
-	| "IgnorePrio"
-	| "IgnoreMask"
-	| "IgnoreMats"
-	| "IgnoreAvoidMobs"
-	| "IgnoreStatus"
-	| "Passive"
-	| "Avoid"
-	| "Origin"
-	| "Range"
 
-type TaskCancelKey = "Cancelled" | "Cancelled2"
 
-type Context = {
-	[TaskSkipCondition | TaskCancelKey]: boolean?,
-	Priority: number?,
 
-	IgnoreHeight: boolean?,
-	OneSprinkler: boolean?,
-	XFlame: boolean?,
-	Range: number?,
-	Origin: Vector3?,
-	Loot2: boolean?,
-	Avoid: AvoidMap?,
 
-	Precise: {
-		ID: number,
-		Action: string,
-		Pos: Vector3,
-	}?,
 
-	X: number?,
-	Y: number?,
-	Z: number?,
-	OriginX: number?,
-	OriginZ: number?,
 
-	RangeSquared: number?,
-	DistSquared: number?,
 
-	CheckOverlap: boolean?,
-	Pos: Vector3?,
 
-	Bucket: Types.TokenBucket?,
-	ID: number?,
-}
 
-type State = {
-	read Context: Types.Context,
-	Active: boolean,
-	Bees: number,
 
-	Character: Model,
-	Humanoid: Humanoid,
-	Root: RootPart,
 
-	ActiveConfig: string,
-	SelectedConfig: string,
-	SelectedProfile: SelectedProfile,
 
-	Desktop: boolean?,
-	SelectedTab: { Name: string, Index: number }?,
 
-	Task1: Types.Task?,
-	Task2: Types.Task?,
-	Status: string?,
 
-	Field: BasePart?,
-	FieldPosition: Vector3?,
-	FieldName: string?,
-	FieldSize: Vector3?,
 
-	FarmingField: BasePart?,
-	FarmingFieldName: string?,
-	SprinklersField: string?,
 
-	StopDig: boolean?,
-	Gyro: BodyGyro?,
 
-	Console: Types.Console?,
-	Notify: Types.Notify?,
-}
 
-const character = Player.Character or Player.CharacterAdded:Wait() :: Model
-const humanoid = character:WaitForChild("Humanoid") :: Humanoid
-const root = character:WaitForChild("HumanoidRootPart") :: RootPart
 
-const State: State = {
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+local character = Player.Character or Player.CharacterAdded:Wait()
+local humanoid = character:WaitForChild("Humanoid")
+local root = character:WaitForChild("HumanoidRootPart")
+
+local State = {
 	Context = {},
 	Active = true,
 	Bees = 0,
@@ -19473,14 +19621,14 @@ const State: State = {
 	},
 }
 
-const function died()
+local function died()
 	State.SprinklersField = nil
 	State.Context.Cancelled = true
 end
 
-const function set_state(character: Model)
-	const humanoid = character:WaitForChild("Humanoid") :: Humanoid
-	const root = character:WaitForChild("HumanoidRootPart") :: RootPart
+local function set_state(character)
+	local humanoid = character:WaitForChild("Humanoid")
+	local root = character:WaitForChild("HumanoidRootPart")
 	Listeners.Add("died", humanoid.Died:Connect(died))
 
 	State.Character = character
@@ -19494,28 +19642,28 @@ return State
 end
 
 __ATLAS_MODS["@s/tasks"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Types = __ATLAS_REQUIRE("@s/types")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 
-const State = __ATLAS_REQUIRE("@s/state")
-const Context = State.Context
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
 
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const EnabledTasks = Manager.EnabledTasks
-const Queue = Manager.Queue
-const Fallback = Manager.Fallback
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local EnabledTasks = Manager.EnabledTasks
+local Queue = Manager.Queue
+local Fallback = Manager.Fallback
 
-const IsPlayerFrozen = __ATLAS_REQUIRE("@s/remotes").IsPlayerFrozen
-const Tasks = __ATLAS_REQUIRE("@s/core/tasks")
+local IsPlayerFrozen = __ATLAS_REQUIRE("@s/remotes").IsPlayerFrozen
+local Tasks = __ATLAS_REQUIRE("@s/core/tasks")
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const Player = Services.LocalPlayer
-const RunService = Services.RunService
+local Services = __ATLAS_REQUIRE("@s/services")
+local Player = Services.LocalPlayer
+local RunService = Services.RunService
 
-const TASK_ERROR_INTERVAL = 1
-const last_task_error: { [string]: number? } = {}
+local TASK_ERROR_INTERVAL = 1
+local last_task_error = {}
 
-const function should_skip(skip_conditions: { Types.TaskSkipCondition? }): boolean
+local function should_skip(skip_conditions)
 	for _, v in skip_conditions do
 		if Context[v] then
 			return true
@@ -19525,18 +19673,18 @@ const function should_skip(skip_conditions: { Types.TaskSkipCondition? }): boole
 	return false
 end
 
-const function running(): boolean
-	const humanoid = State.Humanoid
+local function running()
+	local humanoid = State.Humanoid
 	return State.Active and StateConfig.autofarm == true and humanoid ~= nil and humanoid.Health > 0
 end
 
-const function run_task(data: Types.Task, fallback: boolean): (boolean | string)?
+local function run_task(data, fallback)
 	Context.Cancelled = nil
 	Context.Cancelled2 = nil
 
 	if fallback then
 		State.Task2 = data
-		const prio = Manager.Priorities.movetofield
+		local prio = Manager.Priorities.movetofield
 
 		if prio and data.Priority > prio then
 			State.Status = "farm"
@@ -19546,7 +19694,7 @@ const function run_task(data: Types.Task, fallback: boolean): (boolean | string)
 		State.Task2 = nil
 	end
 
-	const ok, result = pcall(data.FN, Context)
+	local ok, result = pcall(data.FN, Context)
 	State.Status = nil
 
 	if fallback then
@@ -19558,13 +19706,13 @@ const function run_task(data: Types.Task, fallback: boolean): (boolean | string)
 		return result
 	end
 
-	const now = os.clock()
-	const last = last_task_error[data.Name]
+	local now = os.clock()
+	local last = last_task_error[data.Name]
 
 	if not last or now - last >= TASK_ERROR_INTERVAL then
 		last_task_error[data.Name] = now
 
-		const notify = State.Notify
+		local notify = State.Notify
 		if notify then
 			notify(`Task Error: {data.Name}`, tostring(result), { Type = "error" })
 		else
@@ -19575,7 +19723,7 @@ const function run_task(data: Types.Task, fallback: boolean): (boolean | string)
 	return nil
 end
 
-const function run_fallback(): boolean
+local function run_fallback()
 	for _, data in Fallback do
 		if not running() or Context.Cancelled then
 			return false
@@ -19592,7 +19740,7 @@ const function run_fallback(): boolean
 	return true
 end
 
-const function Farm(task_context: Types.Context?): boolean
+local function Farm(task_context)
 	table.clear(Context)
 
 	if task_context then
@@ -19604,10 +19752,10 @@ const function Farm(task_context: Types.Context?): boolean
 	return run_fallback()
 end
 
-const function Start()
+local function Start()
 	Tasks.Add("farm", function()
 		while State.Active and RunService.Heartbeat:Wait() do
-			const humanoid = State.Humanoid
+			local humanoid = State.Humanoid
 			if not humanoid or humanoid.Health <= 0 then
 				while State.Active and (not State.Humanoid or State.Humanoid.Health <= 0) do
 					task.wait(0.25)
@@ -19633,7 +19781,7 @@ const function Start()
 						and not (data.SkipConditions and should_skip(data.SkipConditions))
 					then
 						-- stylua: ignore start
-						const result = run_task(data, false)
+						local result = run_task(data, false)
 						if result == "farm" then run_fallback() end
 						State.Task1 = nil
 						-- stylua: ignore end
@@ -19657,38 +19805,38 @@ return {
 end
 
 __ATLAS_MODS["@s/tasks/farm/1.convert"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Types = __ATLAS_REQUIRE("@s/types")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 
-const Remotes = __ATLAS_REQUIRE("@s/remotes")
-const Cache = Remotes.Cache
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local Cache = Remotes.Cache
 
-const Shops = __ATLAS_REQUIRE("@s/movement/shops")
-const Materials = __ATLAS_REQUIRE("@s/features/materials").Run
-const FindField = __ATLAS_REQUIRE("@s/movement/field").Find
-const Equip = __ATLAS_REQUIRE("@s/features/equipment").Equip
-const Move = __ATLAS_REQUIRE("@s/movement").Move
+local Shops = __ATLAS_REQUIRE("@s/movement/shops")
+local Materials = __ATLAS_REQUIRE("@s/features/materials").Run
+local FindField = __ATLAS_REQUIRE("@s/movement/field").Find
+local Equip = __ATLAS_REQUIRE("@s/features/equipment").Equip
+local Move = __ATLAS_REQUIRE("@s/movement").Move
 
-const State = __ATLAS_REQUIRE("@s/state")
-const Context = State.Context
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const WaitWhile = Services.WaitWhile
-const RunService = Services.RunService
-const Player = Services.LocalPlayer
+local Services = __ATLAS_REQUIRE("@s/services")
+local WaitWhile = Services.WaitWhile
+local RunService = Services.RunService
+local Player = Services.LocalPlayer
 
-local lastfull: number?
-const function get_bag_percentage(): number
-	const pollen = Player.CoreStats.Pollen.Value
-	const capacity = Player.CoreStats.Capacity.Value
+local lastfull
+local function get_bag_percentage()
+	local pollen = Player.CoreStats.Pollen.Value
+	local capacity = Player.CoreStats.Capacity.Value
 	if capacity <= 0 then
 		return 0
 	end
-	const percentage = pollen / capacity * 100
+	local percentage = pollen / capacity * 100
 
 	if StateConfig.convert_wait then
-		const honey_at = StateConfig.convert_honey_at
+		local honey_at = StateConfig.convert_honey_at
 
 		if not lastfull and percentage >= math.min(honey_at, 95) then
 			lastfull = os.clock()
@@ -19700,37 +19848,37 @@ const function get_bag_percentage(): number
 	return percentage
 end
 
-const function reset()
+local function reset()
 	if State.Humanoid then
 		State.Humanoid.Health = 0
 	end
-	const wait_end = os.clock() + 10
+	local wait_end = os.clock() + 10
 	while State.Active and os.clock() < wait_end and (not State.Humanoid or State.Humanoid.Health <= 0) do
 		task.wait(0.25)
 	end
 	task.wait(1)
 end
 
-const function whirligig(times: Types.CacheNumberMap): boolean
-	const spawn_pos = Player.SpawnPos.Value.Position
-	const root = State.Root
+local function whirligig(times)
+	local spawn_pos = Player.SpawnPos.Value.Position
+	local root = State.Root
 
-	const now = workspace:GetServerTimeNow()
-	const last = times["Whirligig"]
+	local now = workspace:GetServerTimeNow()
+	local last = times["Whirligig"]
 
 	if (not last or now - last > 180) and (spawn_pos - root.Position).Magnitude > 9 then
 		Remotes.Event.PlayerActivesCommand({
 			Name = "Whirligig",
 		})
 
-		const function fn()
+		local function fn()
 			if Context.Cancelled or Context.Cancelled2 then
 				return false
 			end
 
-			const dx = spawn_pos.X - root.Position.X
-			const dz = spawn_pos.Z - root.Position.Z
-			const distance = dx * dx + dz * dz
+			local dx = spawn_pos.X - root.Position.X
+			local dz = spawn_pos.Z - root.Position.Z
+			local distance = dx * dx + dz * dz
 			return distance >= 81
 		end
 
@@ -19742,25 +19890,25 @@ const function whirligig(times: Types.CacheNumberMap): boolean
 	return true
 end
 
-const function should_convert_balloon_with_bag(): boolean
+local function should_convert_balloon_with_bag()
 	if StateConfig.convert_balloon_bag then
 		return true
 	elseif not StateConfig.convert_balloon_bloat then
 		return false
 	end
 
-	const tile = Remotes.GetBuffTile("Bubble Bloat")
-	const bg = if tile then tile.Obj:FindFirstChild("BG") else nil
-	const bar = if bg then bg:FindFirstChild("Bar") else nil
+	local tile = Remotes.GetBuffTile("Bubble Bloat")
+	local bg = if tile then tile.Obj:FindFirstChild("BG") else nil
+	local bar = if bg then bg:FindFirstChild("Bar") else nil
 	return bar ~= nil and bar:IsA("Frame") and bar.Size.Y.Scale > 0.8
 end
 
-const function try_field_converter(
-	times: Types.CacheNumberMap,
-	bag_percentage: number,
-	now: number,
-	root: BasePart
-): boolean
+local function try_field_converter(
+	times,
+	bag_percentage,
+	now,
+	root
+)
 	if
 		not (StateConfig.convert_honey and bag_percentage >= StateConfig.convert_honey_at)
 		or Remotes.GetBuffInfo("Festive Blessing")
@@ -19768,15 +19916,15 @@ const function try_field_converter(
 		return false
 	end
 
-	const snowflake = StateConfig.convert_snowflake
+	local snowflake = StateConfig.convert_snowflake
 		and bag_percentage >= StateConfig.convert_snowflake_at
 		and (not times["Snowflake"] or now - times["Snowflake"] > 3)
 
-	const coconut = StateConfig.convert_coconut_stand
+	local coconut = StateConfig.convert_coconut_stand
 		and bag_percentage >= StateConfig.convert_coconut_stand_at
 		and (not times["Coconut"] or now - times["Coconut"] > 10)
 
-	const field = State.FieldName
+	local field = State.FieldName
 	if not (snowflake or coconut) or not field or FindField(root.Position) ~= field then
 		return false
 	end
@@ -19794,7 +19942,7 @@ const function try_field_converter(
 	return false
 end
 
-const function prepare_balloon(instant: boolean?, character: Model, times: Types.CacheNumberMap?): "balloon" | "restart"
+local function prepare_balloon(instant, character, times)
 	if
 		instant
 		and StateConfig.convert_honey_mask
@@ -19813,26 +19961,26 @@ const function prepare_balloon(instant: boolean?, character: Model, times: Types
 	return "balloon"
 end
 
-const function should_convert(instant: boolean?, converting: boolean?): ("honey" | "balloon" | "restart")?
+local function should_convert(instant, converting)
 	if Context.Cancelled or Context.Cancelled2 then
 		return nil
 	end
 
-	const bag_percentage = get_bag_percentage()
-	const times = if instant then Cache().PlayerActiveTimes else nil
-	const now = workspace:GetServerTimeNow()
+	local bag_percentage = get_bag_percentage()
+	local times = if instant then Cache().PlayerActiveTimes else nil
+	local now = workspace:GetServerTimeNow()
 
 	if times then
-		const micro = times["Micro-Converter"]
-		const coconut = times["Coconut"]
+		local micro = times["Micro-Converter"]
+		local coconut = times["Coconut"]
 
 		if micro and now - micro < 5 or coconut and now - coconut < 10 then
 			return nil
 		end
 	end
 
-	const character = State.Character
-	const root = State.Root
+	local character = State.Character
+	local root = State.Root
 
 	if times and try_field_converter(times, bag_percentage, now, root) then
 		return nil
@@ -19864,14 +20012,14 @@ const function should_convert(instant: boolean?, converting: boolean?): ("honey"
 		return "honey"
 	end
 
-	const balloon = if StateConfig.balloons then Cache("HiveBalloon") else nil
+	local balloon = if StateConfig.balloons then Cache().HiveBalloon else nil
 
 	if converting and balloon and should_convert_balloon_with_bag() then
 		return "balloon"
 	end
 
 	if balloon then
-		const start = Remotes.GetBuffInfo("Balloon Blessing")
+		local start = Remotes.GetBuffInfo("Balloon Blessing")
 		if not start or 3600 - (now - start) <= StateConfig.convert_balloon_at * 60 then
 			return prepare_balloon(instant, character, times)
 		end
@@ -19907,7 +20055,7 @@ const function should_convert(instant: boolean?, converting: boolean?): ("honey"
 	return nil
 end
 
-local hive: typeof(workspace.Honeycombs.Hive1)?
+local hive
 
 Manager.Add("convert", function(context, rbc)
 	if not hive then
@@ -19918,9 +20066,9 @@ Manager.Add("convert", function(context, rbc)
 		return true
 	end
 
-	const phase = hive.Phase
-	const platform = hive.Platform.Value
-	const item = should_convert(true, phase.Value ~= "Idle")
+	local phase = hive.Phase
+	local platform = hive.Platform.Value
+	local item = should_convert(true, phase.Value ~= "Idle")
 
 	if not item and not rbc then
 		return true
@@ -19928,7 +20076,7 @@ Manager.Add("convert", function(context, rbc)
 		return false
 	end
 
-	const console = assert(State.Console)
+	local console = assert(State.Console)
 	console.Status(true, "Converting", if rbc then "honey for rbc" else item)
 
 	while should_convert(nil, true) and RunService.Heartbeat:Wait() do
@@ -19941,13 +20089,13 @@ Manager.Add("convert", function(context, rbc)
 			webhook.laststatus = 2
 		end ]]
 
-		if StateConfig.convert_balloon and StateConfig.convert_enzymes and Cache("HiveBalloon") then
+		if StateConfig.convert_balloon and StateConfig.convert_enzymes and Cache().HiveBalloon then
 			Materials(context, { Skip = true, Enzymes = true })
 		end
 
 		if StateConfig.convert_cool_breeze and not Remotes.GetBuffInfo("Cool Breeze") then
-			const times = Cache().PlayerActiveTimes
-			const now = workspace:GetServerTimeNow()
+			local times = Cache().PlayerActiveTimes
+			local now = workspace:GetServerTimeNow()
 
 			if not times["Snowflake"] or now - times["Snowflake"] > 3 then
 				Remotes.Event.PlayerActivesCommand({
@@ -19989,19 +20137,19 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/11.sprinklers"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
-const StateFollow = __ATLAS_REQUIRE("@s/tasks/main/30.follow")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local StateFollow = __ATLAS_REQUIRE("@s/tasks/main/30.follow")
 
-const Walk = __ATLAS_REQUIRE("@s/movement/walk")
-const FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
+local Walk = __ATLAS_REQUIRE("@s/movement/walk")
+local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
 
-const Remotes = __ATLAS_REQUIRE("@s/remotes")
-const Event = Remotes.Event
-const Cache = Remotes.Cache
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local Event = Remotes.Event
+local Cache = Remotes.Cache
 
-const SPRINKLER_POSITIONS: { [string]: { Vector3 }? } = {
+local SPRINKLER_POSITIONS = {
 	["Silver Soakers"] = {
 		Vector3.new(-12, 0, -12),
 		Vector3.new(12, 0, 12),
@@ -20020,8 +20168,8 @@ const SPRINKLER_POSITIONS: { [string]: { Vector3 }? } = {
 }
 
 Manager.Add("sprinklers", function(context)
-	const field = State.FieldName
-	const field_pos = State.FieldPosition
+	local field = State.FieldName
+	local field_pos = State.FieldPosition
 
 	if not field or not field_pos then
 		return true
@@ -20031,8 +20179,8 @@ Manager.Add("sprinklers", function(context)
 		return true
 	end
 
-	const sprinkler = Cache().EquippedSprinkler
-	local positions: { Vector3 }
+	local sprinkler = Cache().EquippedSprinkler
+	local positions
 
 	if context.OneSprinkler and context.Origin then
 		positions = { context.Origin }
@@ -20040,7 +20188,7 @@ Manager.Add("sprinklers", function(context)
 		positions = { field_pos }
 	else
 		-- stylua: ignore start
-		const offsets = if sprinkler then SPRINKLER_POSITIONS[sprinkler] else nil
+		local offsets = if sprinkler then SPRINKLER_POSITIONS[sprinkler] else nil
 		if not offsets then return true end
 		-- stylua: ignore end
 
@@ -20050,7 +20198,7 @@ Manager.Add("sprinklers", function(context)
 		end
 	end
 
-	const count = #positions
+	local count = #positions
 	for i, pos in positions do
 		if context.Cancelled or context.Cancelled2 or not FarmParticle(pos, 4) then
 			return false
@@ -20083,43 +20231,43 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/12.materials"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const Materials = __ATLAS_REQUIRE("@s/features/materials").Run
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local Materials = __ATLAS_REQUIRE("@s/features/materials").Run
 
 Manager.Add("materials", Materials, true, { "IgnoreMats" })
 return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/2.mask"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const Equip = __ATLAS_REQUIRE("@s/features/equipment").Equip
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local Equip = __ATLAS_REQUIRE("@s/features/equipment").Equip
 
-const State = __ATLAS_REQUIRE("@s/state")
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local State = __ATLAS_REQUIRE("@s/state")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 
 Manager.Add("mask", function(context)
-	const mask = StateConfig.convert_default_mask
-	const char = State.Character
+	local mask = StateConfig.convert_default_mask
+	local char = State.Character
 
-	const cancelled = not char:FindFirstChild(mask) and not Equip(mask)
+	local cancelled = not char:FindFirstChild(mask) and not Equip(mask)
 	return not cancelled
 end, true, { "ComboField", "IgnoreMask" })
 return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/3.movetofield"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const Movement = __ATLAS_REQUIRE("@s/movement")
-const Pathfind = __ATLAS_REQUIRE("@s/movement/pathfinding").Pathfind
-const Field = __ATLAS_REQUIRE("@s/movement/field")
+local Movement = __ATLAS_REQUIRE("@s/movement")
+local Pathfind = __ATLAS_REQUIRE("@s/movement/pathfinding").Pathfind
+local Field = __ATLAS_REQUIRE("@s/movement/field")
 
 Manager.Add("movetofield", function(context)
-	const root = State.Root
-	const player_pos = root.Position
+	local root = State.Root
+	local player_pos = root.Position
 
-	const field = State.FieldName
+	local field = State.FieldName
 	local pos = State.FieldPosition
 
 	if not field or not pos then
@@ -20150,45 +20298,45 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/avoid/31.overlap"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
-const GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
 
-const Items = __ATLAS_REQUIRE("@s/listeners/state").Items
-const Balloons = Items.Balloon
-const Marks = Items.Mark
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Balloons = Items.Balloon
+local Marks = Items.Mark
 
-type Zone = {
-	x: number,
-	z: number,
-	radius_sq: number,
-}
 
-type ZoneData = {
-	x: { number },
-	z: { number },
-	r: { number },
-	counts: { number },
-	count: number,
-}
 
-const BALLOON_RADIUS = 10
-const CHECK_INTERVAL = 0.25
 
-local active_zones: { Zone }?
+
+
+
+
+
+
+
+
+
+
+
+local BALLOON_RADIUS = 10
+local CHECK_INTERVAL = 0.25
+
+local active_zones
 local next_check = 0
 
-const function get_min_dist_sq(origin: Vector3, group: { Zone }): number
+local function get_min_dist_sq(origin, group)
 	local min_dist = math.huge
-	const ox = origin.X
-	const oz = origin.Z
+	local ox = origin.X
+	local oz = origin.Z
 
 	for _, zone in group do
-		const dx = zone.x - ox
-		const dz = zone.z - oz
-		const distance = dx * dx + dz * dz
+		local dx = zone.x - ox
+		local dz = zone.z - oz
+		local distance = dx * dx + dz * dz
 
 		if distance < min_dist then
 			min_dist = distance
@@ -20198,8 +20346,8 @@ const function get_min_dist_sq(origin: Vector3, group: { Zone }): number
 	return min_dist
 end
 
-const function add_zone(zone_data: ZoneData, pos: Vector3, radius: number)
-	const index = zone_data.count + 1
+local function add_zone(zone_data, pos, radius)
+	local index = zone_data.count + 1
 	zone_data.count = index
 	zone_data.x[index] = pos.X
 	zone_data.z[index] = pos.Z
@@ -20207,8 +20355,8 @@ const function add_zone(zone_data: ZoneData, pos: Vector3, radius: number)
 	zone_data.counts[index] = 1
 end
 
-const function collect_zones(field: string): ZoneData
-	const zone_data = {
+local function collect_zones(field)
+	local zone_data = {
 		x = {},
 		z = {},
 		r = {},
@@ -20218,7 +20366,7 @@ const function collect_zones(field: string): ZoneData
 
 	if StateConfig.balloons then
 		for i, data in Balloons do
-			const pos = data.Body.Position
+			local pos = data.Body.Position
 			if GetField(pos, data, Balloons, i) == field then
 				add_zone(zone_data, pos, BALLOON_RADIUS)
 			end
@@ -20227,7 +20375,7 @@ const function collect_zones(field: string): ZoneData
 
 	if StateConfig.marks then
 		for i, data in Marks do
-			const pos = data.Position
+			local pos = data.Position
 			if GetField(pos, data, Marks, i) == field then
 				add_zone(zone_data, pos, data.Radius)
 			end
@@ -20237,13 +20385,13 @@ const function collect_zones(field: string): ZoneData
 	return zone_data
 end
 
-const function build_group(zone_data: ZoneData, center_index: number, expected_count: number): { Zone }
-	const x, z, r = zone_data.x, zone_data.z, zone_data.r
-	const center_x = x[center_index]
-	const center_z = z[center_index]
-	const center_radius = r[center_index]
+local function build_group(zone_data, center_index, expected_count)
+	local x, z, r = zone_data.x, zone_data.z, zone_data.r
+	local center_x = x[center_index]
+	local center_z = z[center_index]
+	local center_radius = r[center_index]
 
-	const group = {
+	local group = {
 		{ x = center_x, z = center_z, radius_sq = center_radius * center_radius },
 	}
 
@@ -20257,12 +20405,12 @@ const function build_group(zone_data: ZoneData, center_index: number, expected_c
 			continue
 		end
 
-		const dx = center_x - x[i]
-		const dz = center_z - z[i]
-		const distance = dx * dx + dz * dz
+		local dx = center_x - x[i]
+		local dz = center_z - z[i]
+		local distance = dx * dx + dz * dz
 
-		const radius = r[i]
-		const radius_sum = center_radius + radius
+		local radius = r[i]
+		local radius_sum = center_radius + radius
 
 		if distance < radius_sum * radius_sum then
 			size += 1
@@ -20273,19 +20421,19 @@ const function build_group(zone_data: ZoneData, center_index: number, expected_c
 	return group
 end
 
-const function find_best_overlap(zone_data: ZoneData): { Zone }?
-	const total_zones = zone_data.count
+local function find_best_overlap(zone_data)
+	local total_zones = zone_data.count
 	if total_zones == 0 then
 		return nil
 	end
 
-	const x = zone_data.x
-	const z = zone_data.z
-	const r = zone_data.r
-	const counts = zone_data.counts
+	local x = zone_data.x
+	local z = zone_data.z
+	local r = zone_data.r
+	local counts = zone_data.counts
 
 	if total_zones == 1 then
-		const radius = r[1]
+		local radius = r[1]
 		return { { x = x[1], z = z[1], radius_sq = radius * radius } }
 	end
 
@@ -20294,16 +20442,16 @@ const function find_best_overlap(zone_data: ZoneData): { Zone }?
 	local tie_count = 0
 
 	for i = 1, total_zones do
-		const current_x = x[i]
-		const current_z = z[i]
-		const current_radius = r[i]
+		local current_x = x[i]
+		local current_z = z[i]
+		local current_radius = r[i]
 		local overlap_count = counts[i]
 
 		for j = i + 1, total_zones do
-			const dx = current_x - x[j]
-			const dz = current_z - z[j]
-			const distance = dx * dx + dz * dz
-			const radius_sum = current_radius + r[j]
+			local dx = current_x - x[j]
+			local dz = current_z - z[j]
+			local distance = dx * dx + dz * dz
+			local radius_sum = current_radius + r[j]
 
 			if distance < radius_sum * radius_sum then
 				overlap_count += 1
@@ -20326,7 +20474,7 @@ const function find_best_overlap(zone_data: ZoneData): { Zone }?
 		return build_group(zone_data, best_index, max_count)
 	end
 
-	const start_pos = State.Root.Position
+	local start_pos = State.Root.Position
 	local best_dist = math.huge
 	local best_group
 
@@ -20335,8 +20483,8 @@ const function find_best_overlap(zone_data: ZoneData): { Zone }?
 			continue
 		end
 
-		const group = build_group(zone_data, i, max_count)
-		const dist = get_min_dist_sq(start_pos, group)
+		local group = build_group(zone_data, i, max_count)
+		local dist = get_min_dist_sq(start_pos, group)
 
 		if not best_group or dist < best_dist then
 			best_dist = dist
@@ -20347,17 +20495,17 @@ const function find_best_overlap(zone_data: ZoneData): { Zone }?
 	return best_group
 end
 
-const function CheckOverlap(pos: Vector3): boolean
+local function CheckOverlap(pos)
 	if not active_zones then
 		return true
 	end
 
-	const px = pos.X
-	const pz = pos.Z
+	local px = pos.X
+	local pz = pos.Z
 
 	for _, zone in active_zones do
-		const dx = px - zone.x
-		const dz = pz - zone.z
+		local dx = px - zone.x
+		local dz = pz - zone.z
 
 		if dx * dx + dz * dz < zone.radius_sq then
 			return true
@@ -20367,14 +20515,14 @@ const function CheckOverlap(pos: Vector3): boolean
 	return false
 end
 
-Manager.Add("overlap", function(): boolean
-	const now = os.clock()
+Manager.Add("overlap", function()
+	local now = os.clock()
 	if now < next_check then
 		return true
 	end
 
 	next_check = now + CHECK_INTERVAL
-	const field = State.FieldName
+	local field = State.FieldName
 
 	if not field then
 		return false
@@ -20388,50 +20536,50 @@ return CheckOverlap
 end
 
 __ATLAS_MODS["@s/tasks/farm/avoid/34.flower"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const CheckOverlap = __ATLAS_REQUIRE("@s/tasks/farm/avoid/31.overlap")
-const CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
-const WaitWhile = __ATLAS_REQUIRE("@s/services").WaitWhile
+local CheckOverlap = __ATLAS_REQUIRE("@s/tasks/farm/avoid/31.overlap")
+local CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
+local WaitWhile = __ATLAS_REQUIRE("@s/services").WaitWhile
 
-const GetMesh = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_cache")
-const GetPath = __ATLAS_REQUIRE("@s/movement/pathfinding").GetPath
-const FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
+local GetMesh = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_cache")
+local GetPath = __ATLAS_REQUIRE("@s/movement/pathfinding").GetPath
+local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
 
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
-const ATTEMPTS = 100
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local ATTEMPTS = 100
 
 Manager.Add("flower", function(context)
-	const field = State.FieldName
-	const field_pos = State.FieldPosition
-	const field_size = State.FieldSize
+	local field = State.FieldName
+	local field_pos = State.FieldPosition
+	local field_size = State.FieldSize
 
 	if not field or not field_pos or not field_size then
 		return false
 	end
 
-	const start_pos = State.Root.Position
-	const x, z = field_size.X, field_size.Z
+	local start_pos = State.Root.Position
+	local x, z = field_size.X, field_size.Z
 
 	if context.Avoid then
-		const mesh = GetMesh(field_pos, field_size, context.Avoid)
-		const ids = mesh.PointIds
-		const count = #ids
+		local mesh = GetMesh(field_pos, field_size, context.Avoid)
+		local ids = mesh.PointIds
+		local count = #ids
 
 		if count > 0 then
 			for _ = 1, ATTEMPTS do
-				const flower = mesh.Waypoints[ids[math.random(1, count)]]
-				const dx = flower.X - start_pos.X
-				const dz = flower.Z - start_pos.Z
-				const distance = dx * dx + dz * dz
+				local flower = mesh.Waypoints[ids[math.random(1, count)]]
+				local dx = flower.X - start_pos.X
+				local dz = flower.Z - start_pos.Z
+				local distance = dx * dx + dz * dz
 
 				if distance < 36 or not CheckRange(flower, context.Origin, context.Range) then
 					continue
 				end
 
 				-- stylua: ignore
-				const path = GetPath(start_pos, flower, nil, mesh.Waypoints, mesh.Connections)
+				local path = GetPath(start_pos, flower, nil, mesh.Waypoints, mesh.Connections)
 
 				if context.Cancelled or context.Cancelled2 then
 					return false
@@ -20451,23 +20599,23 @@ Manager.Add("flower", function(context)
 			end
 		end
 	else
-		const range = if context.Origin then context.Range else nil
-		const range_sq = if range then range * range else math.huge
+		local range = if context.Origin then context.Range else nil
+		local range_sq = if range then range * range else math.huge
 
-		const origin = if range then context.Origin or start_pos else start_pos
-		const check_overlap = not context.Loot and (StateConfig.balloons or StateConfig.marks)
-		const half_x, half_z = x / 2, z / 2
+		local origin = if range then context.Origin or start_pos else start_pos
+		local check_overlap = not context.Loot and (StateConfig.balloons or StateConfig.marks)
+		local half_x, half_z = x / 2, z / 2
 
 		for _ = 1, ATTEMPTS do
-			const flower_x = field_pos.X + math.random(-half_x, half_x)
-			const flower_z = field_pos.Z + math.random(-half_z, half_z)
+			local flower_x = field_pos.X + math.random(-half_x, half_x)
+			local flower_z = field_pos.Z + math.random(-half_z, half_z)
 
-			const dx = flower_x - origin.X
-			const dz = flower_z - origin.Z
-			const distance = dx * dx + dz * dz
+			local dx = flower_x - origin.X
+			local dz = flower_z - origin.Z
+			local distance = dx * dx + dz * dz
 
 			if distance > 36 and distance < range_sq then
-				const flower = Vector3.new(flower_x, 0, flower_z)
+				local flower = Vector3.new(flower_x, 0, flower_z)
 				if not check_overlap or CheckOverlap(flower) then
 					return FarmParticle(flower, 4)
 				end
@@ -20488,16 +20636,16 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/avoid/4.mondo"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
-const Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 
-const Materials = __ATLAS_REQUIRE("@s/features/materials").Run
-const AvoidContext = __ATLAS_REQUIRE("@s/tasks/farm/avoid/settings")
+local Materials = __ATLAS_REQUIRE("@s/features/materials").Run
+local AvoidContext = __ATLAS_REQUIRE("@s/tasks/farm/avoid/settings")
 
-local mondo_body: BasePart?
+local mondo_body
 
 Manager.Add("avoidmondo", function(context)
 	if State.FieldName ~= "Mountain Top Field" then
@@ -20505,7 +20653,7 @@ Manager.Add("avoidmondo", function(context)
 		return true
 	end
 
-	const mondo = Items.Mondo
+	local mondo = Items.Mondo
 	if not mondo then
 		Manager.EnabledTasks.avoidmondo = nil
 		mondo_body = nil
@@ -20513,7 +20661,7 @@ Manager.Add("avoidmondo", function(context)
 	end
 
 	if not mondo_body or not mondo_body.Parent then
-		const body = mondo:FindFirstChild("HumanoidRootPart")
+		local body = mondo:FindFirstChild("HumanoidRootPart")
 		mondo_body = if body and body:IsA("BasePart") then body else nil
 	end
 
@@ -20521,8 +20669,8 @@ Manager.Add("avoidmondo", function(context)
 		return true
 	end
 
-	const Stingers = if StateConfig.stingers then StateConfig.stingers_wl["Mondo Chick"] else nil
-	const StarSaw = if StateConfig.starsaw then StateConfig.starsaw_wl["Mondo Chick"] else nil
+	local Stingers = if StateConfig.stingers then StateConfig.stingers_wl["Mondo Chick"] else nil
+	local StarSaw = if StateConfig.starsaw then StateConfig.starsaw_wl["Mondo Chick"] else nil
 
 	if Stingers or StarSaw then
 		Materials(context, {
@@ -20532,7 +20680,7 @@ Manager.Add("avoidmondo", function(context)
 		})
 	end
 
-	const avoid = AvoidContext(context)
+	local avoid = AvoidContext(context)
 	avoid[mondo_body] = 40
 
 	context.Range = nil
@@ -20542,18 +20690,18 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/avoid/5.snail"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
-const Items = __ATLAS_REQUIRE("@s/listeners/state").Items
-const Player = __ATLAS_REQUIRE("@s/services").LocalPlayer
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Player = __ATLAS_REQUIRE("@s/services").LocalPlayer
 
-const Materials = __ATLAS_REQUIRE("@s/features/materials").Run
-const AvoidContext = __ATLAS_REQUIRE("@s/tasks/farm/avoid/settings")
+local Materials = __ATLAS_REQUIRE("@s/features/materials").Run
+local AvoidContext = __ATLAS_REQUIRE("@s/tasks/farm/avoid/settings")
 
-local snail_body: BasePart?
+local snail_body
 
 Manager.Add("avoidsnail", function(context)
-	const snail = Items.StumpSnail
+	local snail = Items.StumpSnail
 
 	if not snail then
 		Manager.EnabledTasks.avoidsnail = nil
@@ -20566,11 +20714,11 @@ Manager.Add("avoidsnail", function(context)
 	end
 
 	if not snail_body then
-		const target = snail:FindFirstChild("Target")
-		const body = snail:FindFirstChild("HumanoidRootPart")
+		local target = snail:FindFirstChild("Target")
+		local body = snail:FindFirstChild("HumanoidRootPart")
 
 		if body and body:IsA("BasePart") and target and target:IsA("ObjectValue") then
-			const value = target.Value
+			local value = target.Value
 
 			if value and value.Name == Player.Name then
 				snail_body = body
@@ -20593,7 +20741,7 @@ Manager.Add("avoidsnail", function(context)
 		})
 	end
 
-	const avoid = AvoidContext(context)
+	local avoid = AvoidContext(context)
 	avoid[snail_body] = 25
 
 	context.Range = nil
@@ -20603,14 +20751,14 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/avoid/6.vicious"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const Items = __ATLAS_REQUIRE("@s/listeners/state").Items
-const AvoidContext = __ATLAS_REQUIRE("@s/tasks/farm/avoid/settings")
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local AvoidContext = __ATLAS_REQUIRE("@s/tasks/farm/avoid/settings")
 
 Manager.Add("avoidvicious", function(context)
-	const vicious = Items.Vicious
+	local vicious = Items.Vicious
 
 	if not vicious then
 		Manager.EnabledTasks.avoidvicious = nil
@@ -20621,7 +20769,7 @@ Manager.Add("avoidvicious", function(context)
 		return true
 	end
 
-	const avoid = AvoidContext(context)
+	local avoid = AvoidContext(context)
 	for a, radius in Items.Avoid do
 		avoid[a] = radius
 	end
@@ -20642,15 +20790,15 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/avoid/7.aphid"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Types = __ATLAS_REQUIRE("@s/types")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const AvoidContext = __ATLAS_REQUIRE("@s/tasks/farm/avoid/settings")
-const Aphids = __ATLAS_REQUIRE("@s/listeners/state").Items.Aphid
+local AvoidContext = __ATLAS_REQUIRE("@s/tasks/farm/avoid/settings")
+local Aphids = __ATLAS_REQUIRE("@s/listeners/state").Items.Aphid
 
-local current_aphid: Instance?
-local current_data: Types.AphidData?
+local current_aphid
+local current_data
 
 Manager.Add("avoidaphid", function(context)
 	if current_aphid and not current_aphid.Parent then
@@ -20668,14 +20816,14 @@ Manager.Add("avoidaphid", function(context)
 		end
 	end
 
-	const aphid = current_aphid
-	const data = current_data
+	local aphid = current_aphid
+	local data = current_data
 
 	if not aphid or not data then
 		return true
 	end
 
-	const avoid = AvoidContext(context)
+	local avoid = AvoidContext(context)
 	avoid[data.Root] = 20
 
 	context.Origin = data.Root.Position
@@ -20687,15 +20835,15 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/avoid/8.mobs"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
-const Items = __ATLAS_REQUIRE("@s/listeners/state").Items
-const Player = __ATLAS_REQUIRE("@s/services").LocalPlayer
-const FindField = __ATLAS_REQUIRE("@s/movement/field").Find
-const AvoidContext = __ATLAS_REQUIRE("@s/tasks/farm/avoid/settings")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Player = __ATLAS_REQUIRE("@s/services").LocalPlayer
+local FindField = __ATLAS_REQUIRE("@s/movement/field").Find
+local AvoidContext = __ATLAS_REQUIRE("@s/tasks/farm/avoid/settings")
 
-const MOB_AVOID_RADIUS = 22
+local MOB_AVOID_RADIUS = 22
 
 Manager.Add("avoidmobs", function(context)
 	if not StateConfig.avoid_mobs then
@@ -20703,7 +20851,7 @@ Manager.Add("avoidmobs", function(context)
 		return true
 	end
 
-	const field = State.FieldName
+	local field = State.FieldName
 	if not field then
 		return true
 	end
@@ -20715,19 +20863,19 @@ Manager.Add("avoidmobs", function(context)
 			continue
 		end
 
-		const target = mob:FindFirstChild("Target")
+		local target = mob:FindFirstChild("Target")
 		if not target or not target:IsA("ObjectValue") or target.Value ~= Player then
 			continue
 		end
 
-		const root = mob:FindFirstChild("HumanoidRootPart") or mob:FindFirstChildWhichIsA("BasePart")
+		local root = mob:FindFirstChild("HumanoidRootPart") or mob:FindFirstChildWhichIsA("BasePart")
 		if not root or not root:IsA("BasePart") then
 			continue
 		end
 
-		const mob_field = FindField(root.Position)
+		local mob_field = FindField(root.Position)
 		if mob_field == field or (State.Root and (State.Root.Position - root.Position).Magnitude < 45) then
-			const avoid = AvoidContext(context)
+			local avoid = AvoidContext(context)
 			avoid[root] = MOB_AVOID_RADIUS
 			found = true
 		end
@@ -20744,10 +20892,10 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/avoid/settings"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
+local Types = __ATLAS_REQUIRE("@s/types")
 
-return function(context: Types.Context): Types.AvoidMap
-	const avoid = context.Avoid or {}
+return function(context)
+	local avoid = context.Avoid or {}
 	context.Avoid = avoid
 
 	context.IgnoreMask = true
@@ -20762,11 +20910,11 @@ end
 end
 
 __ATLAS_MODS["@s/tasks/farm/check_range"] = function()
-return function(pos: Vector3, origin: Vector3?, range: number?)
+return function(pos, origin, range)
 	if origin and range then
-		const ox = pos.X - origin.X
-		const oz = pos.Z - origin.Z
-		const dist = ox * ox + oz * oz
+		local ox = pos.X - origin.X
+		local oz = pos.Z - origin.Z
+		local dist = ox * ox + oz * oz
 
 		if dist > range * range then
 			return false
@@ -20778,25 +20926,25 @@ end
 end
 
 __ATLAS_MODS["@s/tasks/farm/duped/19.dupedsmiley"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const Items = __ATLAS_REQUIRE("@s/listeners/state").Items
-const Bucket = Items.DupedSmiley
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Bucket = Items.DupedSmiley
 
-const Config = __ATLAS_REQUIRE("@s/core/config")
-const Smiley = __ATLAS_REQUIRE("@s/utils/constants/smiley")
-const BearMorphIcons = __ATLAS_REQUIRE("@s/utils/constants/bear_morph")
-const GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local Smiley = __ATLAS_REQUIRE("@s/utils/constants/smiley")
+local BearMorphIcons = __ATLAS_REQUIRE("@s/utils/constants/bear_morph")
+local GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
 
-const GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
-const CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
-const Hit = __ATLAS_REQUIRE("@s/utils/hit")
+local GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
+local CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
+local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const RunService = Services.RunService
+local Services = __ATLAS_REQUIRE("@s/services")
+local RunService = Services.RunService
 
-const MAP = {
+local MAP = {
 	inspire = "Inspire",
 	focus = "Focus",
 	red = "Red Boost",
@@ -20810,14 +20958,14 @@ Manager.Add("dupedsmiley", function(context)
 	end
 
 	-- stylua: ignore start
-	const field = State.FieldName
+	local field = State.FieldName
 	if not field then return false end
 	-- stylua: ignore end
 
 	local all_conditions_met = true
 	if Config.State.smiley then
 		for _, condition in Smiley do
-			const value = condition.value
+			local value = condition.value
 
 			if value == "morph" then
 				for morph in BearMorphIcons do
@@ -20834,7 +20982,7 @@ Manager.Add("dupedsmiley", function(context)
 				all_conditions_met = false
 				break
 			elseif value == "inspire" or value == "focus" or value == "red" or value == "blue" then
-				const min = Config.Values[`{value}_min`]
+				local min = Config.Values[`{value}_min`]
 				if type(min) ~= "number" then
 					continue
 				end
@@ -20874,8 +21022,8 @@ Manager.Add("dupedsmiley", function(context)
 		end
 	end
 
-	const root, humanoid = State.Root, State.Humanoid
-	const start_pos = root.Position
+	local root, humanoid = State.Root, State.Humanoid
+	local start_pos = root.Position
 
 	local id
 	local nearest, nearestd
@@ -20885,14 +21033,14 @@ Manager.Add("dupedsmiley", function(context)
 			continue
 		end
 
-		const pos = data.Position
+		local pos = data.Position
 		if GetField(pos, data, Bucket, i) ~= field then
 			continue
 		end
 
-		const dx = pos.X - start_pos.X
-		const dz = pos.Z - start_pos.Z
-		const distance = dx * dx + dz * dz
+		local dx = pos.X - start_pos.X
+		local dz = pos.Z - start_pos.Z
+		local distance = dx * dx + dz * dz
 
 		if
 			nearestd and distance >= nearestd
@@ -20911,7 +21059,7 @@ Manager.Add("dupedsmiley", function(context)
 		return true
 	end
 
-	const start = os.clock()
+	local start = os.clock()
 	local last = root.Position
 	local stuck = 0
 
@@ -20920,9 +21068,9 @@ Manager.Add("dupedsmiley", function(context)
 			return true
 		end
 
-		const dx = nearest.Position.X - start_pos.X
-		const dz = nearest.Position.Z - start_pos.Z
-		const distance = dx * dx + dz * dz
+		local dx = nearest.Position.X - start_pos.X
+		local dz = nearest.Position.Z - start_pos.Z
+		local distance = dx * dx + dz * dz
 
 		if nearest.ChargeStart or distance < 16 then
 			break
@@ -20957,21 +21105,21 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/duped/20.dupedbear"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.DupedBear
-const BearMorphIcons = __ATLAS_REQUIRE("@s/utils/constants/bear_morph")
-const GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
+local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.DupedBear
+local BearMorphIcons = __ATLAS_REQUIRE("@s/utils/constants/bear_morph")
+local GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
 
-const GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
-const CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
-const Hit = __ATLAS_REQUIRE("@s/utils/hit")
+local GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
+local CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
+local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const RunService = Services.RunService
+local Services = __ATLAS_REQUIRE("@s/services")
+local RunService = Services.RunService
 
-const id_to_buff = {}
+local id_to_buff = {}
 for morph, id in BearMorphIcons do
 	id_to_buff[id] = morph
 end
@@ -20983,12 +21131,12 @@ Manager.Add("dupedbear", function(context)
 	end
 
 	-- stylua: ignore start
-	const field = State.FieldName
+	local field = State.FieldName
 	if not field then return false end
 	-- stylua: ignore end
 
-	const root, humanoid = State.Root, State.Humanoid
-	const start_pos = root.Position
+	local root, humanoid = State.Root, State.Humanoid
+	local start_pos = root.Position
 
 	local id
 	local nearest, nearestd
@@ -20998,14 +21146,14 @@ Manager.Add("dupedbear", function(context)
 			continue
 		end
 
-		const pos = data.Position
+		local pos = data.Position
 		if GetField(pos, data, Bucket, i) ~= field then
 			continue
 		end
 
-		const dx = pos.X - start_pos.X
-		const dz = pos.Z - start_pos.Z
-		const distance = dx * dx + dz * dz
+		local dx = pos.X - start_pos.X
+		local dz = pos.Z - start_pos.Z
+		local distance = dx * dx + dz * dz
 
 		if
 			nearestd and distance >= nearestd
@@ -21024,7 +21172,7 @@ Manager.Add("dupedbear", function(context)
 		return true
 	end
 
-	const start = os.clock()
+	local start = os.clock()
 	local last = start_pos
 	local stuck = 0
 
@@ -21033,16 +21181,16 @@ Manager.Add("dupedbear", function(context)
 			return true
 		end
 
-		const dx = nearest.Position.X - start_pos.X
-		const dz = nearest.Position.Z - start_pos.Z
-		const distance = dx * dx + dz * dz
+		local dx = nearest.Position.X - start_pos.X
+		local dz = nearest.Position.Z - start_pos.Z
+		local distance = dx * dx + dz * dz
 
 		if nearest.ChargeStart or distance < 16 then
 			break
 		end
 
 		humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
-		const dt = RunService.PreRender:Wait()
+		local dt = RunService.PreRender:Wait()
 
 		if os.clock() - start > 0.2 and (root.Position - last).Magnitude < 0.1 then
 			stuck += dt
@@ -21070,18 +21218,18 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/duped/22.dupedtokens"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.DupedTokens
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.DupedTokens
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 
-const GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
-const CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
-const Hit = __ATLAS_REQUIRE("@s/utils/hit")
+local GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
+local CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
+local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const RunService = Services.RunService
+local Services = __ATLAS_REQUIRE("@s/services")
+local RunService = Services.RunService
 
 Manager.Add("dupedtokens", function(context)
 	if not next(Bucket) then
@@ -21090,12 +21238,12 @@ Manager.Add("dupedtokens", function(context)
 	end
 
 	-- stylua: ignore start
-	const field = State.FieldName
+	local field = State.FieldName
 	if not field then return false end
 	-- stylua: ignore end
 
-	const root, humanoid = State.Root, State.Humanoid
-	const start_pos = root.Position
+	local root, humanoid = State.Root, State.Humanoid
+	local start_pos = root.Position
 
 	local id
 	local nearest, nearestd
@@ -21106,14 +21254,14 @@ Manager.Add("dupedtokens", function(context)
 			continue
 		end
 
-		const pos = data.Position
+		local pos = data.Position
 		if GetField(pos, data, Bucket, i) ~= field then
 			continue
 		end
 
-		const dx = pos.X - start_pos.X
-		const dz = pos.Z - start_pos.Z
-		const distance = dx * dx + dz * dz
+		local dx = pos.X - start_pos.X
+		local dz = pos.Z - start_pos.Z
+		local distance = dx * dx + dz * dz
 
 		if
 			nearestd and distance >= nearestd
@@ -21132,7 +21280,7 @@ Manager.Add("dupedtokens", function(context)
 		return true
 	end
 
-	const start = os.clock()
+	local start = os.clock()
 	local last = start_pos
 	local stuck = 0
 
@@ -21141,16 +21289,16 @@ Manager.Add("dupedtokens", function(context)
 			return true
 		end
 
-		const dx = nearest.Position.X - start_pos.X
-		const dz = nearest.Position.Z - start_pos.Z
-		const distance = dx * dx + dz * dz
+		local dx = nearest.Position.X - start_pos.X
+		local dz = nearest.Position.Z - start_pos.Z
+		local distance = dx * dx + dz * dz
 
 		if nearest.ChargeStart or distance < 16 then
 			break
 		end
 
 		humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
-		const dt = RunService.PreRender:Wait()
+		local dt = RunService.PreRender:Wait()
 
 		if os.clock() - start > 0.2 and (root.Position - last).Magnitude < 0.1 then
 			stuck += dt
@@ -21178,20 +21326,20 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/falling/17.showers"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Shower
-const Route = __ATLAS_REQUIRE("@s/tasks/farm/falling/route")
+local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Shower
+local Route = __ATLAS_REQUIRE("@s/tasks/farm/falling/route")
 
-Manager.Add("showers", function(context, background: boolean?)
+Manager.Add("showers", function(context, background)
 	if not next(Bucket) then
 		Manager.EnabledTasks.showers = nil
 		return true
 	end
 
 	-- stylua: ignore start
-	const field = State.FieldName
+	local field = State.FieldName
 	if not field then return false end
 	-- stylua: ignore end
 
@@ -21201,18 +21349,18 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/falling/23.coconuts"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
-const Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Coconut
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Coconut
 
-const Route = __ATLAS_REQUIRE("@s/tasks/farm/falling/route")
+local Route = __ATLAS_REQUIRE("@s/tasks/farm/falling/route")
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const CoreStats = Services.LocalPlayer.CoreStats
-const Capacity = CoreStats.Capacity
-const Pollen = CoreStats.Pollen
+local Services = __ATLAS_REQUIRE("@s/services")
+local CoreStats = Services.LocalPlayer.CoreStats
+local Capacity = CoreStats.Capacity
+local Pollen = CoreStats.Pollen
 
 Manager.Add("coconuts", function(context)
 	if not next(Bucket) then
@@ -21221,11 +21369,11 @@ Manager.Add("coconuts", function(context)
 	end
 
 	-- stylua: ignore start
-	const field = State.FieldName
+	local field = State.FieldName
 	if not field then return false end
 	-- stylua: ignore end
 
-	const convert = StateConfig.convert_coconut_stand
+	local convert = StateConfig.convert_coconut_stand
 		and Pollen.Value / Capacity.Value * 100 >= StateConfig.convert_coconut_stand_at
 
 	if not convert and not StateConfig.coconuts then
@@ -21247,41 +21395,41 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/falling/9.combo"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
-const Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.ComboCoconut
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.ComboCoconut
 
-const GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
-const Hit = __ATLAS_REQUIRE("@s/utils/hit")
+local GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
+local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
-const GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
-const Farm = __ATLAS_REQUIRE("@s/tasks/farm/falling/farm")
+local GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
+local Farm = __ATLAS_REQUIRE("@s/tasks/farm/falling/farm")
 
-Manager.Add("combo", function(context, background: boolean?)
+Manager.Add("combo", function(context, background)
 	if not next(Bucket) then
 		Manager.EnabledTasks.combo = nil
 		return true
 	end
 
 	-- stylua: ignore start
-	const field = State.FieldName
+	local field = State.FieldName
 	if not field then return false end
 	-- stylua: ignore end
 
 	if StateConfig.combo_amount < 100 then
-		const started, combo = GetBuffInfo("Coconut Combo")
+		local started, combo = GetBuffInfo("Coconut Combo")
 
 		if started and combo and os.time() - started < 10 and combo >= StateConfig.combo_amount then
 			return true
 		end
 	end
 
-	const speed = State.Humanoid.WalkSpeed
-	const start_pos = State.Root.Position
+	local speed = State.Humanoid.WalkSpeed
+	local start_pos = State.Root.Position
 
-	const now = os.clock()
+	local now = os.clock()
 	local nearest
 
 	for pos, data in Bucket do
@@ -21291,12 +21439,12 @@ Manager.Add("combo", function(context, background: boolean?)
 
 		if background then
 			print("background combo", pos, data.End - now)
-			const dx = pos.X - start_pos.X
-			const dz = pos.Z - start_pos.Z
-			const distance = dx * dx + dz * dz
+			local dx = pos.X - start_pos.X
+			local dz = pos.Z - start_pos.Z
+			local distance = dx * dx + dz * dz
 
-			const travel = math.sqrt(distance) / speed
-			const arrival = now + travel
+			local travel = math.sqrt(distance) / speed
+			local arrival = now + travel
 
 			if data.End - arrival > 1 then
 				continue
@@ -21321,21 +21469,21 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/falling/farm"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const State = __ATLAS_REQUIRE("@s/state")
-const RunService = __ATLAS_REQUIRE("@s/services").RunService
+local Types = __ATLAS_REQUIRE("@s/types")
+local State = __ATLAS_REQUIRE("@s/state")
+local RunService = __ATLAS_REQUIRE("@s/services").RunService
 
-return function<V>(
-	context: Types.Context,
-	bucket: { read [Vector3]: V? },
-	target: Vector3,
-	range_sq: number,
-	disable_movement: boolean?
-): boolean
-	const root, humanoid = State.Root, State.Humanoid
+return function(
+	context,
+	bucket,
+	target,
+	range_sq,
+	disable_movement
+)
+	local root, humanoid = State.Root, State.Humanoid
 	local last = root.Position
 
-	const start = os.clock()
+	local start = os.clock()
 	local stuck = 0
 
 	while true do
@@ -21343,20 +21491,20 @@ return function<V>(
 			return false
 		end
 
-		const position = root.Position
-		const dx = target.X - position.X
-		const dz = target.Z - position.Z
-		const distance = dx * dx + dz * dz
+		local position = root.Position
+		local dx = target.X - position.X
+		local dz = target.Z - position.Z
+		local distance = dx * dx + dz * dz
 
 		if distance < range_sq then
 			break
 		end
 
 		humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
-		const dt = RunService.PreRender:Wait()
+		local dt = RunService.PreRender:Wait()
 
-		const current = root.Position
-		const step = current - last
+		local current = root.Position
+		local step = current - last
 
 		if os.clock() - start > 0.2 and step:Dot(step) < 0.01 then
 			stuck += dt
@@ -21383,54 +21531,54 @@ end
 end
 
 __ATLAS_MODS["@s/tasks/farm/falling/route"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const State = __ATLAS_REQUIRE("@s/state")
-const Farm = __ATLAS_REQUIRE("@s/tasks/farm/falling/farm")
-const GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
-const CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
-const Hit = __ATLAS_REQUIRE("@s/utils/hit")
+local Types = __ATLAS_REQUIRE("@s/types")
+local State = __ATLAS_REQUIRE("@s/state")
+local Farm = __ATLAS_REQUIRE("@s/tasks/farm/falling/farm")
+local GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
+local CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
+local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
-type Target = {
-	Pos: Vector3,
-	ArriveTime: number,
-	EndTime: number,
-}
 
-const function distance(from: Vector3, to: Vector3): number
-	const dx, dz = to.X - from.X, to.Z - from.Z
+
+
+
+
+
+local function distance(from, to)
+	local dx, dz = to.X - from.X, to.Z - from.Z
 	return math.sqrt(dx * dx + dz * dz)
 end
 
-const function can_arrive(target: Target, arrival: number, background: boolean?): boolean
+local function can_arrive(target, arrival, background)
 	return arrival < target.ArriveTime and (not background or target.EndTime - arrival <= 1)
 end
 
-const function better_route(catches: number, finish: number, other_catches: number, other_finish: number): boolean
+local function better_route(catches, finish, other_catches, other_finish)
 	return catches > other_catches or (catches == other_catches and finish < other_finish)
 end
 
 return function(
-	context: Types.Context,
-	bucket: { [Vector3]: Types.ShowerData? },
-	field: string,
-	fall_dur: number,
-	range_sq: number,
-	check_range: boolean,
-	background: boolean?,
-	priority: number?
-): boolean
-	const range = math.sqrt(range_sq)
+	context,
+	bucket,
+	field,
+	fall_dur,
+	range_sq,
+	check_range,
+	background,
+	priority
+)
+	local range = math.sqrt(range_sq)
 
 	while not context.Cancelled and not context.Cancelled2 do
-		const start_pos = State.Root.Position
-		const walk_speed = State.Humanoid.WalkSpeed
+		local start_pos = State.Root.Position
+		local walk_speed = State.Humanoid.WalkSpeed
 
-		const now = os.clock()
-		const avoid = context.Avoid
-		const targets: { Target } = {}
+		local now = os.clock()
+		local avoid = context.Avoid
+		local targets = {}
 
 		for pos, data in bucket do
-			const arrive_time = math.min(data.Start + fall_dur, data.End)
+			local arrive_time = math.min(data.Start + fall_dur, data.End)
 			if arrive_time <= now or (check_range and not CheckRange(pos, context.Origin, context.Range)) then
 				continue
 			end
@@ -21440,40 +21588,40 @@ return function(
 			end
 		end
 
-		table.sort(targets, function(a: Target, b: Target)
+		table.sort(targets, function(a, b)
 			return a.EndTime < b.EndTime
 		end)
 
-		const total = #targets
+		local total = #targets
 		local best_catches, best_finish, best_arrival = 0, math.huge, math.huge
 
-		const catches_from = table.create(total, 1)
-		const finish_from = table.create(total, 0)
-		local best_pos: Vector3? = nil
+		local catches_from = table.create(total, 1)
+		local finish_from = table.create(total, 0)
+		local best_pos = nil
 
 		for i = total, 1, -1 do
-			const target = targets[i]
-			const pos = target.Pos
+			local target = targets[i]
+			local pos = target.Pos
 
 			local route_finish = target.EndTime
 			local route_catches = 1
 
 			if walk_speed > 0 then
 				for j = i + 1, total do
-					const next_stop = targets[j]
+					local next_stop = targets[j]
 					if next_stop.ArriveTime <= target.EndTime then
 						continue
 					end
 
-					const extended_catches = 1 + catches_from[j]
-					const extended_finish = finish_from[j]
+					local extended_catches = 1 + catches_from[j]
+					local extended_finish = finish_from[j]
 
 					if not better_route(extended_catches, extended_finish, route_catches, route_finish) then
 						continue
 					end
 
-					const dist = distance(pos, next_stop.Pos)
-					const arrive_time = target.EndTime + dist / walk_speed
+					local dist = distance(pos, next_stop.Pos)
+					local arrive_time = target.EndTime + dist / walk_speed
 
 					if
 						not can_arrive(next_stop, arrive_time, background)
@@ -21494,10 +21642,10 @@ return function(
 				continue
 			end
 
-			const tied = best_catches == route_catches and best_finish == route_finish
-			const dist = distance(start_pos, pos)
+			local tied = best_catches == route_catches and best_finish == route_finish
+			local dist = distance(start_pos, pos)
 
-			const arrive_time = if dist < range
+			local arrive_time = if dist < range
 				then now
 				elseif walk_speed > 0 then now + (dist - range + 0.1) / walk_speed
 				else math.huge
@@ -21534,14 +21682,14 @@ end
 end
 
 __ATLAS_MODS["@s/tasks/farm/get_field"] = function()
-const FindField = __ATLAS_REQUIRE("@s/movement/field").Find
+local FindField = __ATLAS_REQUIRE("@s/movement/field").Find
 
-return function<K, V>(pos: Vector3, data: { Field: string? }, bucket: { [K]: V? }, id: K): string?
+return function(pos, data, bucket, id)
 	if data.Field then
 		return data.Field
 	end
 
-	const field = FindField(pos)
+	local field = FindField(pos)
 
 	if not field then
 		if _G.dev then
@@ -21557,34 +21705,34 @@ end
 end
 
 __ATLAS_MODS["@s/tasks/farm/particles/21.petals"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Field
-const FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
+local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Field
+local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
 
-const CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
-const Hit = __ATLAS_REQUIRE("@s/utils/hit")
+local CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
+local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
 Manager.Add("petals", function(context)
-	const field_name = State.FieldName
-	const field = if field_name then Bucket[field_name] else nil
-	const bucket = if field then field.Petal else nil
+	local field_name = State.FieldName
+	local field = if field_name then Bucket[field_name] else nil
+	local bucket = if field then field.Petal else nil
 
 	if not bucket then
 		return false
 	end
 
-	const root = State.Root
-	const start_pos = root.Position
+	local root = State.Root
+	local start_pos = root.Position
 
 	local id
 	local nearest, nearestd
 
 	for pos in pairs(bucket) do
-		const dx = pos.X - start_pos.X
-		const dz = pos.Z - start_pos.Z
-		const distance = dx * dx + dz * dz
+		local dx = pos.X - start_pos.X
+		local dz = pos.Z - start_pos.Z
+		local distance = dx * dx + dz * dz
 
 		if
 			nearestd and distance >= nearestd
@@ -21605,15 +21753,15 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/particles/27.blooms"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Bloom
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Bloom
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 
-const GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
-const GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
-const Hit = __ATLAS_REQUIRE("@s/utils/hit")
+local GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
+local GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
+local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
 Manager.Add("blooms", function(context)
 	if not next(Bucket) then
@@ -21622,7 +21770,7 @@ Manager.Add("blooms", function(context)
 	end
 
 	-- stylua: ignore start
-	const field = State.FieldName
+	local field = State.FieldName
 	if not field then return false end
 	-- stylua: ignore end
 
@@ -21634,20 +21782,20 @@ Manager.Add("blooms", function(context)
 		return true
 	end
 
-	const root = State.Root
-	const start_pos = root.Position
+	local root = State.Root
+	local start_pos = root.Position
 	local nearest, nearestd
 
 	for i, data in Bucket do
-		const pos = data.Position
+		local pos = data.Position
 
 		if GetField(pos, data, Bucket, i) ~= field then
 			continue
 		end
 
-		const dx = pos.X - start_pos.X
-		const dz = pos.Z - start_pos.Z
-		const distance = dx * dx + dz * dz
+		local dx = pos.X - start_pos.X
+		local dz = pos.Z - start_pos.Z
+		local distance = dx * dx + dz * dz
 
 		if nearestd and distance >= nearestd or context.Avoid and Hit(context.Avoid, start_pos, pos) then
 			continue
@@ -21668,18 +21816,18 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/particles/29.bubbles"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Bubble
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Bubble
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 
-const FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
-const GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
+local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
+local GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
 
-const GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
-const CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
-const Hit = __ATLAS_REQUIRE("@s/utils/hit")
+local GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
+local CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
+local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
 Manager.Add("bubbles", function(context)
 	if not next(Bucket) then
@@ -21688,7 +21836,7 @@ Manager.Add("bubbles", function(context)
 	end
 
 	-- stylua: ignore start
-	const field = State.FieldName
+	local field = State.FieldName
 	if not field then return false end
 	-- stylua: ignore end
 
@@ -21699,22 +21847,22 @@ Manager.Add("bubbles", function(context)
 		return true
 	end
 
-	const root = State.Root
-	const start_pos = root.Position
+	local root = State.Root
+	local start_pos = root.Position
 
 	local id
 	local nearest, nearestd
 
 	for i, data in Bucket do
-		const pos = data.Position
+		local pos = data.Position
 
 		if GetField(pos, data, Bucket, i) ~= field then
 			continue
 		end
 
-		const dx = pos.X - start_pos.X
-		const dz = pos.Z - start_pos.Z
-		const distance = dx * dx + dz * dz
+		local dx = pos.X - start_pos.X
+		local dz = pos.Z - start_pos.Z
+		local distance = dx * dx + dz * dz
 
 		if
 			nearestd and distance >= nearestd
@@ -21735,20 +21883,20 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/particles/33.leaves"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Leaves
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Leaves
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 
-const FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
-const RunService = __ATLAS_REQUIRE("@s/services").RunService
+local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
+local RunService = __ATLAS_REQUIRE("@s/services").RunService
 
-const CheckOverlap = __ATLAS_REQUIRE("@s/tasks/farm/avoid/31.overlap")
-const CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
+local CheckOverlap = __ATLAS_REQUIRE("@s/tasks/farm/avoid/31.overlap")
+local CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
 
-const GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
-const Hit = __ATLAS_REQUIRE("@s/utils/hit")
+local GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
+local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
 Manager.Add("leaves", function(context)
 	if not next(Bucket) then
@@ -21757,26 +21905,26 @@ Manager.Add("leaves", function(context)
 	end
 
 	-- stylua: ignore start
-	const field = State.FieldName
+	local field = State.FieldName
 	if not field then return false end
 	-- stylua: ignore end
 
-	const root = State.Root
-	const start_pos = root.Position
+	local root = State.Root
+	local start_pos = root.Position
 
 	local id
 	local nearest, nearestd
 
 	for i, data in Bucket do
-		const pos = i.Position
+		local pos = i.Position
 
 		if GetField(pos, data, Bucket, i) ~= field then
 			continue
 		end
 
-		const dx = pos.X - start_pos.X
-		const dz = pos.Z - start_pos.Z
-		const distance = dx * dx + dz * dz
+		local dx = pos.X - start_pos.X
+		local dz = pos.Z - start_pos.Z
+		local distance = dx * dx + dz * dz
 
 		if
 			nearestd and distance >= nearestd
@@ -21811,26 +21959,26 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/plane/26.clouds"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Cloud
-const GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
-const CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
-const Hit = __ATLAS_REQUIRE("@s/utils/hit")
+local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Cloud
+local GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
+local CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
+local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
-const FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
-const GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
+local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
+local GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
 
-const function has_boost(): boolean
-	const now = os.time()
-	const started = GetBuffInfo("Cloud Boost")
+local function has_boost()
+	local now = os.time()
+	local started = GetBuffInfo("Cloud Boost")
 
 	if started and now - started < 3 then
 		return true
 	end
 
-	const start = GetBuffInfo("Cloud Boost+")
+	local start = GetBuffInfo("Cloud Boost+")
 	return start ~= nil and now - start < 3
 end
 
@@ -21841,26 +21989,26 @@ Manager.Add("clouds", function(context)
 	end
 
 	-- stylua: ignore start
-	const field = State.FieldName
+	local field = State.FieldName
 	if not field or has_boost() then return true end
 	-- stylua: ignore end
 
-	const root = State.Root
-	const start_pos = root.Position
+	local root = State.Root
+	local start_pos = root.Position
 
 	local id
 	local nearest, nearestd
 
 	for i, data in Bucket do
-		const pos = data.Plane.Position
+		local pos = data.Plane.Position
 
 		if GetField(pos, data, Bucket, i) ~= field then
 			continue
 		end
 
-		const dx = pos.X - start_pos.X
-		const dz = pos.Z - start_pos.Z
-		const distance = dx * dx + dz * dz
+		local dx = pos.X - start_pos.X
+		local dz = pos.Z - start_pos.Z
+		local distance = dx * dx + dz * dz
 
 		if
 			nearestd and distance >= nearestd
@@ -21881,15 +22029,15 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/plane/28.fuzzbombs"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
-const CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
-const Hit = __ATLAS_REQUIRE("@s/utils/hit")
+local GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
+local CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
+local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
-const Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Fuzzbomb
-const FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
+local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Fuzzbomb
+local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
 
 Manager.Add("fuzzbombs", function(context)
 	if not next(Bucket) then
@@ -21897,11 +22045,11 @@ Manager.Add("fuzzbombs", function(context)
 		return true
 	end
 
-	const root = State.Root
-	const start_pos = root.Position
+	local root = State.Root
+	local start_pos = root.Position
 
 	-- stylua: ignore start
-	const field = State.FieldName
+	local field = State.FieldName
 	if not field then return false end
 	-- stylua: ignore end
 
@@ -21909,15 +22057,15 @@ Manager.Add("fuzzbombs", function(context)
 	local nearest, nearestd
 
 	for i, data in Bucket do
-		const pos = data.Plane.Position
+		local pos = data.Plane.Position
 
 		if GetField(pos, data, Bucket, i) ~= field then
 			continue
 		end
 
-		const dx = pos.X - start_pos.X
-		const dz = pos.Z - start_pos.Z
-		const distance = dx * dx + dz * dz
+		local dx = pos.X - start_pos.X
+		local dz = pos.Z - start_pos.Z
+		local distance = dx * dx + dz * dz
 
 		if
 			nearestd and distance >= nearestd
@@ -21938,54 +22086,54 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/red/13.xflame"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const Items = __ATLAS_REQUIRE("@s/listeners/state").Items
-const Bucket = Items.Flame
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Bucket = Items.Flame
 
-const GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
-const CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
-const Hit = __ATLAS_REQUIRE("@s/utils/hit")
+local GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
+local CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
+local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
-const GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
-const FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
+local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
 
-const RANGE = 15
-const RANGE_SQ = RANGE * RANGE
+local RANGE = 15
+local RANGE_SQ = RANGE * RANGE
 
 Manager.Add("xflame", function(context)
-	const field = State.FieldName
-	const field_pos = State.FieldPosition
-	const field_size = State.FieldSize
+	local field = State.FieldName
+	local field_pos = State.FieldPosition
+	local field_size = State.FieldSize
 
 	if not field or not field_pos or not field_size then
 		return false
 	end
 
-	const _, scorching = GetBuffInfo("Scorching Star Aura")
+	local _, scorching = GetBuffInfo("Scorching Star Aura")
 	if not scorching or StateConfig.scorching_score ~= 0 and scorching > StateConfig.scorching_score then
 		return true
 	end
 
 	-- Maintain precision if <20s left
-	const started, combo = GetBuffInfo("Precision")
-	const maintain = started and StateConfig.precise and combo == 10 and os.time() - started > 40
+	local started, combo = GetBuffInfo("Precision")
+	local maintain = started and StateConfig.precise and combo == 10 and os.time() - started > 40
 
 	if maintain then
 		-- Farm Precise Targets
 		if Manager.EnabledTasks.precise then
-			const bucket = Items.Precise
-			const collected = Items.PreciseCollected
+			local bucket = Items.Precise
+			local collected = Items.PreciseCollected
 
 			if not next(bucket) then
 				Manager.EnabledTasks.preciseavoid = nil
 				Manager.EnabledTasks.precisemaintain = nil
 				Manager.EnabledTasks.precise = nil
 			else
-				const speed = State.Humanoid.WalkSpeed
-				const start_pos = State.Root.Position
+				local speed = State.Humanoid.WalkSpeed
+				local start_pos = State.Root.Position
 
 				local id
 				local nearest, nearestd
@@ -21995,10 +22143,10 @@ Manager.Add("xflame", function(context)
 						continue
 					end
 
-					const pos = instance.Position
-					const dx = pos.X - start_pos.X
-					const dz = pos.Z - start_pos.Z
-					const distance = dx * dx + dz * dz
+					local pos = instance.Position
+					local dx = pos.X - start_pos.X
+					local dz = pos.Z - start_pos.Z
+					local distance = dx * dx + dz * dz
 
 					if instance.End - os.clock() - 0.5 < distance / (speed * speed) then
 						continue
@@ -22021,26 +22169,26 @@ Manager.Add("xflame", function(context)
 		end
 
 		-- Farm Target Practice Tokens
-		const bucket = Items.Field[field]
+		local bucket = Items.Field[field]
 		if not bucket then
 			return false
 		end
 
-		const bucket_buff = bucket.BuffToken
-		const start_pos = State.Root.Position
+		local bucket_buff = bucket.BuffToken
+		local start_pos = State.Root.Position
 
 		local id
 		local nearest, nearestd
 
 		for i, data in bucket_buff do
-			const pos = data.Pos
+			local pos = data.Pos
 			if data.Name ~= "Precision" or not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
 				continue
 			end
 
-			const dx = pos.X - start_pos.X
-			const dz = pos.Z - start_pos.Z
-			const distance = dx * dx + dz * dz
+			local dx = pos.X - start_pos.X
+			local dz = pos.Z - start_pos.Z
+			local distance = dx * dx + dz * dz
 
 			if nearestd and distance >= nearestd or context.Avoid and Hit(context.Avoid, start_pos, pos) then
 				continue
@@ -22056,7 +22204,7 @@ Manager.Add("xflame", function(context)
 		end
 	end
 
-	const allowed = {}
+	local allowed = {}
 
 	for pos, data in Bucket do
 		-- stylua: ignore
@@ -22069,11 +22217,11 @@ Manager.Add("xflame", function(context)
 		allowed[pos] = true
 	end
 
-	const start_pos = State.Root.Position
-	const start_pos_y = start_pos.Y
+	local start_pos = State.Root.Position
+	local start_pos_y = start_pos.Y
 
-	const half_x = field_size.X * 0.5
-	const half_z = field_size.Z * 0.5
+	local half_x = field_size.X * 0.5
+	local half_z = field_size.Z * 0.5
 
 	local best_count = 0
 	local best_pos, best_dist
@@ -22084,9 +22232,9 @@ Manager.Add("xflame", function(context)
 			local dist = 0
 
 			for pos in allowed do
-				const dx = pos.X - x
-				const dz = pos.Z - z
-				const distance = dx * dx + dz * dz
+				local dx = pos.X - x
+				local dz = pos.Z - z
+				local distance = dx * dx + dz * dz
 
 				if distance <= RANGE_SQ then
 					count += 1
@@ -22111,28 +22259,28 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/red/14.xflamelineup"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const Items = __ATLAS_REQUIRE("@s/listeners/state").Items
-const Bucket = Items.Precise
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Bucket = Items.Precise
 
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
-const Hit = __ATLAS_REQUIRE("@s/utils/hit")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
-const FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
-const WaitWhile = __ATLAS_REQUIRE("@s/services").WaitWhile
+local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
+local WaitWhile = __ATLAS_REQUIRE("@s/services").WaitWhile
 
 Manager.Add("xflamelineup", function(context)
-	const field = State.FieldName
-	const field_pos = State.FieldPosition
+	local field = State.FieldName
+	local field_pos = State.FieldPosition
 
 	if not field or not field_pos then
 		return false
 	end
 
-	const xflame = Items.XFlame
-	const scorching = Items.Scorching
+	local xflame = Items.XFlame
+	local scorching = Items.Scorching
 
 	-- stylua: ignore
 	if
@@ -22142,7 +22290,7 @@ Manager.Add("xflamelineup", function(context)
 		return true
 	end
 
-	const range = if xflame >= 22 then 30 else 40
+	local range = if xflame >= 22 then 30 else 40
 	context.Range = range
 
 	context.Origin = field_pos
@@ -22160,8 +22308,8 @@ Manager.Add("xflamelineup", function(context)
 	end
 
 	-- Farm nearest target crosshair to the center for token link
-	const speed = State.Humanoid.WalkSpeed
-	const start_pos = State.Root.Position
+	local speed = State.Humanoid.WalkSpeed
+	local start_pos = State.Root.Position
 
 	local id
 	local nearest, nearestd
@@ -22171,10 +22319,10 @@ Manager.Add("xflamelineup", function(context)
 			continue
 		end
 
-		const pos = instance.Position
-		const dx = pos.X - field_pos.X
-		const dz = pos.Z - field_pos.Z
-		const distance = dx * dx + dz * dz
+		local pos = instance.Position
+		local dx = pos.X - field_pos.X
+		local dz = pos.Z - field_pos.Z
+		local distance = dx * dx + dz * dz
 
 		if instance.End - os.clock() - 0.5 < distance / (speed * speed) then
 			continue
@@ -22207,24 +22355,24 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/red/15.preciseavoid"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
-const GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
 
-const Items = __ATLAS_REQUIRE("@s/listeners/state").Items
-const Collected = Items.PreciseCollected
-const Group = Items.PreciseGroup
-const Bucket = Items.Precise
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Collected = Items.PreciseCollected
+local Group = Items.PreciseGroup
+local Bucket = Items.Precise
 
-const CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
-const Hit = __ATLAS_REQUIRE("@s/utils/hit")
+local CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
+local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const CoreStats = Services.LocalPlayer.CoreStats
-const Capacity = CoreStats.Capacity
-const Pollen = CoreStats.Pollen
+local Services = __ATLAS_REQUIRE("@s/services")
+local CoreStats = Services.LocalPlayer.CoreStats
+local Capacity = CoreStats.Capacity
+local Pollen = CoreStats.Pollen
 
 Manager.Add("preciseavoid", function(context)
 	if not next(Bucket) then
@@ -22235,18 +22383,18 @@ Manager.Add("preciseavoid", function(context)
 	end
 
 	-- stylua: ignore start
-	const field = State.FieldName
+	local field = State.FieldName
 	if not field then return false end
 	-- stylua: ignore end
 
-	const convert = StateConfig.convert_precise_stand
+	local convert = StateConfig.convert_precise_stand
 		and Pollen.Value / Capacity.Value * 100 >= StateConfig.convert_precise_stand_at
 
 	if not StateConfig.precise and not convert then
 		return true
 	end
 
-	const started, combo = GetBuffInfo("Precision")
+	local started, combo = GetBuffInfo("Precision")
 
 	-- Collect all 3 targets during scorching
 	local scorching_collect_all = if StateConfig.scorching then GetBuffInfo("Scorching Star Aura") else nil
@@ -22264,14 +22412,14 @@ Manager.Add("preciseavoid", function(context)
 	end
 
 	-- Collect mark if not scorching and combo 10 and <30s since precision started
-	const collectmark = started
+	local collectmark = started
 		and not scorching_collect_all
 		and StateConfig.precise_mark
 		and combo == 10
 		and os.time() - started < 30
 
-	const speed = State.Humanoid.WalkSpeed
-	const start_pos = State.Root.Position
+	local speed = State.Humanoid.WalkSpeed
+	local start_pos = State.Root.Position
 
 	local id, nearest_action
 	local nearest, nearestd
@@ -22285,12 +22433,12 @@ Manager.Add("preciseavoid", function(context)
 		if collectmark then
 			action = nil
 			local group_amount = 0
-			const group = Group[i]
+			local group = Group[i]
 
 			for instance2, group2 in Group do
 				if group == group2 then
 					group_amount += 1
-					const target = Bucket[instance2]
+					local target = Bucket[instance2]
 
 					if target and not target.Mark and target.Touched then
 						action = "Collect"
@@ -22302,7 +22450,7 @@ Manager.Add("preciseavoid", function(context)
 				if group_amount == 3 and instance.Mark then
 					action = "Purple"
 				else
-					const avoid = context.Avoid or {}
+					local avoid = context.Avoid or {}
 					context.Avoid = avoid
 
 					avoid[instance.Position] = 8
@@ -22311,10 +22459,10 @@ Manager.Add("preciseavoid", function(context)
 		end
 
 		if action then
-			const pos = instance.Position
-			const dx = pos.X - start_pos.X
-			const dz = pos.Z - start_pos.Z
-			const distance = dx * dx + dz * dz
+			local pos = instance.Position
+			local dx = pos.X - start_pos.X
+			local dz = pos.Z - start_pos.Z
+			local distance = dx * dx + dz * dz
 
 			if instance.End - os.clock() - 0.5 < distance / (speed * speed) then
 				continue
@@ -22349,16 +22497,16 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/red/16.precisemaintain"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
-const GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
+local GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
 
 Manager.Add("precisemaintain", function(context)
 	if not context.Precise then
 		return true
 	end
 
-	const started, combo = GetBuffInfo("Precision")
+	local started, combo = GetBuffInfo("Precision")
 	if started and combo and combo >= 10 and os.time() - started <= 40 then
 		return true
 	end
@@ -22376,31 +22524,31 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/red/18.precise"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
-const FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
-const Hit = __ATLAS_REQUIRE("@s/utils/hit")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
+local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
-const Items = __ATLAS_REQUIRE("@s/listeners/state").Items
-const Bucket = Items.Precise
-const Collected = Items.PreciseCollected
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Bucket = Items.Precise
+local Collected = Items.PreciseCollected
 
-const GetMesh = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_cache")
-const GetPath = __ATLAS_REQUIRE("@s/movement/pathfinding").GetPath
-const GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
+local GetMesh = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_cache")
+local GetPath = __ATLAS_REQUIRE("@s/movement/pathfinding").GetPath
+local GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const RunService = Services.RunService
-const WaitWhile = Services.WaitWhile
+local Services = __ATLAS_REQUIRE("@s/services")
+local RunService = Services.RunService
+local WaitWhile = Services.WaitWhile
 
-const CoreStats = Services.LocalPlayer.CoreStats
-const Capacity = CoreStats.Capacity
-const Pollen = CoreStats.Pollen
+local CoreStats = Services.LocalPlayer.CoreStats
+local Capacity = CoreStats.Capacity
+local Pollen = CoreStats.Pollen
 
 Manager.Add("precise", function(context)
-	const data = context.Precise
+	local data = context.Precise
 	if not data then
 		return true
 	end
@@ -22412,20 +22560,20 @@ Manager.Add("precise", function(context)
 	local nearest = data.Pos
 
 	if data.Action == "Purple" then
-		const field_pos = State.FieldPosition
-		const field_size = State.FieldSize
+		local field_pos = State.FieldPosition
+		local field_size = State.FieldSize
 
 		if not field_pos or not field_size then
 			return true
 		end
 
-		const mesh = GetMesh(field_pos, field_size, context.Avoid)
-		const waypoints = GetPath(State.Root.Position, nearest, nil, mesh.Waypoints, mesh.Connections)
+		local mesh = GetMesh(field_pos, field_size, context.Avoid)
+		local waypoints = GetPath(State.Root.Position, nearest, nil, mesh.Waypoints, mesh.Connections)
 
 		if context.Cancelled or context.Cancelled2 then
 			return false
 		elseif not waypoints then
-			const console = assert(State.Console)
+			local console = assert(State.Console)
 			console.Warn("No path to precise found")
 
 			Collected[id] = true
@@ -22444,7 +22592,7 @@ Manager.Add("precise", function(context)
 
 			if convert or StateConfig.convert_precise_stand and not GetBuffInfo("Scorching Star Aura") then
 				context.Priority = Manager.Priorities.preciseavoid
-				const end_time = os.clock() + 4
+				local end_time = os.clock() + 4
 
 				while not context.Cancelled and not context.Cancelled2 and Bucket[id] and os.clock() < end_time do
 					RunService.Heartbeat:Wait()
@@ -22455,13 +22603,13 @@ Manager.Add("precise", function(context)
 		end
 	elseif convert then
 		-- stylua: ignore start
-		const field = State.FieldName
+		local field = State.FieldName
 		if not field then return false end
 		-- stylua: ignore end
 
-		const root = State.Root
-		const speed = State.Humanoid.WalkSpeed
-		const end_time = os.clock() + 4
+		local root = State.Root
+		local speed = State.Humanoid.WalkSpeed
+		local end_time = os.clock() + 4
 
 		while nearest and os.clock() < end_time and RunService.Heartbeat:Wait() do
 			if not FarmParticle(nearest, 6, Bucket, id, nil, true) then
@@ -22480,9 +22628,9 @@ Manager.Add("precise", function(context)
 					and not Collected[i]
 					and not (context.Avoid and Hit(context.Avoid, root.Position, instance.Position))
 				then
-					const dx = instance.Position.X - root.Position.X
-					const dz = instance.Position.Z - root.Position.Z
-					const distance = dx * dx + dz * dz
+					local dx = instance.Position.X - root.Position.X
+					local dz = instance.Position.Z - root.Position.Z
+					local distance = dx * dx + dz * dz
 
 					if instance.End - os.clock() - 0.5 < distance / (speed * speed) then
 						continue
@@ -22520,21 +22668,21 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/red/30.flames"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Flame
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Flame
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 
-const GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
-const CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
-const Hit = __ATLAS_REQUIRE("@s/utils/hit")
+local GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
+local CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
+local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
-const GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
-const FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
+local GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
+local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
 
-const RANGE = 15
-const RANGE_SQ = RANGE * RANGE
+local RANGE = 15
+local RANGE_SQ = RANGE * RANGE
 
 Manager.Add("flames", function(context)
 	if not next(Bucket) then
@@ -22542,15 +22690,15 @@ Manager.Add("flames", function(context)
 		return true
 	end
 
-	const field = State.FieldName
-	const field_pos = State.FieldPosition
-	const field_size = State.FieldSize
+	local field = State.FieldName
+	local field_pos = State.FieldPosition
+	local field_size = State.FieldSize
 
 	if not field or not field_pos or not field_size then
 		return false
 	end
 
-	const flame = if StateConfig.flames then GetBuffInfo("Flame Heat") else nil
+	local flame = if StateConfig.flames then GetBuffInfo("Flame Heat") else nil
 	local _, scorching
 
 	if StateConfig.scorching then
@@ -22564,7 +22712,7 @@ Manager.Add("flames", function(context)
 		return true
 	end
 
-	const allowed = {}
+	local allowed = {}
 
 	for pos, data in Bucket do
 		-- stylua: ignore
@@ -22577,11 +22725,11 @@ Manager.Add("flames", function(context)
 		allowed[pos] = true
 	end
 
-	const start_pos = State.Root.Position
-	const start_pos_y = start_pos.Y
+	local start_pos = State.Root.Position
+	local start_pos_y = start_pos.Y
 
-	const half_x = field_size.X * 0.5
-	const half_z = field_size.Z * 0.5
+	local half_x = field_size.X * 0.5
+	local half_z = field_size.Z * 0.5
 
 	local best_count = 0
 	local best_pos, best_dist
@@ -22592,9 +22740,9 @@ Manager.Add("flames", function(context)
 			local dist = 0
 
 			for pos in allowed do
-				const dx = pos.X - x
-				const dz = pos.Z - z
-				const distance = dx * dx + dz * dz
+				local dx = pos.X - x
+				local dz = pos.Z - z
+				local distance = dx * dx + dz * dz
 
 				if distance <= RANGE_SQ then
 					count += 1
@@ -22625,26 +22773,26 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/tokens/24.tokenlink"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Field
-const FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
+local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Field
+local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
 
-const CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
-const Hit = __ATLAS_REQUIRE("@s/utils/hit")
+local CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
+local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
 Manager.Add("tokenlink", function(context)
-	const field_name = State.FieldName
-	const field = if field_name then Bucket[field_name] else nil
-	const bucket = if field then field.TokenLink else nil
+	local field_name = State.FieldName
+	local field = if field_name then Bucket[field_name] else nil
+	local bucket = if field then field.TokenLink else nil
 
 	if not bucket then
 		return false
 	end
 
-	const root = State.Root
-	const start_pos = root.Position
+	local root = State.Root
+	local start_pos = root.Position
 
 	local id, nearest
 	local nearestd
@@ -22654,9 +22802,9 @@ Manager.Add("tokenlink", function(context)
 			continue
 		end
 
-		const dx = pos.X - start_pos.X
-		const dz = pos.Z - start_pos.Z
-		const distance = dx * dx + dz * dz
+		local dx = pos.X - start_pos.X
+		local dz = pos.Z - start_pos.Z
+		local distance = dx * dx + dz * dz
 
 		if
 			nearestd and distance >= nearestd
@@ -22679,39 +22827,39 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/tokens/25.prioritytoken"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
-const CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
-const Hit = __ATLAS_REQUIRE("@s/utils/hit")
+local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
+local CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
+local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
-const Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Field
-const GetBuffTile = __ATLAS_REQUIRE("@s/remotes").GetBuffTile
+local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Field
+local GetBuffTile = __ATLAS_REQUIRE("@s/remotes").GetBuffTile
 
-Manager.Add("prioritytoken", function(context, loot: boolean?)
-	const field = State.FieldName
-	const bucket = if field then Bucket[field] else nil
+Manager.Add("prioritytoken", function(context, loot)
+	local field = State.FieldName
+	local bucket = if field then Bucket[field] else nil
 
 	if not bucket then
 		return false
 	end
 
-	const root = State.Root
-	const start_pos = root.Position
+	local root = State.Root
+	local start_pos = root.Position
 
 	local id_bucket
 	local id, nearest, nearestd
 
-	const bucket_loot = bucket.PriorityTokenLoot
+	local bucket_loot = bucket.PriorityTokenLoot
 	for i, pos in bucket_loot do
 		if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
 			continue
 		end
 
-		const dx = pos.X - start_pos.X
-		const dz = pos.Z - start_pos.Z
-		const distance = dx * dx + dz * dz
+		local dx = pos.X - start_pos.X
+		local dz = pos.Z - start_pos.Z
+		local distance = dx * dx + dz * dz
 
 		if
 			nearestd and distance >= nearestd
@@ -22728,15 +22876,15 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 	end
 
 	if not loot then
-		const bucket_token = bucket.PriorityToken
+		local bucket_token = bucket.PriorityToken
 		for i, pos in bucket_token do
 			if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
 				continue
 			end
 
-			const dx = pos.X - start_pos.X
-			const dz = pos.Z - start_pos.Z
-			const distance = dx * dx + dz * dz
+			local dx = pos.X - start_pos.X
+			local dz = pos.Z - start_pos.Z
+			local distance = dx * dx + dz * dz
 
 			if
 				nearestd and distance >= nearestd
@@ -22752,24 +22900,24 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 			nearestd = distance
 		end
 
-		const bucket_buff = bucket.BuffToken
+		local bucket_buff = bucket.BuffToken
 		local nearest_time
 
 		for i, data in bucket_buff do
-			const pos = data.Pos
+			local pos = data.Pos
 			if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
 				continue
 			end
 
-			const dx = pos.X - start_pos.X
-			const dz = pos.Z - start_pos.Z
-			const distance = dx * dx + dz * dz
+			local dx = pos.X - start_pos.X
+			local dz = pos.Z - start_pos.Z
+			local distance = dx * dx + dz * dz
 
 			if nearestd and distance >= nearestd then
 				continue
 			end
 
-			const tile = GetBuffTile(data.Name)
+			local tile = GetBuffTile(data.Name)
 			local time_left = if tile then (tile.TimerDur - (os.time() - tile.TimerStart)) else 0
 			local time_left_p = if tile then (time_left / tile.TimerDur) else 0
 
@@ -22798,38 +22946,38 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/tokens/32.token"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Types = __ATLAS_REQUIRE("@s/types")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Field
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Field
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 
-const CheckOverlap = __ATLAS_REQUIRE("@s/tasks/farm/avoid/31.overlap")
-const CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
+local CheckOverlap = __ATLAS_REQUIRE("@s/tasks/farm/avoid/31.overlap")
+local CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
 
-const FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
-const Hit = __ATLAS_REQUIRE("@s/utils/hit")
+local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
+local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
-const function get_token(
-	context: Types.Context,
-	field: Types.FieldBucket,
-	nearestd: number?,
-	start_pos: Vector3
-): (Types.TokenBucket?, number?, Vector3?, number?)
-	local id_bucket: Types.TokenBucket?
+local function get_token(
+	context,
+	field,
+	nearestd,
+	start_pos
+)
+	local id_bucket
 	local id, nearest
 
 	if context.Loot2 or not context.Loot and StateConfig.honey_tokens then
-		const bucket = field.TreatToken
+		local bucket = field.TreatToken
 		for i, pos in bucket do
 			if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
 				continue
 			end
 
-			const dx = pos.X - start_pos.X
-			const dz = pos.Z - start_pos.Z
-			const distance = dx * dx + dz * dz
+			local dx = pos.X - start_pos.X
+			local dz = pos.Z - start_pos.Z
+			local distance = dx * dx + dz * dz
 
 			if
 				nearestd and distance >= nearestd
@@ -22853,16 +23001,16 @@ const function get_token(
 		end
 	end
 
-	const bucket_buff = field.BuffToken
+	local bucket_buff = field.BuffToken
 	for i, data in bucket_buff do
-		const pos = data.Pos
+		local pos = data.Pos
 		if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
 			continue
 		end
 
-		const dx = pos.X - start_pos.X
-		const dz = pos.Z - start_pos.Z
-		const distance = dx * dx + dz * dz
+		local dx = pos.X - start_pos.X
+		local dz = pos.Z - start_pos.Z
+		local distance = dx * dx + dz * dz
 
 		if
 			nearestd and distance >= nearestd
@@ -22880,15 +23028,15 @@ const function get_token(
 		end
 	end
 
-	const bucket_token = field.Token
+	local bucket_token = field.Token
 	for i, pos in bucket_token do
 		if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
 			continue
 		end
 
-		const dx = pos.X - start_pos.X
-		const dz = pos.Z - start_pos.Z
-		const distance = dx * dx + dz * dz
+		local dx = pos.X - start_pos.X
+		local dz = pos.Z - start_pos.Z
+		local distance = dx * dx + dz * dz
 
 		if
 			nearestd and distance >= nearestd
@@ -22913,9 +23061,9 @@ const function get_token(
 					continue
 				end
 
-				const dx = pos.X - start_pos.X
-				const dz = pos.Z - start_pos.Z
-				const distance = dx * dx + dz * dz
+				local dx = pos.X - start_pos.X
+				local dz = pos.Z - start_pos.Z
+				local distance = dx * dx + dz * dz
 
 				if
 					nearestd and distance >= nearestd
@@ -22937,23 +23085,23 @@ const function get_token(
 end
 
 Manager.Add("token", function(context)
-	const root = State.Root
-	const start_pos = root.Position
+	local root = State.Root
+	local start_pos = root.Position
 
 	local id_bucket
 	local id, nearest, nearestd
 
 	if context.IgnoreField then
 		for _, field in Bucket do
-			const id_bucket2, id2, nearest2, nearestd2 = get_token(context, field, nearestd, start_pos)
+			local id_bucket2, id2, nearest2, nearestd2 = get_token(context, field, nearestd, start_pos)
 
 			if nearest2 then
 				id_bucket, id, nearest, nearestd = id_bucket2, id2, nearest2, nearestd2
 			end
 		end
 	else
-		const field_name = State.FieldName
-		const field = if field_name then Bucket[field_name] else nil
+		local field_name = State.FieldName
+		local field = if field_name then Bucket[field_name] else nil
 
 		if not field then
 			return false
@@ -22970,43 +23118,43 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/main/13.sprouts"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
+local Types = __ATLAS_REQUIRE("@s/types")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
 
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 
-const State = __ATLAS_REQUIRE("@s/state")
-const Context = State.Context
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
 
-const Items = __ATLAS_REQUIRE("@s/listeners/state").Items
-const Sprouts = Items.Sprout
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Sprouts = Items.Sprout
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const Lighting = Services.Lighting
-const RunService = Services.RunService
-const Player = Services.LocalPlayer
-const WaitWhile = Services.WaitWhile
+local Services = __ATLAS_REQUIRE("@s/services")
+local Lighting = Services.Lighting
+local RunService = Services.RunService
+local Player = Services.LocalPlayer
+local WaitWhile = Services.WaitWhile
 
-const Remotes = __ATLAS_REQUIRE("@s/remotes")
-const IsMobReady = Remotes.IsMobReady
-const Cache = Remotes.Cache
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local IsMobReady = Remotes.IsMobReady
+local Cache = Remotes.Cache
 
-const Field = __ATLAS_REQUIRE("@s/movement/field")
-const FindField = Field.Find
-const SetField = Field.Set
+local Field = __ATLAS_REQUIRE("@s/movement/field")
+local FindField = Field.Find
+local SetField = Field.Set
 
-const Movement = __ATLAS_REQUIRE("@s/movement")
-const Pathfind = __ATLAS_REQUIRE("@s/movement/pathfinding").Pathfind
+local Movement = __ATLAS_REQUIRE("@s/movement")
+local Pathfind = __ATLAS_REQUIRE("@s/movement/pathfinding").Pathfind
 
-const Farm = __ATLAS_REQUIRE("@s/tasks").Farm
-const Config = __ATLAS_REQUIRE("@s/core/config")
+local Farm = __ATLAS_REQUIRE("@s/tasks").Farm
+local Config = __ATLAS_REQUIRE("@s/core/config")
 
 local plant_amount_left = 0
-local current_sprout: Instance?
-local current_data: Types.Sprout?
+local current_sprout
+local current_data
 
-const function update_amount_label()
-	const update = Config.GetUpdateEvent("sprouts_left")
+local function update_amount_label()
+	local update = Config.GetUpdateEvent("sprouts_left")
 	if update then
 		update(`Amount Left: {plant_amount_left}`)
 	end
@@ -23019,7 +23167,7 @@ Config.OnChange("sprouts_amount", function(value)
 	end
 end)
 
-const function get_sprout_amount()
+local function get_sprout_amount()
 	local amount = 0
 	for _ in Sprouts do
 		amount += 1
@@ -23027,7 +23175,7 @@ const function get_sprout_amount()
 	return amount
 end
 
-const function sprout_in_field(field: string): boolean
+local function sprout_in_field(field)
 	for _, data in Sprouts do
 		if data.Field == field then
 			return true
@@ -23036,7 +23184,7 @@ const function sprout_in_field(field: string): boolean
 	return false
 end
 
-const function farm_sprout(instance: Instance, data: Types.Sprout, planted_by_me: boolean?): boolean
+local function farm_sprout(instance, data, planted_by_me)
 	SetField(data.Field, true)
 
 	while not Context.Cancelled and instance.Parent and RunService.Heartbeat:Wait() do
@@ -23053,7 +23201,7 @@ const function farm_sprout(instance: Instance, data: Types.Sprout, planted_by_me
 	local start = os.clock()
 	local last_farmed, planted
 
-	const options: Types.Context = {
+	local options = {
 		Loot = true,
 	}
 
@@ -23082,7 +23230,7 @@ const function farm_sprout(instance: Instance, data: Types.Sprout, planted_by_me
 					current_sprout = i
 					current_data = data_new
 
-					const console = assert(State.Console)
+					local console = assert(State.Console)
 					console.Status(nil, "Farming", data_new.RarityName, "Sprout in", data_new.Field)
 					return farm_sprout(i, data_new, true)
 				end
@@ -23099,9 +23247,9 @@ const function farm_sprout(instance: Instance, data: Types.Sprout, planted_by_me
 			and (not StateConfig.sprouts_plant_day and not StateConfig.sprouts_plant_night or StateConfig.sprouts_plant_night and (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5) or StateConfig.sprouts_plant_day and Lighting.ClockTime < 19 and Lighting.ClockTime > 5)
 			and not sprout_in_field(data.Field)
 		then
-			const cache = Cache()
-			const last = cache.PlayerActiveTimes["Magic Bean"]
-			const amount = cache.Eggs.MagicBean
+			local cache = Cache()
+			local last = cache.PlayerActiveTimes["Magic Bean"]
+			local amount = cache.Eggs.MagicBean
 
 			if amount and amount > 0 and (not last or os.time() - last > 5) then
 				plant_amount_left -= 1
@@ -23112,7 +23260,7 @@ const function farm_sprout(instance: Instance, data: Types.Sprout, planted_by_me
 					Name = "Magic Bean",
 				})
 
-				const console = assert(State.Console)
+				local console = assert(State.Console)
 				console.Log("Planting sprout in", data.Field)
 
 				start = os.clock()
@@ -23126,13 +23274,13 @@ const function farm_sprout(instance: Instance, data: Types.Sprout, planted_by_me
 	return true
 end
 
-const function plant_sprout(): boolean
-	const data = Cache()
-	const magic_beans = data.Eggs.MagicBean
+local function plant_sprout()
+	local data = Cache()
+	local magic_beans = data.Eggs.MagicBean
 	local amount = get_sprout_amount()
 
 	if magic_beans and magic_beans > 0 then
-		const console = assert(State.Console)
+		local console = assert(State.Console)
 		console.Status(nil, "Planting sprout in", StateConfig.field)
 		SetField(StateConfig.field)
 
@@ -23146,7 +23294,7 @@ const function plant_sprout(): boolean
 			end
 		end
 
-		const last = data.PlayerActiveTimes["Magic Bean"]
+		local last = data.PlayerActiveTimes["Magic Bean"]
 		if last and os.time() - last < 5 then
 			WaitWhile(function()
 				return not Context.Cancelled and get_sprout_amount() <= amount
@@ -23196,15 +23344,15 @@ Manager.Add("sprouts", function(context)
 		Items.SproutCurrentRarity = nil
 	end
 
-	const old = current_sprout ~= nil
+	local old = current_sprout ~= nil
 	if not old then
 		local id
 		local nearest, nearestd
-		const start_pos = State.Root.Position
+		local start_pos = State.Root.Position
 
 		for i, data in Sprouts do
-			const field = data.Field
-			const rarity = data.Rarity
+			local field = data.Field
+			local rarity = data.Rarity
 
 			if
 				(field == StateConfig.field or not StateConfig.sprouts_rarity_bl[data.RarityName])
@@ -23215,10 +23363,10 @@ Manager.Add("sprouts", function(context)
 					or field == "Mountain Top Field" and Items.Mondo
 				)
 			then
-				const pos = data.Pos
-				const dx = pos.X - start_pos.X
-				const dz = pos.Z - start_pos.Z
-				const distance = dx * dx + dz * dz
+				local pos = data.Pos
+				local dx = pos.X - start_pos.X
+				local dz = pos.Z - start_pos.Z
+				local distance = dx * dx + dz * dz
 
 				if not nearest or not nearestd or rarity > nearest.Rarity or distance < nearestd then
 					id = i
@@ -23235,8 +23383,8 @@ Manager.Add("sprouts", function(context)
 		end
 	end
 
-	const sprout = current_sprout
-	const data = current_data
+	local sprout = current_sprout
+	local data = current_data
 
 	if not sprout or not data then
 		if
@@ -23259,7 +23407,7 @@ Manager.Add("sprouts", function(context)
 
 	if old then
 		--todo webhook.stats["Total Sprouts"] += 1
-		const console = assert(State.Console)
+		local console = assert(State.Console)
 		console.Status(nil, "Farming", data.RarityName, "Sprout in", data.Field)
 	end
 
@@ -23269,16 +23417,16 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/main/15.passives"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
-const Items = __ATLAS_REQUIRE("@s/listeners/state").Items
-const GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
 
 Manager.Add("interrupt", function(context)
-	const farming_field = State.FarmingField
-	const root = State.Root
+	local farming_field = State.FarmingField
+	local root = State.Root
 
 	if not farming_field or (root.Position - farming_field.Position).Magnitude > 200 then
 		return true
@@ -23299,31 +23447,31 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/main/2.menus"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
-const StateQuests = __ATLAS_REQUIRE("@s/features/quests").State
-const Field = __ATLAS_REQUIRE("@s/movement/field")
+local Types = __ATLAS_REQUIRE("@s/types")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local StateQuests = __ATLAS_REQUIRE("@s/features/quests").State
+local Field = __ATLAS_REQUIRE("@s/movement/field")
 
-const State = __ATLAS_REQUIRE("@s/state")
-const Context = State.Context
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const RunService = Services.RunService
-const Player = Services.LocalPlayer
+local Services = __ATLAS_REQUIRE("@s/services")
+local RunService = Services.RunService
+local Player = Services.LocalPlayer
 
-const MemoryMatch = __ATLAS_REQUIRE("@s/features/memory_match")
-const MinigameLayer = Player.PlayerGui.ScreenGui.MinigameLayer
+local MemoryMatch = __ATLAS_REQUIRE("@s/features/memory_match")
+local MinigameLayer = Player.PlayerGui.ScreenGui.MinigameLayer
 
-const Dialog = Player.PlayerGui.ScreenGui.NPC
-const Options = Dialog.OptionFrame
+local Dialog = Player.PlayerGui.ScreenGui.NPC
+local Options = Dialog.OptionFrame
 
-const SecureCall = __ATLAS_REQUIRE("@s/remotes/secure_call")
-const Mask = Player.PlayerGui.Camera.Controllers.NPC
+local SecureCall = __ATLAS_REQUIRE("@s/remotes/secure_call")
+local Mask = Player.PlayerGui.Camera.Controllers.NPC
 
-const function DoDialog(): boolean
+local function DoDialog()
 	--const start = os.clock()
-	const rbc = false --todo rbc:  quests.rbc and os.clock() - quests.rbc < 0.1
+	local rbc = false --todo rbc:  quests.rbc and os.clock() - quests.rbc < 0.1
 	local cancel = not rbc
 	local first = rbc
 
@@ -23359,7 +23507,7 @@ const function DoDialog(): boolean
 			end
 
 			if not first or not found_cancel then
-				const new_option = if Options.Option3.Visible
+				local new_option = if Options.Option3.Visible
 					then Options.Option3
 					elseif Options.Option2.Visible then Options.Option2
 					else nil
@@ -23369,17 +23517,17 @@ const function DoDialog(): boolean
 				end
 			end
 
-			const conns = getconnections(option.MouseButton1Click)
+			local conns = getconnections(option.MouseButton1Click)
 			for _, conn in conns do
-				const fn = conn.Function
+				local fn = conn.Function
 				if fn then
 					SecureCall(fn, Mask)
 				end
 			end
 		else
-			const conns = getconnections(Dialog.ButtonOverlay.MouseButton1Click)
+			local conns = getconnections(Dialog.ButtonOverlay.MouseButton1Click)
 			for _, conn in conns do
-				const fn = conn.Function
+				local fn = conn.Function
 				if fn then
 					SecureCall(fn, Mask)
 				end
@@ -23410,7 +23558,7 @@ Manager.Add("menus", function(context)
 		--todo StateQuests.Current = nil
 		--StateQuests.LastCheck = 0
 
-		const ok = DoDialog()
+		local ok = DoDialog()
 		task.wait(0.25)
 
 		if not ok then
@@ -23424,9 +23572,9 @@ Manager.Add("menus", function(context)
 				continue
 			end
 
-			const grids = match_game:FindFirstChild("GuiGrid")
-			const chances = match_game:FindFirstChild("ChancesFrame")
-			const chances_label = if chances then chances:FindFirstChild("CountLabel") else nil
+			local grids = match_game:FindFirstChild("GuiGrid")
+			local chances = match_game:FindFirstChild("ChancesFrame")
+			local chances_label = if chances then chances:FindFirstChild("CountLabel") else nil
 
 			if
 				grids
@@ -23458,28 +23606,29 @@ return {
 end
 
 __ATLAS_MODS["@s/tasks/main/25.toys"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const State = __ATLAS_REQUIRE("@s/state")
-const Context = State.Context
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
 
-const Remotes = __ATLAS_REQUIRE("@s/remotes")
-const Move = __ATLAS_REQUIRE("@s/movement").Move
-const DoMemoryMatch = __ATLAS_REQUIRE("@s/features/memory_match")
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local Player = __ATLAS_REQUIRE("@s/services").LocalPlayer
+local Move = __ATLAS_REQUIRE("@s/movement").Move
+local DoMemoryMatch = __ATLAS_REQUIRE("@s/features/memory_match")
 
-type ToyEntry = {
-	read ConfigKey: string,
-	read ToyName: string,
-	read Cooldown: number, -- seconds
-	read MemoryMatch: boolean?,
-	read RequiresCannon: boolean?,
-}
 
-const TOY_LIST: { ToyEntry } = {
+
+
+
+
+
+
+
+local TOY_LIST = {
 	-- Miscellaneous
 	{ ConfigKey = "wealth_clock", ToyName = "Wealth Clock", Cooldown = 3600 },
 	{ ConfigKey = "honeystorm", ToyName = "Honeystorm", Cooldown = 14400 },
-	{ ConfigKey = "sprout_summoner", ToyName = "Free Sprout Summoner", Cooldown = 57600 },
+	{ ConfigKey = "sprout_summoner", ToyName = "Sprout Summoner", Cooldown = 57600 },
 	{ ConfigKey = "meteor", ToyName = "Mythic Meteor Shower", Cooldown = 79200, RequiresCannon = true },
 
 	-- Field Boosters
@@ -23515,15 +23664,15 @@ const TOY_LIST: { ToyEntry } = {
 	{ ConfigKey = "memorymatch_winter", ToyName = "Winter Memory Match", Cooldown = 14400, MemoryMatch = true },
 }
 
-const function is_booster_allowed(toy_name: string): boolean
-	const allowed = StateConfig["boosters_allowed"]
+local function is_booster_allowed(toy_name)
+	local allowed = StateConfig["boosters_allowed"]
 	if type(allowed) ~= "table" or not next(allowed) then
 		return true
 	end
 	return allowed[toy_name] == true
 end
 
-const function is_toy_ready(toy: ToyEntry, toy_times: { [string]: number }, now: number): boolean
+local function is_toy_ready(toy, toy_times, now)
 	if StateConfig[toy.ConfigKey] ~= true then
 		return false
 	end
@@ -23534,20 +23683,26 @@ const function is_toy_ready(toy: ToyEntry, toy_times: { [string]: number }, now:
 		return false
 	end
 
-	const last = toy_times[toy.ToyName]
+	local last = toy_times[toy.ToyName]
 	if type(last) == "number" and (now - last) < toy.Cooldown then
 		return false
 	end
 
-	const toys_folder = workspace:FindFirstChild("Toys")
-	const obj = if toys_folder then toys_folder:FindFirstChild(toy.ToyName) else nil
+	local toys_folder = workspace:FindFirstChild("Toys")
+	local obj = if toys_folder then toys_folder:FindFirstChild(toy.ToyName) else nil
 	if not obj then
 		return false
 	end
 
-	const ok, text = pcall(Remotes.Button, "Toys", true, toy.ToyName)
-	if ok and type(text) == "string" then
-		const lower = text:lower()
+	local ok, text, color, disabled = pcall(Remotes.Button, "Toys", true, Player, obj)
+	if not ok then
+		return false
+	end
+	if color == "Red" or disabled == true then
+		return false
+	end
+	if type(text) == "string" then
+		local lower = text:lower()
 		if lower:find("cooldown", 1, true) or lower:find("wait", 1, true) or lower:find("requires", 1, true) then
 			return false
 		end
@@ -23562,14 +23717,14 @@ Manager.Add("toys", function(_context)
 		return true
 	end
 
-	const ok, cache = pcall(Remotes.Cache)
+	local ok, cache = pcall(Remotes.Cache)
 	if not ok or type(cache) ~= "table" or type(cache.ToyTimes) ~= "table" then
 		return true
 	end
 
-	const now = workspace:GetServerTimeNow()
-	const toy_times = cache.ToyTimes
-	const toys_folder = workspace:FindFirstChild("Toys")
+	local now = workspace:GetServerTimeNow()
+	local toy_times = cache.ToyTimes
+	local toys_folder = workspace:FindFirstChild("Toys")
 	if not toys_folder then
 		return true
 	end
@@ -23583,8 +23738,8 @@ Manager.Add("toys", function(_context)
 			continue
 		end
 
-		const obj = toys_folder:FindFirstChild(toy.ToyName)
-		const platform = if obj then obj:FindFirstChild("Platform") else nil
+		local obj = toys_folder:FindFirstChild(toy.ToyName)
+		local platform = if obj then obj:FindFirstChild("Platform") else nil
 		if not platform or not platform:IsA("BasePart") then
 			continue
 		end
@@ -23602,7 +23757,7 @@ Manager.Add("toys", function(_context)
 		end
 
 		task.wait(0.25)
-		pcall(Remotes.Button, "Toys", false, toy.ToyName)
+		pcall(Remotes.Button, "Toys", false, Player, obj)
 		task.wait(0.5)
 
 		if toy.MemoryMatch then
@@ -23618,36 +23773,36 @@ return true
 end
 
 __ATLAS_MODS["@s/tasks/main/30.follow"] = function()
-const State = __ATLAS_REQUIRE("@s/state")
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
-const Field = __ATLAS_REQUIRE("@s/movement/field")
+local State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Field = __ATLAS_REQUIRE("@s/movement/field")
 
-const StateFollow: {
-	Field: string?,
-	Following: boolean?,
-	Followed: boolean?,
-} = {}
+local StateFollow
+
+
+
+ = {}
 
 Manager.Add("follow", function(context)
 	if not StateFollow.Field or not StateFollow.Following then
-		const player = workspace:FindFirstChild(StateConfig.follow)
-		const root = if player then player:FindFirstChild("HumanoidRootPart") else nil
-		const field = if root and root:IsA("BasePart") then Field.Find(root.Position) else nil
+		local player = workspace:FindFirstChild(StateConfig.follow)
+		local root = if player then player:FindFirstChild("HumanoidRootPart") else nil
+		local field = if root and root:IsA("BasePart") then Field.Find(root.Position) else nil
 
 		if field and field ~= StateFollow.Field and not StateConfig.follow_fields_bl[field] then
 			StateFollow.Field = field
 		end
 	end
 
-	const field = StateFollow.Field
+	local field = StateFollow.Field
 	if field then
 		if not StateConfig.follow_sprinkler_only or State.SprinklersField ~= field then
 			if field ~= State.FieldName then
 				Field.Set(field, true)
 			end
 
-			const console = assert(State.Console)
+			local console = assert(State.Console)
 			console.Status(true, "Following player in", field)
 
 			return "farm"
@@ -23663,19 +23818,19 @@ return StateFollow
 end
 
 __ATLAS_MODS["@s/tasks/main/39.setfield"] = function()
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
-const Field = __ATLAS_REQUIRE("@s/movement/field")
-const State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Field = __ATLAS_REQUIRE("@s/movement/field")
+local State = __ATLAS_REQUIRE("@s/state")
 
 Manager.Add("setfield", function()
-	const field = StateConfig.field
+	local field = StateConfig.field
 
 	if field ~= State.FieldName then
 		Field.Set(field, true, true)
 	end
 
-	const console = assert(State.Console)
+	local console = assert(State.Console)
 	console.Status(true, `Farming {field}`)
 	return "farm"
 end)
@@ -23740,36 +23895,36 @@ return true
 end
 
 __ATLAS_MODS["@s/tasks/tabs/1.home"] = function()
-const Player = __ATLAS_REQUIRE("@s/services").LocalPlayer
-const Tasks = __ATLAS_REQUIRE("@s/core/tasks")
+local Player = __ATLAS_REQUIRE("@s/services").LocalPlayer
+local Tasks = __ATLAS_REQUIRE("@s/core/tasks")
 
-const Config = __ATLAS_REQUIRE("@s/core/config")
-const GetUpdateEvent = Config.GetUpdateEvent
-const OnChange = Config.OnChange
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local GetUpdateEvent = Config.GetUpdateEvent
+local OnChange = Config.OnChange
 
-const format = __ATLAS_REQUIRE("@s/utils/format")
-const FormatNum = format.FormatNum
-const FormatTime = format.FormatTime
+local format = __ATLAS_REQUIRE("@s/utils/format")
+local FormatNum = format.FormatNum
+local FormatTime = format.FormatTime
 
-const uptime = GetUpdateEvent("uptime")
-const server_uptime = GetUpdateEvent("server_uptime")
-const session_honey = GetUpdateEvent("session_honey")
-const honey_per_hour = GetUpdateEvent("honey_per_hour")
+local uptime = GetUpdateEvent("uptime")
+local server_uptime = GetUpdateEvent("server_uptime")
+local session_honey = GetUpdateEvent("session_honey")
+local honey_per_hour = GetUpdateEvent("honey_per_hour")
 
 if not uptime or not server_uptime or not session_honey or not honey_per_hour then
 	return false
 end
 
-const honey = Player.CoreStats.Honey
-const server_time = workspace.ServerTime
+local honey = Player.CoreStats.Honey
+local server_time = workspace.ServerTime
 
 local honey_start = honey.Value
 local start = os.clock()
 
 Tasks.Add("home", function()
 	while true do
-		const elapsed = os.clock() - start
-		const gained = honey.Value - honey_start
+		local elapsed = os.clock() - start
+		local gained = honey.Value - honey_start
 
 		uptime(`Uptime: {FormatTime(elapsed)}`)
 		server_uptime(`Server Uptime: {FormatTime(server_time.Value)}`)
@@ -23788,29 +23943,29 @@ return true
 end
 
 __ATLAS_MODS["@s/tasks/tabs/10.config"] = function()
-const UpdateConfigLabels = __ATLAS_REQUIRE("@s/ui_config_actions/10.config")
+local UpdateConfigLabels = __ATLAS_REQUIRE("@s/ui_config_actions/10.config")
 UpdateConfigLabels()
 return true
 end
 
 __ATLAS_MODS["@s/tasks/tabs/2.farming"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Tasks = __ATLAS_REQUIRE("@s/core/tasks")
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
+local Types = __ATLAS_REQUIRE("@s/types")
+local Tasks = __ATLAS_REQUIRE("@s/core/tasks")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
 
-const Config = __ATLAS_REQUIRE("@s/core/config")
-const StateConfig = Config.State
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local StateConfig = Config.State
 
-const State = __ATLAS_REQUIRE("@s/state")
-const Context = State.Context
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
 
-const Remotes = __ATLAS_REQUIRE("@s/remotes")
-const SecureCall = Remotes.SecureCall
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local SecureCall = Remotes.SecureCall
 
-const LocalCollect = Remotes.LocalCollect
-const ClickManager = Remotes.ClickManager
+local LocalCollect = Remotes.LocalCollect
+local ClickManager = Remotes.ClickManager
 
-const function autofarm(value: Types.ConfigValue?)
+local function autofarm(value)
 	Context.Cancelled = true
 
 	if type(value) == "boolean" then
@@ -23826,7 +23981,7 @@ const function autofarm(value: Types.ConfigValue?)
 				end
 
 				SecureCall(LocalCollect.Run, ClickManager)
-				const t = SecureCall(LocalCollect.GetCollectorCooldown, ClickManager)
+				local t = SecureCall(LocalCollect.GetCollectorCooldown, ClickManager)
 				task.wait(t)
 			end
 		end)
@@ -23842,13 +23997,13 @@ return true
 end
 
 __ATLAS_MODS["@s/tasks/tabs/3.combat"] = function()
-const Tasks = __ATLAS_REQUIRE("@s/core/tasks")
-const Config = __ATLAS_REQUIRE("@s/core/config")
-const GetUpdateEvent = Config.GetUpdateEvent
-const Remotes = __ATLAS_REQUIRE("@s/remotes")
-const FormatTime = __ATLAS_REQUIRE("@s/utils/format").FormatTime
+local Tasks = __ATLAS_REQUIRE("@s/core/tasks")
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local GetUpdateEvent = Config.GetUpdateEvent
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local FormatTime = __ATLAS_REQUIRE("@s/utils/format").FormatTime
 
-const BOSSES = {
+local BOSSES = {
 	{ Id = "boss_commando", Label = "Commando Chick", Spawner = "Commando Chick" },
 	{ Id = "boss_crab", Label = "Coconut Crab", Spawner = "CoconutCrab" },
 	{ Id = "boss_tunnel", Label = "Tunnel Bear", Spawner = "TunnelBear" },
@@ -23856,9 +24011,9 @@ const BOSSES = {
 	{ Id = "boss_snail", Label = "Stump Snail", Spawner = "StumpSnail" },
 }
 
-const updaters = {}
+local updaters = {}
 for _, boss in BOSSES do
-	const fn = GetUpdateEvent(boss.Id)
+	local fn = GetUpdateEvent(boss.Id)
 	if fn then
 		table.insert(updaters, {
 			Label = boss.Label,
@@ -23875,7 +24030,7 @@ end
 Tasks.Add("combat_timers", function()
 	while true do
 		for _, entry in updaters do
-			const remaining = Remotes.GetMobCooldown(entry.Spawner)
+			local remaining = Remotes.GetMobCooldown(entry.Spawner)
 			if remaining == nil then
 				entry.Update(`{entry.Label}: ?`)
 			elseif remaining <= 0 then
@@ -23909,12 +24064,12 @@ return __ATLAS_REQUIRE("@s/ui_config_actions/library")
 end
 
 __ATLAS_MODS["@s/ui_config_actions/1.home"] = function()
-const OnChange = __ATLAS_REQUIRE("@s/core/config").OnChange
-const State = __ATLAS_REQUIRE("@s/state")
+local OnChange = __ATLAS_REQUIRE("@s/core/config").OnChange
+local State = __ATLAS_REQUIRE("@s/state")
 
 OnChange("discord_copy", function()
-	const notify = assert(State.Notify)
-	const ok, err = pcall(setclipboard, "discord.gg/KevBAZ3SE9")
+	local notify = assert(State.Notify)
+	local ok, err = pcall(setclipboard, "discord.gg/KevBAZ3SE9")
 	if ok then
 		notify("Discord", "Copied the invite! (discord.gg/KevBAZ3SE9)", { Type = "success" })
 	else
@@ -23926,20 +24081,20 @@ return nil
 end
 
 __ATLAS_MODS["@s/ui_config_actions/10.config"] = function()
-const State = __ATLAS_REQUIRE("@s/state")
-const Config = __ATLAS_REQUIRE("@s/core/config")
-const GetUpdateEvent = Config.GetUpdateEvent
-const OnChange = Config.OnChange
+local State = __ATLAS_REQUIRE("@s/state")
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local GetUpdateEvent = Config.GetUpdateEvent
+local OnChange = Config.OnChange
 
-const Autoload = __ATLAS_REQUIRE("@s/utils/autoload")
-const Utils = __ATLAS_REQUIRE("@s/utils/config")
+local Autoload = __ATLAS_REQUIRE("@s/utils/autoload")
+local Utils = __ATLAS_REQUIRE("@s/utils/config")
 
-const function update_config_labels()
+local function update_config_labels()
 	Config.Set("config_select", State.SelectedConfig, true)
 	Config.Set("profile_select", State.SelectedProfile.Username, true)
 
-	const loaded = GetUpdateEvent("config_loaded")
-	const profile_current = GetUpdateEvent("profile_current")
+	local loaded = GetUpdateEvent("config_loaded")
+	local profile_current = GetUpdateEvent("profile_current")
 
 	if loaded and profile_current then
 		loaded(`Loaded config: {State.ActiveConfig}`)
@@ -23947,31 +24102,31 @@ const function update_config_labels()
 	end
 end
 
-type Options = {
-	SkipRefresh: boolean?,
-	Message: (string | (() -> string))?,
-	CloseDropdown: ("config_select" | "profile_select")?,
-}
 
-const function handle_action_result(title: string, ok: boolean, err: string?, options: Options?)
-	const notify = assert(State.Notify)
+
+
+
+
+
+local function handle_action_result(title, ok, err, options)
+	local notify = assert(State.Notify)
 	if not ok then
 		notify("Error", err or "Config action failed", { Type = "error" })
 		return
 	end
 
 	if options then
-		const dropdown_id = options.CloseDropdown
+		local dropdown_id = options.CloseDropdown
 		if dropdown_id then
-			const event = Config.Events[dropdown_id]
-			const close = if event then event.DropdownClose else nil
+			local event = Config.Events[dropdown_id]
+			local close = if event then event.DropdownClose else nil
 
 			if close then
 				close()
 			end
 		end
 
-		const message = options.Message
+		local message = options.Message
 		if message then
 			notify(title, if type(message) == "string" then message else message(), {
 				Type = "success",
@@ -23984,22 +24139,22 @@ const function handle_action_result(title: string, ok: boolean, err: string?, op
 	end
 end
 
-const function register_action(id: string, title: string, action: () -> (boolean, string?), options: Options?)
+local function register_action(id, title, action, options)
 	OnChange(id, function()
-		const ok, err = action()
+		local ok, err = action()
 		handle_action_result(title, ok, err, options)
 	end)
 end
 
-const function register_input_action(
-	id: string,
-	title: string,
-	action: (value: string) -> (boolean, string?),
-	options: Options?
+local function register_input_action(
+	id,
+	title,
+	action,
+	options
 )
 	OnChange(id, function(value)
 		if type(value) == "string" then
-			const ok, err = action(value)
+			local ok, err = action(value)
 			handle_action_result(title, ok, err, options)
 		end
 	end)
@@ -24043,8 +24198,8 @@ register_input_action("config_rename", "Config Renamed", function(value)
 end, { CloseDropdown = "config_select" })
 
 register_action("config_export", "Config Exported", function()
-	const exported = Config.Export(false)
-	const ok, err = pcall(setclipboard, exported)
+	local exported = Config.Export(false)
+	local ok, err = pcall(setclipboard, exported)
 	if not ok then
 		return false, `Clipboard unavailable: {err}`
 	end
@@ -24073,25 +24228,25 @@ return update_config_labels
 end
 
 __ATLAS_MODS["@s/ui_config_actions/2.farming"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
+local Types = __ATLAS_REQUIRE("@s/types")
 
-const Config = __ATLAS_REQUIRE("@s/core/config")
-const OnChange = Config.OnChange
-const StateConfig = Config.State
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local OnChange = Config.OnChange
+local StateConfig = Config.State
 
-const State = __ATLAS_REQUIRE("@s/state")
-const Context = State.Context
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
 
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const EnabledTasks = Manager.EnabledTasks
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local EnabledTasks = Manager.EnabledTasks
 
-const FaceToggle = __ATLAS_REQUIRE("@s/features/face")
-const BalloonsToggle = __ATLAS_REQUIRE("@s/listeners/events/balloons")
-const BloomsToggle = __ATLAS_REQUIRE("@s/listeners/functions/blooms")
+local FaceToggle = __ATLAS_REQUIRE("@s/features/face")
+local BalloonsToggle = __ATLAS_REQUIRE("@s/listeners/events/balloons")
+local BloomsToggle = __ATLAS_REQUIRE("@s/listeners/functions/blooms")
 
 do -- Features
-	OnChange("field", function(value: Types.ConfigValue?)
-		const t1 = State.Task1
+	OnChange("field", function(value)
+		local t1 = State.Task1
 
 		if value and t1 and t1.Name == "setfield" then
 			Context.Cancelled = true
@@ -24099,7 +24254,7 @@ do -- Features
 	end)
 
 	do -- Face
-		const balloons = function(value: Types.ConfigValue?)
+		local balloons = function(value)
 			BalloonsToggle(value)
 			FaceToggle(value)
 		end
@@ -24112,7 +24267,7 @@ do -- Features
 			OnChange(name, FaceToggle)
 		end
 
-		OnChange("face_blooms", function(value: Types.ConfigValue?)
+		OnChange("face_blooms", function(value)
 			BloomsToggle(value)
 			FaceToggle(value)
 		end)
@@ -24120,7 +24275,7 @@ do -- Features
 end
 
 do -- Tokens
-	const simple_tasks = {
+	local simple_tasks = {
 		"fuzzbombs",
 		"combo",
 		"coconuts",
@@ -24128,14 +24283,14 @@ do -- Tokens
 	}
 
 	for _, name in simple_tasks do
-		OnChange(name, function(value: Types.ConfigValue?)
+		OnChange(name, function(value)
 			if not value then
 				EnabledTasks[name] = nil
 			end
 		end)
 	end
 
-	const bubbles = function(value: Types.ConfigValue?)
+	local bubbles = function(value)
 		if not StateConfig.bubbles and not StateConfig.pop_star then
 			EnabledTasks.bubbles = nil
 		end
@@ -24149,11 +24304,11 @@ return true
 end
 
 __ATLAS_MODS["@s/ui_config_actions/3.combat"] = function()
-const Config = __ATLAS_REQUIRE("@s/core/config")
-const OnChange = Config.OnChange
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const EnabledTasks = Manager.EnabledTasks
-const Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local OnChange = Config.OnChange
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local EnabledTasks = Manager.EnabledTasks
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 
 OnChange("avoid_mobs", function(value)
 	if not value then
@@ -24189,25 +24344,25 @@ return true
 end
 
 __ATLAS_MODS["@s/ui_config_actions/6.toys"] = function()
-const Config = __ATLAS_REQUIRE("@s/core/config")
-const OnChange = Config.OnChange
-const StateConfig = Config.State
-const GetUpdateEvent = Config.GetUpdateEvent
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local OnChange = Config.OnChange
+local StateConfig = Config.State
+local GetUpdateEvent = Config.GetUpdateEvent
 
-const State = __ATLAS_REQUIRE("@s/state")
-const Manager = __ATLAS_REQUIRE("@s/core/manager")
-const Remotes = __ATLAS_REQUIRE("@s/remotes")
-const Player = __ATLAS_REQUIRE("@s/services").LocalPlayer
-const Format = __ATLAS_REQUIRE("@s/utils/format")
-const FormatNum = Format.FormatNum
-const FormatTime = Format.FormatTime
+local State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local Player = __ATLAS_REQUIRE("@s/services").LocalPlayer
+local Format = __ATLAS_REQUIRE("@s/utils/format")
+local FormatNum = Format.FormatNum
+local FormatTime = Format.FormatTime
 
-const GINGERBREAD_COOLDOWN = 7200 -- 2 hours per gingerbread bear
-const STAR_AMULET_SINGLE_COST = 10_000_000_000
-const STAR_AMULET_DOUBLE_COST = 500_000_000_000
+local GINGERBREAD_COOLDOWN = 7200 -- 2 hours per gingerbread bear
+local STAR_AMULET_SINGLE_COST = 10_000_000_000
+local STAR_AMULET_DOUBLE_COST = 500_000_000_000
 
 -- Cumulative bond required to reach each bee level (levels 2..25, approx BSS table)
-const LEVEL_BOND: { [number]: number } = {
+local LEVEL_BOND = {
 	[2] = 10,
 	[3] = 40,
 	[4] = 200,
@@ -24241,37 +24396,37 @@ OnChange("toys_enabled", function(value)
 end)
 
 OnChange("check_gingerbread_house", function()
-	const notify = assert(State.Notify)
-	const ok, cache = pcall(Remotes.Cache)
+	local notify = assert(State.Notify)
+	local ok, cache = pcall(Remotes.Cache)
 	if not ok or type(cache) ~= "table" or type(cache.ToyTimes) ~= "table" then
 		notify("Gingerbread House", "Unable to read toy cooldown cache", { Type = "error" })
 		return
 	end
 
-	const last = cache.ToyTimes["Gingerbread House"]
+	local last = cache.ToyTimes["Gingerbread House"]
 	if type(last) ~= "number" then
 		notify("Gingerbread House", "No Gingerbread House timestamp recorded yet", { Type = "info" })
 		return
 	end
 
-	const elapsed = math.max(0, workspace:GetServerTimeNow() - last)
-	const ready_bears = math.floor(elapsed / GINGERBREAD_COOLDOWN)
-	const next_in = GINGERBREAD_COOLDOWN - (elapsed % GINGERBREAD_COOLDOWN)
+	local elapsed = math.max(0, workspace:GetServerTimeNow() - last)
+	local ready_bears = math.floor(elapsed / GINGERBREAD_COOLDOWN)
+	local next_in = GINGERBREAD_COOLDOWN - (elapsed % GINGERBREAD_COOLDOWN)
 	notify("Gingerbread House", `Ready: {ready_bears} bear(s) | Next in {FormatTime(next_in)}`, { Type = "success" })
 end)
 
 OnChange("windshrine_check_favour", function()
-	const notify = assert(State.Notify)
-	const ok, cache = pcall(Remotes.Cache)
+	local notify = assert(State.Notify)
+	local ok, cache = pcall(Remotes.Cache)
 	if not ok or type(cache) ~= "table" then
 		notify("Wind Shrine", "Unable to read Wind Shrine cache", { Type = "error" })
 		return
 	end
 
-	const shrine = (cache :: any).WindShrine
-	const favor = if type(shrine) == "table" then (shrine.Favor or shrine.Favour) else (cache :: any).WindShrineFavor
+	local shrine = (cache).WindShrine
+	local favor = if type(shrine) == "table" then (shrine.Favor or shrine.Favour) else (cache).WindShrineFavor
 	if type(favor) ~= "number" then
-		notify("Wind Shrine", "Favor value not present in client cache", { Type = "warning" })
+		notify("Wind Shrine", "BSS keeps Wind Shrine favor server-side (not exposed in client cache)", { Type = "info" })
 		return
 	end
 
@@ -24279,40 +24434,40 @@ OnChange("windshrine_check_favour", function()
 end)
 
 OnChange("star_amulet_refresh", function()
-	const update = GetUpdateEvent("star_amulet_rolls")
-	const ok, honey = pcall(function()
+	local update = GetUpdateEvent("star_amulet_rolls")
+	local ok, honey = pcall(function()
 		return Player.CoreStats.Honey.Value
 	end)
 	if not ok or type(honey) ~= "number" then
 		return
 	end
 
-	const cost = if StateConfig.star_amulet_double then STAR_AMULET_DOUBLE_COST else STAR_AMULET_SINGLE_COST
-	const rolls = math.floor(honey / cost)
+	local cost = if StateConfig.star_amulet_double then STAR_AMULET_DOUBLE_COST else STAR_AMULET_SINGLE_COST
+	local rolls = math.floor(honey / cost)
 	if update then
 		update(`Available Rolls: {FormatNum(rolls)}`)
 	end
 end)
 
 OnChange("hive_refresh_honey", function()
-	const update = GetUpdateEvent("hive_honey_needed")
-	const ok, cache = pcall(Remotes.Cache)
-	if not ok or type(cache) ~= "table" or type((cache :: any).Honeycomb) ~= "table" then
+	local update = GetUpdateEvent("hive_honey_needed")
+	local ok, cache = pcall(Remotes.Cache)
+	if not ok or type(cache) ~= "table" or type((cache).Honeycomb) ~= "table" then
 		return
 	end
 
-	const target_lvl = if type(StateConfig.hive_target_lvl) == "number"
+	local target_lvl = if type(StateConfig.hive_target_lvl) == "number"
 		then math.clamp(math.floor(StateConfig.hive_target_lvl), 2, 25)
 		else 10
 
 	local total_bond_needed = 0
-	for _, row in (cache :: any).Honeycomb do
+	for _, row in (cache).Honeycomb do
 		if type(row) ~= "table" then
 			continue
 		end
 		for _, cell in row do
 			if type(cell) == "table" and type(cell.Lvl) == "number" and cell.Lvl < target_lvl then
-				const cur_bond = if type(cell.Bond) == "number" then cell.Bond else 0
+				local cur_bond = if type(cell.Bond) == "number" then cell.Bond else 0
 				local needed = 0
 				for lvl = cell.Lvl + 1, target_lvl do
 					needed += LEVEL_BOND[lvl] or 0
@@ -24323,7 +24478,7 @@ OnChange("hive_refresh_honey", function()
 	end
 
 	-- 1 Treat = 10 Bond = 10,000 Honey -> 1,000 Honey per Bond (before Bond From Treats bonus)
-	const honey_needed = total_bond_needed * 1000
+	local honey_needed = total_bond_needed * 1000
 	if update then
 		update(`Honey Needed: {FormatNum(honey_needed)}`)
 	end
@@ -24341,14 +24496,14 @@ return true
 end
 
 __ATLAS_MODS["@s/ui_config_actions/8.webhook"] = function()
-const Config = __ATLAS_REQUIRE("@s/core/config")
-const OnChange = Config.OnChange
-const StateConfig = Config.State
-const State = __ATLAS_REQUIRE("@s/state")
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local OnChange = Config.OnChange
+local StateConfig = Config.State
+local State = __ATLAS_REQUIRE("@s/state")
 
-const Integrations = __ATLAS_REQUIRE("@s/integrations")
-const IsValidDiscordWebhook = Integrations.IsValidDiscordWebhook
-const Webhook = __ATLAS_REQUIRE("@s/integrations/webhook")
+local Integrations = __ATLAS_REQUIRE("@s/integrations")
+local IsValidDiscordWebhook = Integrations.IsValidDiscordWebhook
+local Webhook = __ATLAS_REQUIRE("@s/integrations/webhook")
 
 OnChange("webhook", function(value)
 	if type(value) == "boolean" then
@@ -24364,7 +24519,7 @@ end)
 
 OnChange("webhook_url", function(value)
 	if type(value) == "string" and value ~= "" and not IsValidDiscordWebhook(value) then
-		const notify = State.Notify
+		local notify = State.Notify
 		if notify then
 			notify("Webhook", "Invalid Discord webhook URL format", { Type = "error" })
 		end
@@ -24373,7 +24528,7 @@ end)
 
 OnChange("webhook_graph_url", function(value)
 	if type(value) == "string" and value ~= "" and not IsValidDiscordWebhook(value) then
-		const notify = State.Notify
+		local notify = State.Notify
 		if notify then
 			notify("Graph Webhook", "Invalid Discord webhook URL format", { Type = "error" })
 		end
@@ -24381,8 +24536,8 @@ OnChange("webhook_graph_url", function(value)
 end)
 
 OnChange("webhook_test", function()
-	const notify = assert(State.Notify)
-	const ok, err = Webhook.SendTest()
+	local notify = assert(State.Notify)
+	local ok, err = Webhook.SendTest()
 	if ok then
 		notify("Webhook", "Sent test webhook message", { Type = "success" })
 	else
@@ -24391,7 +24546,7 @@ OnChange("webhook_test", function()
 end)
 
 OnChange("webhook_graph_test", function()
-	const notify = assert(State.Notify)
+	local notify = assert(State.Notify)
 	if not IsValidDiscordWebhook(StateConfig.webhook_graph_url) then
 		notify("Graph Webhook", "Set a valid Discord webhook URL first", { Type = "error" })
 		return
@@ -24404,9 +24559,9 @@ OnChange("webhook_graph_test", function()
 end)
 
 OnChange("dashboard_copy", function()
-	const notify = assert(State.Notify)
-	const url = Integrations.GetUrl("", "dashboard")
-	const ok, err = pcall(setclipboard, url)
+	local notify = assert(State.Notify)
+	local url = Integrations.GetUrl("", "dashboard")
+	local ok, err = pcall(setclipboard, url)
 	if ok then
 		notify("Dashboard", `Copied dashboard link to clipboard ({url})`, { Type = "success" })
 	else
@@ -24418,27 +24573,27 @@ return true
 end
 
 __ATLAS_MODS["@s/ui_config_actions/9.settings"] = function()
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
-const Config = __ATLAS_REQUIRE("@s/core/config")
-const OnChange = Config.OnChange
-const Services = __ATLAS_REQUIRE("@s/services")
-const RunService = Services.RunService
-const Players = Services.Players
-const Player = Services.LocalPlayer
-const Listeners = __ATLAS_REQUIRE("@s/core/listeners")
-const Websocket = __ATLAS_REQUIRE("@s/integrations/websocket")
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local OnChange = Config.OnChange
+local Services = __ATLAS_REQUIRE("@s/services")
+local RunService = Services.RunService
+local Players = Services.Players
+local Player = Services.LocalPlayer
+local Listeners = __ATLAS_REQUIRE("@s/core/listeners")
+local Websocket = __ATLAS_REQUIRE("@s/integrations/websocket")
 
-const function apply_color(value: Config.ConfigValue?)
+local function apply_color(value)
 	if type(value) ~= "string" then
 		return
 	end
-	const ok, color = pcall(Color3.fromHex, value)
+	local ok, color = pcall(Color3.fromHex, value)
 	if ok then
 		Utils.SetMainColor(color)
 	end
 end
 
-const function apply_3d_rendering(value: Config.ConfigValue?)
+local function apply_3d_rendering(value)
 	if type(value) == "boolean" then
 		pcall(function()
 			RunService:Set3dRenderingEnabled(not value)
@@ -24446,23 +24601,23 @@ const function apply_3d_rendering(value: Config.ConfigValue?)
 	end
 end
 
-const function apply_bss_ui(value: Config.ConfigValue?)
+local function apply_bss_ui(value)
 	if type(value) ~= "boolean" then
 		return
 	end
 	pcall(function()
-		const gui = Player.PlayerGui:FindFirstChild("ScreenGui")
+		local gui = Player.PlayerGui:FindFirstChild("ScreenGui")
 		if gui and gui:IsA("ScreenGui") then
 			gui.Enabled = not value
 		end
 	end)
 end
 
-const saved_transparencies: { [BasePart]: number? } = setmetatable({}, { __mode = "k" }) :: any
-const saved_flower_transparencies: { [BasePart]: number? } = setmetatable({}, { __mode = "k" }) :: any
-const saved_decal_transparencies: { [Instance]: number? } = setmetatable({}, { __mode = "k" }) :: any
+local saved_transparencies = setmetatable({}, { __mode = "k" })
+local saved_flower_transparencies = setmetatable({}, { __mode = "k" })
+local saved_decal_transparencies = setmetatable({}, { __mode = "k" })
 
-const function set_character_hidden(char: Model?, hidden: boolean)
+local function set_character_hidden(char, hidden)
 	if not char then
 		return
 	end
@@ -24474,7 +24629,7 @@ const function set_character_hidden(char: Model?, hidden: boolean)
 				end
 				desc.LocalTransparencyModifier = 1
 			elseif saved_transparencies[desc] ~= nil then
-				desc.LocalTransparencyModifier = saved_transparencies[desc] :: number
+				desc.LocalTransparencyModifier = saved_transparencies[desc]
 				saved_transparencies[desc] = nil
 			else
 				desc.LocalTransparencyModifier = 0
@@ -24483,7 +24638,7 @@ const function set_character_hidden(char: Model?, hidden: boolean)
 	end
 end
 
-const function apply_hide_other_players(value: Config.ConfigValue?)
+local function apply_hide_other_players(value)
 	if type(value) ~= "boolean" then
 		return
 	end
@@ -24510,12 +24665,12 @@ const function apply_hide_other_players(value: Config.ConfigValue?)
 	end
 end
 
-const function apply_hide_flowers(value: Config.ConfigValue?)
+local function apply_hide_flowers(value)
 	if type(value) ~= "boolean" then
 		return
 	end
 	pcall(function()
-		const flowers = workspace:FindFirstChild("Flowers")
+		local flowers = workspace:FindFirstChild("Flowers")
 		if not flowers then
 			return
 		end
@@ -24527,7 +24682,7 @@ const function apply_hide_flowers(value: Config.ConfigValue?)
 					end
 					child.LocalTransparencyModifier = 1
 				elseif saved_flower_transparencies[child] ~= nil then
-					child.LocalTransparencyModifier = saved_flower_transparencies[child] :: number
+					child.LocalTransparencyModifier = saved_flower_transparencies[child]
 					saved_flower_transparencies[child] = nil
 				else
 					child.LocalTransparencyModifier = 0
@@ -24537,13 +24692,13 @@ const function apply_hide_flowers(value: Config.ConfigValue?)
 	end)
 end
 
-const function apply_hide_textures(value: Config.ConfigValue?)
+local function apply_hide_textures(value)
 	if type(value) ~= "boolean" then
 		return
 	end
 	pcall(function()
 		for _, folder_name in { "Map", "FieldDecos" } do
-			const folder = workspace:FindFirstChild(folder_name)
+			local folder = workspace:FindFirstChild(folder_name)
 			if not folder then
 				continue
 			end
@@ -24555,7 +24710,7 @@ const function apply_hide_textures(value: Config.ConfigValue?)
 						end
 						desc.Transparency = 1
 					elseif saved_decal_transparencies[desc] ~= nil then
-						desc.Transparency = saved_decal_transparencies[desc] :: number
+						desc.Transparency = saved_decal_transparencies[desc]
 						saved_decal_transparencies[desc] = nil
 					end
 				end
@@ -24579,7 +24734,7 @@ OnChange("hide_textures", apply_hide_textures)
 
 return {
 	ApplyInitial = function()
-		const s = Config.State
+		local s = Config.State
 		apply_color(s.color)
 		apply_3d_rendering(s.hide_3d_rendering)
 		apply_bss_ui(s.hide_bssui)
@@ -24601,27 +24756,27 @@ return {
 end
 
 __ATLAS_MODS["@s/ui_config_actions/library"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Modals = __ATLAS_REQUIRE("@s/ui_modals")
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
+local Types = __ATLAS_REQUIRE("@s/types")
+local Modals = __ATLAS_REQUIRE("@s/ui_modals")
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
 
-const Config = __ATLAS_REQUIRE("@s/core/config")
-const StateConfig = Config.State
-const OnChange = Config.OnChange
-const SettingsActions = __ATLAS_REQUIRE("@s/ui_config_actions/9.settings")
-const Webhook = __ATLAS_REQUIRE("@s/integrations/webhook")
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local StateConfig = Config.State
+local OnChange = Config.OnChange
+local SettingsActions = __ATLAS_REQUIRE("@s/ui_config_actions/9.settings")
+local Webhook = __ATLAS_REQUIRE("@s/integrations/webhook")
 
-return function(library: Types.UI)
-	const function update_title(value: Config.ConfigValue?)
+return function(library)
+	local function update_title(value)
 		library.SetTitle(if type(value) == "string" then value else nil)
 	end
 
-	const ui_scale = Instance.new("UIScale")
+	local ui_scale = Instance.new("UIScale")
 	ui_scale.Scale = 1
 	ui_scale.Parent = library.Main
 
-	const function update_scale(value: Config.ConfigValue?)
-		const n = if type(value) == "number" then value elseif type(value) == "string" then tonumber(value) else nil
+	local function update_scale(value)
+		local n = if type(value) == "number" then value elseif type(value) == "string" then tonumber(value) else nil
 		if n and n == n then
 			ui_scale.Scale = math.clamp(n, 0.5, 2.0)
 		else
@@ -24629,11 +24784,11 @@ return function(library: Types.UI)
 		end
 	end
 
-	local mobile_btn: TextButton? = nil
-	const function update_mobile_toggle(value: Config.ConfigValue?)
-		const enabled = value == true
+	local mobile_btn = nil
+	local function update_mobile_toggle(value)
+		local enabled = value == true
 		if enabled and not mobile_btn then
-			const btn = Instance.new("TextButton")
+			local btn = Instance.new("TextButton")
 			btn.Name = "AtlasMobileToggle"
 			btn.Size = UDim2.fromOffset(72, 30)
 			btn.Position = UDim2.new(0, 12, 0.5, -15)
@@ -24658,9 +24813,9 @@ return function(library: Types.UI)
 		end
 	end
 
-	local bg_img: ImageLabel? = nil
-	const function update_background(value: Config.ConfigValue?)
-		local asset: string? = nil
+	local bg_img = nil
+	local function update_background(value)
+		local asset = nil
 		if type(value) == "string" and value ~= "" then
 			if value:match("^rbxassetid://%d+$") then
 				asset = value
@@ -24671,7 +24826,7 @@ return function(library: Types.UI)
 
 		if asset then
 			if not bg_img then
-				const img = Instance.new("ImageLabel")
+				local img = Instance.new("ImageLabel")
 				img.Name = "AtlasCustomBackground"
 				img.Size = UDim2.fromScale(1, 1)
 				img.BackgroundTransparency = 1
@@ -24681,7 +24836,7 @@ return function(library: Types.UI)
 				img.Parent = library.Main
 				bg_img = img
 			end
-			(bg_img :: ImageLabel).Image = asset
+			(bg_img).Image = asset
 		elseif bg_img then
 			bg_img:Destroy()
 			bg_img = nil
@@ -24694,7 +24849,7 @@ return function(library: Types.UI)
 	OnChange("mobile_toggle", update_mobile_toggle)
 
 	update_title(StateConfig.window_title)
-	update_scale((StateConfig :: any).window_scale)
+	update_scale((StateConfig).window_scale)
 	update_background(StateConfig.window_background)
 	update_mobile_toggle(StateConfig.mobile_toggle)
 	if StateConfig.mobile_toggle and StateConfig.start_minimized then
@@ -24762,12 +24917,12 @@ return {
 end
 
 __ATLAS_MODS["@s/ui_modals/changelogs"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const CreateModal = __ATLAS_REQUIRE("@s/library/elements/modal")
-const Releases = __ATLAS_REQUIRE("@s/ui_modals/schema/changelogs")
+local Types = __ATLAS_REQUIRE("@s/types")
+local CreateModal = __ATLAS_REQUIRE("@s/library/elements/modal")
+local Releases = __ATLAS_REQUIRE("@s/ui_modals/schema/changelogs")
 
-const function add_row(box: ScrollingFrame, text: string, heading: boolean)
-	const label = Instance.new("TextLabel")
+local function add_row(box, text, heading)
+	local label = Instance.new("TextLabel")
 	label.AutomaticSize = Enum.AutomaticSize.Y
 	label.BackgroundTransparency = 1
 	label.Font = if heading then Enum.Font.GothamBold else Enum.Font.GothamMedium
@@ -24780,19 +24935,19 @@ const function add_row(box: ScrollingFrame, text: string, heading: boolean)
 	label.Parent = box
 end
 
-local modal_instance: Frame?
+local modal_instance
 
-return function(library: Types.UI)
+return function(library)
 	if modal_instance then
 		modal_instance:Destroy()
 		modal_instance = nil
 		return
 	end
 
-	const modal = CreateModal(library.Screen, library.Main, "Changelogs")
+	local modal = CreateModal(library.Screen, library.Main, "Changelogs")
 	modal_instance = modal.Instance
 
-	const box = modal.Box
+	local box = modal.Box
 	box.TextBox:Destroy()
 
 	for _, release in Releases do
@@ -24806,38 +24961,38 @@ end
 end
 
 __ATLAS_MODS["@s/ui_modals/duped_tokens"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Config = __ATLAS_REQUIRE("@s/core/config")
-const CreateModal = __ATLAS_REQUIRE("@s/library/elements/modal")
-const CreateSwitch = __ATLAS_REQUIRE("@s/library/elements/switch")
+local Types = __ATLAS_REQUIRE("@s/types")
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local CreateModal = __ATLAS_REQUIRE("@s/library/elements/modal")
+local CreateSwitch = __ATLAS_REQUIRE("@s/library/elements/switch")
 
-const Tokens = __ATLAS_REQUIRE("@s/utils/constants/duped_tokens")
-local modal_instance: Frame?
+local Tokens = __ATLAS_REQUIRE("@s/utils/constants/duped_tokens")
+local modal_instance
 
-return function(library: Types.UI)
+return function(library)
 	if modal_instance then
 		modal_instance:Destroy()
 		modal_instance = nil
 		return
 	end
 
-	const saved = Config.State.duped_tokens_wl
-	const modal = CreateModal(library.Screen, library.Main, "Allowed Duped Tokens")
+	local saved = Config.State.duped_tokens_wl
+	local modal = CreateModal(library.Screen, library.Main, "Allowed Duped Tokens")
 	modal_instance = modal.Instance
 
-	const box = modal.Box
-	const search = box.TextBox
+	local box = modal.Box
+	local search = box.TextBox
 
-	const switches: { [GuiObject]: string } = {}
-	const updates: { [string]: (Types.ConfigValue) -> () } = {}
+	local switches = {}
+	local updates = {}
 
 	for _, token in Tokens do
-		const name = token.Name
-		const id = `duped_tokens_wl_{name}`
-		const enabled = type(saved) == "table" and saved[name] == true
+		local name = token.Name
+		local id = `duped_tokens_wl_{name}`
+		local enabled = type(saved) == "table" and saved[name] == true
 
-		const switch = CreateSwitch(box, name, id, enabled, function(_id, value)
-			const updated = table.clone(Config.State.duped_tokens_wl)
+		local switch = CreateSwitch(box, name, id, enabled, function(_id, value)
+			local updated = table.clone(Config.State.duped_tokens_wl)
 			updated[name] = if value then true else nil
 			Config.Set("duped_tokens_wl", updated)
 		end)
@@ -24847,14 +25002,14 @@ return function(library: Types.UI)
 	end
 
 	search:GetPropertyChangedSignal("Text"):Connect(function()
-		const text = string.lower(search.Text)
+		local text = string.lower(search.Text)
 
 		for switch, name in switches do
 			switch.Visible = string.find(name, text, 1, true) ~= nil
 		end
 	end)
 
-	const unsubscribe = Config.Subscribe("duped_tokens_wl", function(value)
+	local unsubscribe = Config.Subscribe("duped_tokens_wl", function(value)
 		if type(value) == "table" then
 			for name, update in updates do
 				update(value[name] == true)
@@ -24870,57 +25025,57 @@ end
 end
 
 __ATLAS_MODS["@s/ui_modals/materials"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Config = __ATLAS_REQUIRE("@s/core/config")
-const Materials = __ATLAS_REQUIRE("@s/features/materials")
-const Folders = __ATLAS_REQUIRE("@s/ui_modals/schema/materials").Children
-const EggTypes = __ATLAS_REQUIRE("@s/services").ReplicatedStorage.EggTypes
+local Types = __ATLAS_REQUIRE("@s/types")
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local Materials = __ATLAS_REQUIRE("@s/features/materials")
+local Folders = __ATLAS_REQUIRE("@s/ui_modals/schema/materials").Children
+local EggTypes = __ATLAS_REQUIRE("@s/services").ReplicatedStorage.EggTypes
 
-const CreateModal = __ATLAS_REQUIRE("@s/library/elements/modal")
-const CreateSlider = __ATLAS_REQUIRE("@s/library/elements/slider")
-const CreateSwitch = __ATLAS_REQUIRE("@s/library/elements/switch")
+local CreateModal = __ATLAS_REQUIRE("@s/library/elements/modal")
+local CreateSlider = __ATLAS_REQUIRE("@s/library/elements/slider")
+local CreateSwitch = __ATLAS_REQUIRE("@s/library/elements/switch")
 
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
-const AddListLayout = Utils.AddListLayout
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
+local AddListLayout = Utils.AddListLayout
 
-const GAP = 4
-local modal_instance: Frame?
+local GAP = 4
+local modal_instance
 
-const function set_value(id: string, value: Types.ConfigValue, silent: boolean?)
+local function set_value(id, value, silent)
 	Config.Set(id, value, silent)
 end
 
-return function(library: Types.UI)
+return function(library)
 	if modal_instance then
 		modal_instance:Destroy()
 		modal_instance = nil
 		return
 	end
 
-	const modal = CreateModal(library.Screen, library.Main, "Materials")
+	local modal = CreateModal(library.Screen, library.Main, "Materials")
 	modal_instance = modal.Instance
 
-	const box = modal.Box
-	const search = box.TextBox
+	local box = modal.Box
+	local search = box.TextBox
 
-	const groups = {}
+	local groups = {}
 
 	for i, folder in Folders do
-		const material = Materials.List[i]
-		const children = folder.Children
+		local material = Materials.List[i]
+		local children = folder.Children
 
 		if not children or #children == 0 then
 			continue
 		end
 
-		const divider = Instance.new("Frame")
+		local divider = Instance.new("Frame")
 		divider.BackgroundColor3 = Utils.ObjectColor
 		divider.BorderSizePixel = 0
 		divider.Size = UDim2.new(1, -20, 0, 2)
 		divider.Visible = i ~= 1
 		divider.Parent = box
 
-		const group = Instance.new("Frame")
+		local group = Instance.new("Frame")
 		group.BackgroundTransparency = 1
 		group.Size = UDim2.new(1, -20, 0, #children * (20 + GAP) - GAP)
 		AddListLayout(group, GAP)
@@ -24933,35 +25088,35 @@ return function(library: Types.UI)
 		})
 
 		for i, item in children do
-			const kind = item.Kind
+			local kind = item.Kind
 
 			if kind == "switch" or kind == "slider" then
-				const id = item.ID
-				const saved = Config.Values[id]
-				local instance: GuiObject
+				local id = item.ID
+				local saved = Config.Values[id]
+				local instance
 
 				if kind == "switch" then
-					const switch = CreateSwitch(group, item.Title, id, saved == true, set_value, item.Options)
+					local switch = CreateSwitch(group, item.Title, id, saved == true, set_value, item.Options)
 					instance = switch
 
 					if i == 1 then
-						const egg_type = Materials.EggType(material.Name)
-						const decal = EggTypes:FindFirstChild(egg_type .. "Icon")
+						local egg_type = Materials.EggType(material.Name)
+						local decal = EggTypes:FindFirstChild(egg_type .. "Icon")
 
 						if decal and decal:IsA("Decal") then
-							const icon = Instance.new("ImageLabel")
+							local icon = Instance.new("ImageLabel")
 							icon.BackgroundTransparency = 1
 							icon.Image = decal.Texture
 							icon.Position = UDim2.fromOffset(25, 0)
 							icon.Size = UDim2.fromOffset(20, 20)
 							icon.Parent = switch
 
-							const label = switch.TextButton.TextLabel
+							local label = switch.TextButton.TextLabel
 							label.Position = UDim2.fromOffset(50, 0)
 						end
 					end
 				elseif kind == "slider" then
-					const initial = if type(saved) == "number" then saved else item.Default or item.Min
+					local initial = if type(saved) == "number" then saved else item.Default or item.Min
 					instance = CreateSlider(group, item.Title, id, item.Min, item.Max, initial, set_value, item.Options)
 				end
 
@@ -24971,11 +25126,11 @@ return function(library: Types.UI)
 	end
 
 	search:GetPropertyChangedSignal("Text"):Connect(function()
-		const text = string.lower(search.Text)
+		local text = string.lower(search.Text)
 		local first = true
 
 		for _, group in groups do
-			const visible = string.find(group.Name, text, 1, true) ~= nil
+			local visible = string.find(group.Name, text, 1, true) ~= nil
 			group.Frame.Visible = visible
 			group.Divider.Visible = visible and not first
 
@@ -24992,21 +25147,21 @@ end
 end
 
 __ATLAS_MODS["@s/ui_modals/memory_match"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Config = __ATLAS_REQUIRE("@s/core/config")
-const EggTypes = __ATLAS_REQUIRE("@s/services").ReplicatedStorage.EggTypes
+local Types = __ATLAS_REQUIRE("@s/types")
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local EggTypes = __ATLAS_REQUIRE("@s/services").ReplicatedStorage.EggTypes
 
-const Remotes = __ATLAS_REQUIRE("@s/remotes")
-const GameTypes = Remotes.MemoryMatchGameTypes
-const StickerTypes = Remotes.StickerTypes
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local GameTypes = Remotes.MemoryMatchGameTypes
+local StickerTypes = Remotes.StickerTypes
 
-const ShowIf = __ATLAS_REQUIRE("@s/library/show_if")
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
-const CreateModal = __ATLAS_REQUIRE("@s/library/elements/modal")
-const CreateFolder = __ATLAS_REQUIRE("@s/library/elements/folder")
-const CreateSwitch = __ATLAS_REQUIRE("@s/library/elements/switch")
+local ShowIf = __ATLAS_REQUIRE("@s/library/show_if")
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
+local CreateModal = __ATLAS_REQUIRE("@s/library/elements/modal")
+local CreateFolder = __ATLAS_REQUIRE("@s/library/elements/folder")
+local CreateSwitch = __ATLAS_REQUIRE("@s/library/elements/switch")
 
-const map = {
+local map = {
 	Basic = "Memory Match",
 	BadgeGuild = "Mega Memory Match",
 	Night = "Night Memory Match",
@@ -25014,7 +25169,7 @@ const map = {
 	Winter = "Winter Memory Match",
 }
 
-const order = {
+local order = {
 	"Basic",
 	"BadgeGuild",
 	"Night",
@@ -25022,33 +25177,33 @@ const order = {
 	"Winter",
 }
 
-local modal_instance: Frame?
+local modal_instance
 
-return function(library: Types.UI)
+return function(library)
 	if modal_instance then
 		modal_instance:Destroy()
 		modal_instance = nil
 		return
 	end
 
-	const modal = CreateModal(library.Screen, library.Main, "Memory Match Items Blacklist")
+	local modal = CreateModal(library.Screen, library.Main, "Memory Match Items Blacklist")
 	modal_instance = modal.Instance
 
-	const box = modal.Box
-	const search = box.TextBox
+	local box = modal.Box
+	local search = box.TextBox
 
-	const switches: { [GuiObject]: string } = {}
-	const updates: { [string]: (Types.ConfigValue) -> () } = {}
-	const unsubscribes: { () -> () } = {}
+	local switches = {}
+	local updates = {}
+	local unsubscribes = {}
 
-	for name: string, data: typeof(GameTypes.Basic) in GameTypes do
-		const display_name = map[name]
+	for name, data in GameTypes do
+		local display_name = map[name]
 		if not display_name then
 			continue
 		end
 
 		--idk how to format this 😭
-		const folder = CreateFolder(
+		local folder = CreateFolder(
 			nil,
 			display_name,
 			box,
@@ -25060,45 +25215,45 @@ return function(library: Types.UI)
 				else nil
 		)
 
-		const folder_box = folder.Box
+		local folder_box = folder.Box
 		folder.Instance.BackgroundColor3 = Utils.ModalTabsBackColor
 		folder.Instance.LayoutOrder = table.find(order, name) or 10
 
-		const id = `memorymatch_bl_{name}`
-		const saved = Config.Values[id]
+		local id = `memorymatch_bl_{name}`
+		local saved = Config.Values[id]
 
 		for _, pool in data.Pool do
-			const item_name = pool.Name
-			const item_id = `memorymatch_bl_{name}_{item_name}`
-			const enabled = type(saved) == "table" and saved[item_name] == true
+			local item_name = pool.Name
+			local item_id = `memorymatch_bl_{name}_{item_name}`
+			local enabled = type(saved) == "table" and saved[item_name] == true
 
-			const switch = CreateSwitch(folder_box, item_name, item_id, enabled, function(_id, value)
-				const config = Config.Values[id]
+			local switch = CreateSwitch(folder_box, item_name, item_id, enabled, function(_id, value)
+				local config = Config.Values[id]
 				assert(type(config) == "table")
 
-				const updated = table.clone(config)
+				local updated = table.clone(config)
 				updated[item_name] = if value then true else nil
 				Config.Set(id, updated)
 			end)
 
-			const cat = pool.Prize.Category
-			const sticker_type = if cat == "Sticker" then StickerTypes[pool.Prize.Type :: any] else nil
-			const egg_decal = if cat == "Eggs" then EggTypes:FindFirstChild(pool.Prize.Type .. "Icon") else nil
+			local cat = pool.Prize.Category
+			local sticker_type = if cat == "Sticker" then StickerTypes[pool.Prize.Type] else nil
+			local egg_decal = if cat == "Eggs" then EggTypes:FindFirstChild(pool.Prize.Type .. "Icon") else nil
 
-			const image = if sticker_type
+			local image = if sticker_type
 				then sticker_type.Image
 				elseif egg_decal and egg_decal:IsA("Decal") then egg_decal.Texture
 				else nil
 
 			if image then
-				const icon = Instance.new("ImageLabel")
+				local icon = Instance.new("ImageLabel")
 				icon.BackgroundTransparency = 1
 				icon.Image = image
 				icon.Position = UDim2.fromOffset(25, 0)
 				icon.Size = UDim2.fromOffset(20, 20)
 				icon.Parent = switch
 
-				const label = switch.TextButton.TextLabel
+				local label = switch.TextButton.TextLabel
 				label.Position = UDim2.fromOffset(50, 0)
 			end
 
@@ -25106,7 +25261,7 @@ return function(library: Types.UI)
 			updates[item_name] = Config.GetUpdateEvent(item_id)
 		end
 
-		const unsubscribe = Config.Subscribe(id, function(value)
+		local unsubscribe = Config.Subscribe(id, function(value)
 			if type(value) == "table" then
 				for item_name, update in updates do
 					update(value[item_name] == true)
@@ -25118,7 +25273,7 @@ return function(library: Types.UI)
 	end
 
 	search:GetPropertyChangedSignal("Text"):Connect(function()
-		const text = string.lower(search.Text)
+		local text = string.lower(search.Text)
 
 		for switch, name in switches do
 			ShowIf.SetVisible(switch, string.find(name, text, 1, true) ~= nil, false)
@@ -25136,6 +25291,17 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.3.3 (Atlas Clean)",
+		Changes = {
+			"Bundler now performs AST-exact stripping of all Luau type annotations (type, read, index<>, typeof, ::) and lowers const -> local for universal Roblox executor compatibility",
+			"Fixed Auto Toys activation: passes (Player, toyInstance) to Remotes.Button('Toys', ...), checks ButtonText color/disabled cooldown state, and fixes Sprout Summoner name",
+			"Fixed upstream Convert bug: Cache().HiveBalloon instead of Cache('HiveBalloon')",
+			"Fixed Discord Webhook Balloon Pollen (cache.HiveBalloon.Pollen), accurate Nectar remaining duration % via GetBuffTile, and filtered active planters",
+			"Fixed Window Scale persistence across sessions (default '1') and clarified Wind Shrine server-side favor note",
+			"Hardened boot path: executor_support probes APIs before loading remotes, secure_call supports getidentity/syn aliases, lazy BuffTile & guarded upvalue loaders, visible init error notifications, and boot-time BSS Compatibility Check in Console",
+		},
+	},
 	{
 		Version = "v1.3.2 (Atlas Clean)",
 		Changes = {
@@ -25169,10 +25335,10 @@ return {
 end
 
 __ATLAS_MODS["@s/ui_modals/schema/duped_tokens"] = function()
-const UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
-const Tokens = __ATLAS_REQUIRE("@s/utils/constants/duped_tokens")
+local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
+local Tokens = __ATLAS_REQUIRE("@s/utils/constants/duped_tokens")
 
-const names: { string } = {}
+local names = {}
 for _, token in Tokens do
 	table.insert(names, token.Name)
 end
@@ -25191,24 +25357,24 @@ return UI.Tab("Duped Tokens", "", {
 end
 
 __ATLAS_MODS["@s/ui_modals/schema/materials"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
-const Materials = __ATLAS_REQUIRE("@s/features/materials")
+local Types = __ATLAS_REQUIRE("@s/types")
+local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
+local Materials = __ATLAS_REQUIRE("@s/features/materials")
 
-const passives = {
+local passives = {
 	{ Suffix = "pop", Name = "Pop Star" },
 	{ Suffix = "scorch", Name = "Scorching Star" },
 	{ Suffix = "gummy", Name = "Gummy Star" },
 }
 
-const folders: { Types.SchemaFolder } = {}
+local folders = {}
 
 for _, material in Materials.List do
-	const name = material.Name
-	const prefix = Materials.ConfigPrefix(name)
-	const unit = if material.Seconds then "secs" else "mins"
+	local name = material.Name
+	local prefix = Materials.ConfigPrefix(name)
+	local unit = if material.Seconds then "secs" else "mins"
 
-	const controls: { Types.SchemaItem? } = {
+	local controls = {
 		UI.Switch(name, prefix, false),
 		UI.Slider(`Interval ({unit})`, prefix .. "_interval", material.Seconds or 1, 60, material.DefaultInterval, {
 			Scale = true,
@@ -25234,14 +25400,14 @@ return UI.Tab("Materials", "", folders)
 end
 
 __ATLAS_MODS["@s/ui_modals/schema/memory_match"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
-const GameTypes = __ATLAS_REQUIRE("@s/remotes").MemoryMatchGameTypes
+local Types = __ATLAS_REQUIRE("@s/types")
+local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
+local GameTypes = __ATLAS_REQUIRE("@s/remotes").MemoryMatchGameTypes
 
-const folders: { Types.SchemaFolder } = {}
+local folders = {}
 
-for name: string, data: typeof(GameTypes.Basic) in GameTypes do
-	const folder = UI.Folder(name, {
+for name, data in GameTypes do
+	local folder = UI.Folder(name, {
 		UI.Dropdown("Blacklisted Items", `memorymatch_bl_{name}`, {}, nil, {
 			Multiple = true,
 			Width = 250,
@@ -25255,25 +25421,25 @@ return UI.Tab("Memory Match Items Blacklist", "", folders)
 end
 
 __ATLAS_MODS["@s/ui_modals/schema/smiley"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
-const Smiley = __ATLAS_REQUIRE("@s/utils/constants/smiley")
+local Types = __ATLAS_REQUIRE("@s/types")
+local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
+local Smiley = __ATLAS_REQUIRE("@s/utils/constants/smiley")
 
-const folders: { Types.SchemaFolder } = {}
-const prefix = "smiley_"
+local folders = {}
+local prefix = "smiley_"
 
 for _, condition in Smiley do
-	const title = condition.title
-	const value = condition.value
+	local title = condition.title
+	local value = condition.value
 
-	const controls: { Types.SchemaItem? } = {
+	local controls = {
 		UI.Switch(title, prefix .. value, false),
 	}
 
 	if value ~= "love" and value ~= "morph" then
-		const min = if value == "scorching" then 1 else 0
-		const max = if value == "scorching" then 250 else 10
-		const default = if value == "scorching" then 100 else 2
+		local min = if value == "scorching" then 1 else 0
+		local max = if value == "scorching" then 250 else 10
+		local default = if value == "scorching" then 100 else 2
 
 		-- stylua: ignore
 		table.insert(controls, UI.Slider("Minimum", prefix .. value .. "_min", min, max, default, {
@@ -25290,7 +25456,7 @@ return UI.Tab("Smiley Conditions", "", folders)
 end
 
 __ATLAS_MODS["@s/ui_modals/schema/stickers"] = function()
-const UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
+local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
 
 return UI.Tab("Stickers", "", {
 	UI.Folder("Stickers", {
@@ -25301,47 +25467,47 @@ return UI.Tab("Stickers", "", {
 end
 
 __ATLAS_MODS["@s/ui_modals/smiley"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Config = __ATLAS_REQUIRE("@s/core/config")
-const Folders = __ATLAS_REQUIRE("@s/ui_modals/schema/smiley").Children
+local Types = __ATLAS_REQUIRE("@s/types")
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local Folders = __ATLAS_REQUIRE("@s/ui_modals/schema/smiley").Children
 
-const CreateModal = __ATLAS_REQUIRE("@s/library/elements/modal")
-const CreateSlider = __ATLAS_REQUIRE("@s/library/elements/slider")
-const CreateSwitch = __ATLAS_REQUIRE("@s/library/elements/switch")
-const CreateLabel = __ATLAS_REQUIRE("@s/library/elements/label")
+local CreateModal = __ATLAS_REQUIRE("@s/library/elements/modal")
+local CreateSlider = __ATLAS_REQUIRE("@s/library/elements/slider")
+local CreateSwitch = __ATLAS_REQUIRE("@s/library/elements/switch")
+local CreateLabel = __ATLAS_REQUIRE("@s/library/elements/label")
 
-const ShowIf = __ATLAS_REQUIRE("@s/library/show_if")
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
-const AddListLayout = Utils.AddListLayout
+local ShowIf = __ATLAS_REQUIRE("@s/library/show_if")
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
+local AddListLayout = Utils.AddListLayout
 
-const GAP = 4
-local modal_instance: Frame?
+local GAP = 4
+local modal_instance
 
-const function set_value(id: string, value: Types.ConfigValue, silent: boolean?)
+local function set_value(id, value, silent)
 	Config.Set(id, value, silent)
 end
 
-return function(library: Types.UI)
+return function(library)
 	if modal_instance then
 		modal_instance:Destroy()
 		modal_instance = nil
 		return
 	end
 
-	const modal = CreateModal(library.Screen, library.Main, "Smiley Conditions")
+	local modal = CreateModal(library.Screen, library.Main, "Smiley Conditions")
 	modal_instance = modal.Instance
 
-	const box = modal.Box
+	local box = modal.Box
 	box.TextBox:Destroy()
 
 	for i, folder in Folders do
-		const children = folder.Children
+		local children = folder.Children
 
 		if not children or #children == 0 then
 			continue
 		end
 
-		const group = Instance.new("Frame")
+		local group = Instance.new("Frame")
 		group.AutomaticSize = Enum.AutomaticSize.Y
 		group.BackgroundTransparency = 1
 		group.Size = UDim2.new(1, -20, 0, 0)
@@ -25349,25 +25515,25 @@ return function(library: Types.UI)
 		group.Parent = box
 
 		if i == 1 then
-			const label = CreateLabel(group, "Will always collect if smiley expires in less than 6 seconds")
+			local label = CreateLabel(group, "Will always collect if smiley expires in less than 6 seconds")
 			label.AutomaticSize = Enum.AutomaticSize.Y
 			label.TextWrapped = true
 		end
 
 		for _, item in children do
-			const kind = item.Kind
+			local kind = item.Kind
 
 			if kind == "switch" or kind == "slider" then
-				const id = item.ID
-				const saved = Config.Values[id]
-				local instance: GuiObject
+				local id = item.ID
+				local saved = Config.Values[id]
+				local instance
 
 				if kind == "switch" then
 					instance = CreateSwitch(group, item.Title, id, saved == true, set_value, item.Options)
 					--todo add icons
 				elseif kind == "slider" then
 					-- stylua: ignore start
-					const initial = if type(saved) == "number" then saved else item.Default or item.Min
+					local initial = if type(saved) == "number" then saved else item.Default or item.Min
 					instance = CreateSlider(group, item.Title, id, item.Min, item.Max, initial, set_value, item.Options)
 				end
 
@@ -25375,10 +25541,10 @@ return function(library: Types.UI)
 			end
 		end
 
-		local apply_pending: (boolean) -> ()
+		local apply_pending
 		local refresh_pending = false
 
-		const function refresh_group()
+		local function refresh_group()
 			if refresh_pending then
 				return
 			end
@@ -25403,45 +25569,45 @@ end
 end
 
 __ATLAS_MODS["@s/ui_modals/stickers"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const Config = __ATLAS_REQUIRE("@s/core/config")
-const StickerTypes = __ATLAS_REQUIRE("@s/remotes").StickerTypes
+local Types = __ATLAS_REQUIRE("@s/types")
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local StickerTypes = __ATLAS_REQUIRE("@s/remotes").StickerTypes
 
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
-const CreateModal = __ATLAS_REQUIRE("@s/library/elements/modal")
-const CreateDropdown = __ATLAS_REQUIRE("@s/library/elements/dropdown")
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
+local CreateModal = __ATLAS_REQUIRE("@s/library/elements/modal")
+local CreateDropdown = __ATLAS_REQUIRE("@s/library/elements/dropdown")
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const TextService = Services.TextService
-const TweenService = Services.TweenService
-const GuiService = Services.GuiService
+local Services = __ATLAS_REQUIRE("@s/services")
+local TextService = Services.TextService
+local TweenService = Services.TweenService
+local GuiService = Services.GuiService
 
-const CELL_GAP = 4
-const ICON_SIZE = UDim2.fromScale(1, 1)
-const HOVER_SIZE = UDim2.fromScale(1.3, 1.3)
+local CELL_GAP = 4
+local ICON_SIZE = UDim2.fromScale(1, 1)
+local HOVER_SIZE = UDim2.fromScale(1.3, 1.3)
 local next_filter_id = 0
 
-type Tile = {
-	Button: ImageButton,
-	Icon: ImageLabel,
-	Check: TextLabel,
 
-	Name: string,
-	SearchName: string,
-	Buff: string?,
-}
 
-return function(library: Types.UI, mode: "stacker" | "discard"): Frame
-	const stacker = mode == "stacker"
-	const id = if stacker then "stacker_stickers" else "discard_stickers"
 
-	const screen = library.Screen
-	const modal = CreateModal(screen, library.Main, if stacker then "Stacker Stickers" else "Discard Stickers")
 
-	const box = modal.Box
-	const search = box.TextBox
 
-	const names: { Types.StickerName } = {}
+
+
+
+
+
+return function(library, mode)
+	local stacker = mode == "stacker"
+	local id = if stacker then "stacker_stickers" else "discard_stickers"
+
+	local screen = library.Screen
+	local modal = CreateModal(screen, library.Main, if stacker then "Stacker Stickers" else "Discard Stickers")
+
+	local box = modal.Box
+	local search = box.TextBox
+
+	local names = {}
 	for name, def in StickerTypes do
 		if
 			def.CosmeticType == "Sticker"
@@ -25453,19 +25619,19 @@ return function(library: Types.UI, mode: "stacker" | "discard"): Frame
 		end
 	end
 
-	table.sort(names, function(a: Types.StickerName, b: Types.StickerName)
-		const first = StickerTypes[a].SortID or math.huge
-		const second = StickerTypes[b].SortID or math.huge
+	table.sort(names, function(a, b)
+		local first = StickerTypes[a].SortID or math.huge
+		local second = StickerTypes[b].SortID or math.huge
 		return if first == second then a < b else first < second
 	end)
 
-	const grid = Instance.new("Frame")
+	local grid = Instance.new("Frame")
 	grid.AutomaticSize = Enum.AutomaticSize.XY
 	grid.BackgroundTransparency = 1
 	grid.LayoutOrder = 2
 	grid.Parent = box
 
-	const layout = Instance.new("UIGridLayout")
+	local layout = Instance.new("UIGridLayout")
 	layout.CellSize = UDim2.fromOffset(52, 52)
 	layout.CellPadding = UDim2.fromOffset(4, 4)
 	layout.FillDirectionMaxCells = 20
@@ -25473,7 +25639,7 @@ return function(library: Types.UI, mode: "stacker" | "discard"): Frame
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
 	layout.Parent = grid
 
-	const tooltip = Instance.new("TextLabel")
+	local tooltip = Instance.new("TextLabel")
 	tooltip.BackgroundColor3 = Color3.fromRGB(1, 1, 1)
 	tooltip.BackgroundTransparency = 0.3
 	tooltip.BorderSizePixel = 0
@@ -25487,23 +25653,23 @@ return function(library: Types.UI, mode: "stacker" | "discard"): Frame
 	Utils.AddPadding(tooltip, { Left = 5, Right = 5, Top = 3, Bottom = 3 })
 	tooltip.Parent = screen
 
-	const function hide_tooltip(tile: Tile)
+	local function hide_tooltip(tile)
 		TweenService:Create(tile.Icon, Utils.Tween10, { Size = ICON_SIZE }):Play()
 		tooltip.Visible = false
 	end
 
-	const function show_tooltip(tile: Tile)
+	local function show_tooltip(tile)
 		TweenService:Create(tile.Icon, Utils.Tween16, {
 			Size = HOVER_SIZE,
 		}):Play()
 
-		const text = if tile.Buff then `{tile.Name}\n{tile.Buff}` else tile.Name
-		const size = TextService:GetTextSize(text, tooltip.TextSize, tooltip.Font, Vector2.new(500, 200))
+		local text = if tile.Buff then `{tile.Name}\n{tile.Buff}` else tile.Name
+		local size = TextService:GetTextSize(text, tooltip.TextSize, tooltip.Font, Vector2.new(500, 200))
 		tooltip.Size = UDim2.fromOffset(size.X + 10, size.Y + 6)
 
-		const button = tile.Button
-		const inset = GuiService:GetGuiInset()
-		const position = button.AbsolutePosition + inset
+		local button = tile.Button
+		local inset = GuiService:GetGuiInset()
+		local position = button.AbsolutePosition + inset
 
 		tooltip.Position = UDim2.fromOffset(
 			position.X + button.AbsoluteSize.X / 2 - tooltip.Size.X.Offset / 2,
@@ -25514,20 +25680,20 @@ return function(library: Types.UI, mode: "stacker" | "discard"): Frame
 		tooltip.Visible = true
 	end
 
-	const tiles: { [string]: Tile? } = {}
+	local tiles = {}
 	local filter = "All"
 
-	const function update()
-		const enabled = Config.Values[id]
+	local function update()
+		local enabled = Config.Values[id]
 		assert(type(enabled) == "table")
 
-		const query = string.lower(search.Text)
+		local query = string.lower(search.Text)
 
 		for _, tile in tiles do
-			const checked = enabled[tile.Name] == true
-			const matches = string.find(tile.SearchName, query, 1, true) ~= nil
+			local checked = enabled[tile.Name] == true
+			local matches = string.find(tile.SearchName, query, 1, true) ~= nil
 
-			const visible = matches
+			local visible = matches
 				and (filter == "All" or filter == "Enabled" and checked or filter == "Disabled" and not checked)
 
 			tile.Check.Visible = checked
@@ -25536,7 +25702,7 @@ return function(library: Types.UI, mode: "stacker" | "discard"): Frame
 	end
 
 	next_filter_id += 1
-	const filter_id = `sticker_modal_filter_{next_filter_id}`
+	local filter_id = `sticker_modal_filter_{next_filter_id}`
 
 	CreateDropdown(box, "Filter", filter_id, { "All", "Enabled", "Disabled" }, filter, function(_, value)
 		if type(value) == "string" then
@@ -25557,11 +25723,11 @@ return function(library: Types.UI, mode: "stacker" | "discard"): Frame
 			continue
 		end
 
-		const button = Instance.new("ImageButton")
+		local button = Instance.new("ImageButton")
 		button.BackgroundTransparency = 1
 		button.LayoutOrder = data.SortID
 
-		const icon = Instance.new("ImageLabel")
+		local icon = Instance.new("ImageLabel")
 		icon.AnchorPoint = Vector2.new(0.5, 0.5)
 		icon.BackgroundTransparency = 1
 		icon.Image = data.Image
@@ -25569,7 +25735,7 @@ return function(library: Types.UI, mode: "stacker" | "discard"): Frame
 		icon.Size = ICON_SIZE
 		icon.Parent = button
 
-		const check = Instance.new("TextLabel")
+		local check = Instance.new("TextLabel")
 		check.AnchorPoint = Vector2.new(1, 1)
 		check.BackgroundTransparency = 1
 		check.TextScaled = true
@@ -25579,7 +25745,7 @@ return function(library: Types.UI, mode: "stacker" | "discard"): Frame
 		check.Parent = button
 		check.ZIndex = 2
 
-		const tile: Tile = {
+		local tile = {
 			Button = button,
 			Icon = icon,
 			Check = check,
@@ -25601,10 +25767,10 @@ return function(library: Types.UI, mode: "stacker" | "discard"): Frame
 		end)
 
 		button.Activated:Connect(function()
-			const enabled = Config.Values[id]
+			local enabled = Config.Values[id]
 			assert(type(enabled) == "table")
 
-			const value = table.clone(enabled)
+			local value = table.clone(enabled)
 			value[name] = not value[name] or nil
 			Config.Set(id, value)
 		end)
@@ -25615,7 +25781,7 @@ return function(library: Types.UI, mode: "stacker" | "discard"): Frame
 		update()
 	end)
 
-	const unsubscribe = Config.Subscribe(id, update)
+	local unsubscribe = Config.Subscribe(id, update)
 	update()
 
 	modal.Instance.Destroying:Once(function()
@@ -25644,7 +25810,7 @@ return {
 end
 
 __ATLAS_MODS["@s/ui_schema/1.home"] = function()
-const UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
+local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
 
 return UI.Tab("Home", "rbxassetid://10723415903", {
 	UI.Folder("Home", {
@@ -25665,11 +25831,11 @@ return UI.Tab("Home", "rbxassetid://10723415903", {
 end
 
 __ATLAS_MODS["@s/ui_schema/10.config"] = function()
-const UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
-const State = __ATLAS_REQUIRE("@s/state")
+local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
+local State = __ATLAS_REQUIRE("@s/state")
 
-const Autoload = __ATLAS_REQUIRE("@s/utils/autoload")
-const Utils = __ATLAS_REQUIRE("@s/utils/config")
+local Autoload = __ATLAS_REQUIRE("@s/utils/autoload")
+local Utils = __ATLAS_REQUIRE("@s/utils/config")
 
 return UI.Tab("Config", "rbxassetid://10747372167", {
 	UI.Folder("Config", {
@@ -25718,9 +25884,9 @@ return UI.Tab("Config", "rbxassetid://10747372167", {
 end
 
 __ATLAS_MODS["@s/ui_schema/2.farming"] = function()
-const UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
-const Field = __ATLAS_REQUIRE("@s/movement/field")
-const IsBeesmas = __ATLAS_REQUIRE("@s/remotes").IsBeesmas
+local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
+local Field = __ATLAS_REQUIRE("@s/movement/field")
+local IsBeesmas = __ATLAS_REQUIRE("@s/remotes").IsBeesmas
 
 return UI.Tab("Farming", "rbxassetid://10723407389", {
 	UI.NavBar("Features", {
@@ -26002,8 +26168,8 @@ return UI.Tab("Farming", "rbxassetid://10723407389", {
 end
 
 __ATLAS_MODS["@s/ui_schema/3.combat"] = function()
-const UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
-const IsBeesmas = __ATLAS_REQUIRE("@s/remotes").IsBeesmas
+local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
+local IsBeesmas = __ATLAS_REQUIRE("@s/remotes").IsBeesmas
 
 return UI.Tab("Combat", "rbxassetid://10734975692", {
 	UI.Folder("Combat", {
@@ -26148,9 +26314,9 @@ return UI.Tab("Combat", "rbxassetid://10734975692", {
 end
 
 __ATLAS_MODS["@s/ui_schema/4.quests"] = function()
-const UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
-const Field = __ATLAS_REQUIRE("@s/movement/field")
-const IsBeesmas = __ATLAS_REQUIRE("@s/remotes").IsBeesmas
+local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
+local Field = __ATLAS_REQUIRE("@s/movement/field")
+local IsBeesmas = __ATLAS_REQUIRE("@s/remotes").IsBeesmas
 
 return UI.Tab("Quests", "rbxassetid://10709781824", {
 	UI.Folder("Quests", {
@@ -26284,11 +26450,11 @@ return UI.Tab("Quests", "rbxassetid://10709781824", {
 end
 
 __ATLAS_MODS["@s/ui_schema/5.planters"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
-const UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
-const Field = __ATLAS_REQUIRE("@s/movement/field")
+local Types = __ATLAS_REQUIRE("@s/types")
+local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
+local Field = __ATLAS_REQUIRE("@s/movement/field")
 
-const PLANTER_NAMES = {
+local PLANTER_NAMES = {
 	"Paper Planter",
 	"Ticket Planter",
 	"Sticker Planter",
@@ -26305,7 +26471,7 @@ const PLANTER_NAMES = {
 	"The Planter Of Plenty",
 }
 
-const PLANTERS_WAX = {
+local PLANTERS_WAX = {
 	"Plastic Planter",
 	"Candy Planter",
 	"Red Clay Planter",
@@ -26318,12 +26484,12 @@ const PLANTERS_WAX = {
 }
 
 --todo if no planters planted with more available show why it doesnt plant, like all motivating fields disabled
-const PLANTERS_WITH_NONE = { "None" }
+local PLANTERS_WITH_NONE = { "None" }
 for _, name in PLANTER_NAMES do
 	table.insert(PLANTERS_WITH_NONE, name)
 end
 
-const function field_dropdown(title: string, id: string, first: boolean)
+local function field_dropdown(title, id, first)
 	if first then
 		return UI.Dropdown(title, id, nil, "Dandelion Field", { Field = true, Width = 250, Values = Field.List })
 	end
@@ -26331,9 +26497,9 @@ const function field_dropdown(title: string, id: string, first: boolean)
 	return UI.Dropdown(title, id, nil, "None", { Field = true, Start = "None", Width = 250, Values = Field.List })
 end
 
-const function manual_planter(index: number)
+local function manual_planter(index)
 	local prefix = `planters_manual_planter{index}_`
-	local children: { Types.SchemaItem? } = {
+	local children = {
 		UI.Switch("Auto Harvest", prefix .. "harvest", false),
 		UI.Switch("Auto Plant", prefix .. "plant", false),
 	}
@@ -26365,9 +26531,9 @@ const function manual_planter(index: number)
 	})
 end
 
-const function cycle(index: number)
+local function cycle(index)
 	local prefix = `planters_cycles_cycle{index}_`
-	local children: { Types.SchemaItem? } = {
+	local children = {
 		UI.Switch("Harvest At Percentage", prefix .. "harvest_at_percentage", true),
 		UI.Slider("Harvest At", prefix .. "harvest_at", 1, 100, 100),
 		UI.Switch("Harvest After Time", prefix .. "harvest_after_time", false),
@@ -26393,7 +26559,7 @@ const function cycle(index: number)
 	})
 end
 
-const NECTARS = {
+local NECTARS = {
 	"Comforting",
 	"Motivating",
 	"Satisfying",
@@ -26416,7 +26582,7 @@ return UI.Tab("Planters", "rbxassetid://10747362748", {
 	UI.Folder(
 		"Nectar",
 		(function()
-			local children: { Types.SchemaItem? } = {
+			local children = {
 				UI.Switch("Farm In Field", "planters_nectar_farm_field", false),
 				UI.Switch("Don't Harvest Smoking", "planters_nectar_ignore_smoking", false),
 				UI.Switch("Ignore Field Degradation", "planters_nectar_ignore_field_degradation", true),
@@ -26484,9 +26650,9 @@ return UI.Tab("Planters", "rbxassetid://10747362748", {
 end
 
 __ATLAS_MODS["@s/ui_schema/6.toys"] = function()
-const UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
-const Field = __ATLAS_REQUIRE("@s/movement/field")
-const IsBeesmas = __ATLAS_REQUIRE("@s/remotes").IsBeesmas
+local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
+local Field = __ATLAS_REQUIRE("@s/movement/field")
+local IsBeesmas = __ATLAS_REQUIRE("@s/remotes").IsBeesmas
 
 return UI.Tab("Toys", "rbxassetid://10747361919", {
 	UI.Folder("Toys", {
@@ -26737,8 +26903,8 @@ return UI.Tab("Toys", "rbxassetid://10747361919", {
 end
 
 __ATLAS_MODS["@s/ui_schema/7.rbc"] = function()
-const UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
-const Field = __ATLAS_REQUIRE("@s/movement/field")
+local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
+local Field = __ATLAS_REQUIRE("@s/movement/field")
 
 return UI.Tab("RBC", "rbxassetid://113324128574355", {
 	UI.Folder("Robo Bear Challenge", {
@@ -26883,7 +27049,7 @@ return UI.Tab("RBC", "rbxassetid://113324128574355", {
 end
 
 __ATLAS_MODS["@s/ui_schema/8.webhook"] = function()
-const UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
+local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
 
 return UI.Tab("Webhook", "rbxassetid://10723426722", {
 	UI.Folder("Webhook", {
@@ -26923,8 +27089,8 @@ return UI.Tab("Webhook", "rbxassetid://10723426722", {
 end
 
 __ATLAS_MODS["@s/ui_schema/9.settings"] = function()
-const UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
-const Utils = __ATLAS_REQUIRE("@s/library/utils")
+local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
 
 return UI.Tab("Settings", Utils.SettingsIcon, {
 	UI.Folder("Movement", {
@@ -26952,7 +27118,7 @@ return UI.Tab("Settings", Utils.SettingsIcon, {
 
 		UI.TextBox("Window Title", "window_title", ""),
 		UI.TextBox("Window Background", "window_background", ""),
-		UI.TextBox("Window Scale", "window_scale", nil, { Number = true }),
+		UI.TextBox("Window Scale", "window_scale", "1", { Number = true }),
 		UI.ColorPicker("Configure Color", "color", `#{Utils.OriginalColor:ToHex()}`),
 	}, { Enabled_D = true }),
 
@@ -26987,13 +27153,13 @@ return UI.Tab("Settings", Utils.SettingsIcon, {
 end
 
 __ATLAS_MODS["@s/ui_schema/builder"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
+local Types = __ATLAS_REQUIRE("@s/types")
 
-const function tab(
-	title: string,
-	icon: string,
-	children: { read (Types.SchemaFolder | Types.SchemaNavBar)? }
-): Types.SchemaTab
+local function tab(
+	title,
+	icon,
+	children
+)
 	return {
 		Kind = "tab",
 		Title = title,
@@ -27002,7 +27168,7 @@ const function tab(
 	}
 end
 
-const function nav_bar(title: string, children: { read Types.SchemaFolder? }): Types.SchemaNavBar
+local function nav_bar(title, children)
 	return {
 		Kind = "navbar",
 		Title = title,
@@ -27012,11 +27178,11 @@ end
 
 --- `options`: `Right` (right column when available), `Enabled` (start open),
 --- `Enabled_D` (start open on desktop only), `ShowIf` (when to show).
-const function folder(
-	title: string,
-	children: { Types.SchemaItem? }?,
-	options: Types.FolderOptions?
-): Types.SchemaFolder
+local function folder(
+	title,
+	children,
+	options
+)
 	return {
 		Kind = "folder",
 		Title = title,
@@ -27025,7 +27191,7 @@ const function folder(
 	}
 end
 
-const function space(height: number?): Types.SchemaSpace
+local function space(height)
 	return {
 		Kind = "space",
 		Height = height,
@@ -27033,7 +27199,7 @@ const function space(height: number?): Types.SchemaSpace
 end
 
 --- `options`: `Indent`, `ShowIf` (when to show).
-const function label(text: string, id: string?, options: Types.LabelOptions?): Types.SchemaLabel
+local function label(text, id, options)
 	return {
 		Kind = "label",
 		Text = text,
@@ -27044,7 +27210,7 @@ end
 
 --- `options`: `Confirm` (`string | (() -> string)`, requires a second click within 4 seconds),
 --- `ShowIf` (when to show).
-const function button(title: string, id: string?, options: Types.ButtonOptions?): Types.SchemaButton
+local function button(title, id, options)
 	return {
 		Kind = "button",
 		Title = title,
@@ -27056,7 +27222,7 @@ end
 --- `options`: `Confirm` (`string | (() -> string)`), `ConfirmOn` (`"Enable"`, `"Disable"` or `"Both"` - default),
 --- `Tooltip` (`string`), `Indent` (`boolean`), `Settings` (action ID for the right-side gear),
 --- `Cannon`, `Bee`, and `Group` (checks when enabling), `ShowIf` (when to show).
-const function switch(title: string, id: string, default: boolean?, options: Types.SwitchOptions?): Types.SchemaSwitch
+local function switch(title, id, default, options)
 	return {
 		Kind = "switch",
 		Title = title,
@@ -27069,13 +27235,13 @@ end
 --- `options`: `Clear`, `Multiple`, `Blacklist` (store disabled as true),
 --- `Start` (add a choice at the front), `Width` (pixels), `Full` (full folder width),
 --- `Field`, `Planter`, `Drives` (show icons), `ShowIf`, `Values` (refresh choices on open).
-const function dropdown(
-	title: string,
-	id: string,
-	values: Types.DropdownValues?,
-	default: (string | { [string]: boolean? })?,
-	options: Types.DropdownOptions?
-): Types.SchemaDropdown
+local function dropdown(
+	title,
+	id,
+	values,
+	default,
+	options
+)
 	return {
 		Kind = "dropdown",
 		Title = title,
@@ -27088,14 +27254,14 @@ end
 
 --- `options`: `Scale` (full folder width),
 --- `NoTextBox`, `Step`, `ShowIf`, `Indent`.
-const function slider(
-	title: string,
-	id: string,
-	min: number,
-	max: number,
-	default: number?,
-	options: Types.SliderOptions?
-): Types.SchemaSlider
+local function slider(
+	title,
+	id,
+	min,
+	max,
+	default,
+	options
+)
 	return {
 		Kind = "slider",
 		Title = title,
@@ -27108,12 +27274,12 @@ const function slider(
 end
 
 --- `options`: `Number`, `Clear`, `Indent`, `Width` (pixels), `ShowIf` (when to show).
-const function textbox(
-	title: string,
-	id: string,
-	default: (string | number)?,
-	options: Types.TextBoxOptions?
-): Types.SchemaTextBox
+local function textbox(
+	title,
+	id,
+	default,
+	options
+)
 	return {
 		Kind = "textbox",
 		Title = title,
@@ -27124,12 +27290,12 @@ const function textbox(
 end
 
 --- `default`: Hex color string. `options`: `ShowIf` (when to show).
-const function colorpicker(
-	title: string,
-	id: string,
-	default: string?,
-	options: Types.ColorPickerOptions?
-): Types.SchemaColorPicker
+local function colorpicker(
+	title,
+	id,
+	default,
+	options
+)
 	return {
 		Kind = "colorpicker",
 		Title = title,
@@ -27155,35 +27321,43 @@ return {
 end
 
 __ATLAS_MODS["@s/utils/autoload"] = function()
-const State = __ATLAS_REQUIRE("@s/state")
-const Config = __ATLAS_REQUIRE("@s/core/config")
+local State = __ATLAS_REQUIRE("@s/state")
+local Config = __ATLAS_REQUIRE("@s/core/config")
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const Player = Services.LocalPlayer
-const HttpService = Services.HttpService
+local Services = __ATLAS_REQUIRE("@s/services")
+local Player = Services.LocalPlayer
+local HttpService = Services.HttpService
 
-const DEFAULT = "default"
-const AUTOLOAD_PATH = "atlas/_autoload.json"
-const OWN_ID = tostring(Player.UserId)
+local DEFAULT = "default"
+local AUTOLOAD_PATH = "atlas/_autoload.json"
+local OWN_ID = tostring(Player.UserId)
+
+if isfolder and makefolder then
+	local ok_dir, has_dir = pcall(isfolder, "atlas")
+	if ok_dir and not has_dir then
+		pcall(makefolder, "atlas")
+	end
+end
 
 -- stylua: ignore
-if not isfile(`atlas/{DEFAULT}.json`) then
-	const ok, err = Config.WriteConfig(DEFAULT, "{}")
+local has_default_ok, has_default = pcall(isfile, `atlas/{DEFAULT}.json`)
+if not (has_default_ok and has_default) then
+	local ok, err = Config.WriteConfig(DEFAULT, "{}")
 	if not ok then warn(`Failed to create default config: {err}`) end
 end
 
-type AutoloadMap = { [string]: { string }? }
-local autoload_map: AutoloadMap = {}
+
+local autoload_map = {}
 
 if isfile(AUTOLOAD_PATH) then
-	const ok, raw = pcall(readfile, AUTOLOAD_PATH)
+	local ok, raw = pcall(readfile, AUTOLOAD_PATH)
 
 	if ok then
-		const ok2, map = pcall(HttpService.JSONDecode, HttpService, raw)
+		local ok2, map = pcall(HttpService.JSONDecode, HttpService, raw)
 		if ok2 and type(map) == "table" then
 			for key, entry in map do
 				if type(key) == "string" and key ~= "" and type(entry) == "table" then
-					const config, username = entry[1], entry[2]
+					local config, username = entry[1], entry[2]
 					if type(config) == "string" and config ~= "" and type(username) == "string" and username ~= "" then
 						autoload_map[key] = { config, username }
 					end
@@ -27193,11 +27367,11 @@ if isfile(AUTOLOAD_PATH) then
 	end
 end
 
-const own_entry = autoload_map[OWN_ID]
-const alias = autoload_map[Player.Name]
+local own_entry = autoload_map[OWN_ID]
+local alias = autoload_map[Player.Name]
 
-const function save_autoload_file(map: AutoloadMap): (boolean, string?)
-	const ok, err = pcall(function()
+local function save_autoload_file(map)
+	local ok, err = pcall(function()
 		writefile(AUTOLOAD_PATH, HttpService:JSONEncode(map))
 	end)
 
@@ -27205,7 +27379,7 @@ const function save_autoload_file(map: AutoloadMap): (boolean, string?)
 end
 
 if not own_entry or own_entry[2] ~= Player.Name or alias then
-	const old = own_entry or alias
+	local old = own_entry or alias
 
 	autoload_map[OWN_ID] = {
 		if old then old[1] else DEFAULT,
@@ -27217,33 +27391,33 @@ if not own_entry or own_entry[2] ~= Player.Name or alias then
 	end
 
 	-- stylua: ignore start
-	const ok, err = save_autoload_file(autoload_map)
+	local ok, err = save_autoload_file(autoload_map)
 	if not ok then warn(`Failed to save autoload map: {err}`) end
 end
 
-const function GetMap(): { string }
-	const t = {}
+local function GetMap()
+	local t = {}
 	for _, data in autoload_map do
 		table.insert(t, data[2])
 	end
 	return t
 end
 
-const function save_autoload(map: AutoloadMap): (boolean, string?)
-	const ok, err = save_autoload_file(map)
+local function save_autoload(map)
+	local ok, err = save_autoload_file(map)
 	if ok then
 		autoload_map = map
 	end
 	return ok, err
 end
 
-const function set_autoload_entry(index: string, entry: { string }?): (boolean, string?)
-	const map = table.clone(autoload_map)
+local function set_autoload_entry(index, entry)
+	local map = table.clone(autoload_map)
 	map[index] = entry
 	return save_autoload(map)
 end
 
-const function Add(username: string): (boolean, string?)
+local function Add(username)
 	if username == "" then
 		return false, "Username cannot be empty"
 	elseif username == Player.Name then
@@ -27259,8 +27433,8 @@ const function Add(username: string): (boolean, string?)
 	end
 
 	-- stylua: ignore start
-	const config = State.SelectedConfig
-	const ok, err = set_autoload_entry(username, { config, username })
+	local config = State.SelectedConfig
+	local ok, err = set_autoload_entry(username, { config, username })
 	if not ok then return false, err end
 	-- stylua: ignore end
 
@@ -27273,20 +27447,20 @@ const function Add(username: string): (boolean, string?)
 	return true, nil
 end
 
-const function Delete(): (boolean, string?)
-	const selected_profile = State.SelectedProfile
-	const index = selected_profile.UserId or selected_profile.Username
+local function Delete()
+	local selected_profile = State.SelectedProfile
+	local index = selected_profile.UserId or selected_profile.Username
 
 	if index == OWN_ID then
 		return false, "Cannot delete your own autoload profile"
 	end
 
 	-- stylua: ignore start
-	const ok, err = set_autoload_entry(index, nil)
+	local ok, err = set_autoload_entry(index, nil)
 	if not ok then return false, err end
 	-- stylua: ignore end
 
-	const own_entry = autoload_map[OWN_ID]
+	local own_entry = autoload_map[OWN_ID]
 	State.SelectedProfile = {
 		UserId = OWN_ID,
 		Username = Player.Name,
@@ -27296,7 +27470,7 @@ const function Delete(): (boolean, string?)
 	return true, nil
 end
 
-const function Select(username: string): (boolean, string?)
+local function Select(username)
 	for user_id, data in autoload_map do
 		if data[2] == username then
 			State.SelectedProfile = {
@@ -27311,13 +27485,13 @@ const function Select(username: string): (boolean, string?)
 	return false, `Autoload not found for {username}`
 end
 
-const function Set(): (boolean, string?)
-	const config = State.SelectedConfig
-	const selected_profile = State.SelectedProfile
-	const index = selected_profile.UserId or selected_profile.Username
+local function Set()
+	local config = State.SelectedConfig
+	local selected_profile = State.SelectedProfile
+	local index = selected_profile.UserId or selected_profile.Username
 
 	-- stylua: ignore start
-	const ok, err = set_autoload_entry(index, { config, selected_profile.Username })
+	local ok, err = set_autoload_entry(index, { config, selected_profile.Username })
 	if not ok then return false, err end
 	-- stylua: ignore end
 
@@ -27325,14 +27499,14 @@ const function Set(): (boolean, string?)
 	return true, nil
 end
 
-const function LoadPlayerConfig(load_config: (string) -> (boolean, string?))
+local function LoadPlayerConfig(load_config)
 	-- stylua: ignore start
-	const autoload = autoload_map[OWN_ID]
+	local autoload = autoload_map[OWN_ID]
 	if not autoload then return end
 	-- stylua: ignore end
 
-	const config = autoload[1]
-	const ok, err = load_config(config)
+	local config = autoload[1]
+	local ok, err = load_config(config)
 	if ok then
 		State.SelectedProfile.Autoload = config
 		State.SelectedConfig = config
@@ -27342,17 +27516,17 @@ const function LoadPlayerConfig(load_config: (string) -> (boolean, string?))
 	end
 
 	-- stylua: ignore start
-	const ok2, err2 = load_config(DEFAULT)
+	local ok2, err2 = load_config(DEFAULT)
 	if not ok2 then warn(`Failed to load default config: {err2}`) end
 end
 
-const function Redirect(name: string, replacement: string): (boolean, string?)
-	const old_map = autoload_map
-	local updated: AutoloadMap?
+local function Redirect(name, replacement)
+	local old_map = autoload_map
+	local updated
 
 	for index, entry in old_map do
 		if entry and entry[1] == name then
-			const map = updated or table.clone(old_map)
+			local map = updated or table.clone(old_map)
 			map[index] = { replacement, entry[2] }
 			updated = map
 		end
@@ -27364,15 +27538,15 @@ const function Redirect(name: string, replacement: string): (boolean, string?)
 		end
 
 		-- stylua: ignore start
-		const ok, err = save_autoload(updated)
+		local ok, err = save_autoload(updated)
 		if not ok then return false, err end
 	end
 
-	const selected = State.SelectedProfile
-	const ok, err = pcall(delfile, `atlas/{name}.json`)
+	local selected = State.SelectedProfile
+	local ok, err = pcall(delfile, `atlas/{name}.json`)
 
 	if not ok and updated then
-		const ok2, err2 = save_autoload(old_map)
+		local ok2, err2 = save_autoload(old_map)
 		if not ok2 then
 			if selected.Autoload == name then
 				selected.Autoload = replacement
@@ -27401,33 +27575,33 @@ return {
 end
 
 __ATLAS_MODS["@s/utils/config"] = function()
-const State = __ATLAS_REQUIRE("@s/state")
-const Config = __ATLAS_REQUIRE("@s/core/config")
+local State = __ATLAS_REQUIRE("@s/state")
+local Config = __ATLAS_REQUIRE("@s/core/config")
 
-const Autoload = __ATLAS_REQUIRE("@s/utils/autoload")
-const FieldNames = __ATLAS_REQUIRE("@s/movement/field").FieldNames
-const HttpService = __ATLAS_REQUIRE("@s/services").HttpService
+local Autoload = __ATLAS_REQUIRE("@s/utils/autoload")
+local FieldNames = __ATLAS_REQUIRE("@s/movement/field").FieldNames
+local HttpService = __ATLAS_REQUIRE("@s/services").HttpService
 
-const StateConfig = Config.Values
-const Defaults = Config.Defaults
-const Sliders = Config.Sliders
+local StateConfig = Config.Values
+local Defaults = Config.Defaults
+local Sliders = Config.Sliders
 
-const WriteConfig = Config.WriteConfig
-const DEFAULT = "default"
+local WriteConfig = Config.WriteConfig
+local DEFAULT = "default"
 
-const function ListConfigs(): { string }
+local function ListConfigs()
 	if not isfolder("atlas") then
 		return { DEFAULT }
 	end
 
 	-- stylua: ignore start
-	const ok, files = pcall(listfiles, "atlas")
+	local ok, files = pcall(listfiles, "atlas")
 	if not ok or type(files) ~= "table" then return { DEFAULT } end
 	-- stylua: ignore end
 
-	const names = {}
+	local names = {}
 	for _, path in files do
-		const name = path:match("([^/\\]+)%.json$")
+		local name = path:match("([^/\\]+)%.json$")
 		if name and name:sub(1, 1) ~= "_" then
 			table.insert(names, name)
 		end
@@ -27440,7 +27614,7 @@ const function ListConfigs(): { string }
 	return names
 end
 
-const function validate_name(name: string): (boolean, string?)
+local function validate_name(name)
 	if name == "" then
 		return false, "Config name cannot be empty"
 	elseif #name > 64 then
@@ -27458,60 +27632,60 @@ const function validate_name(name: string): (boolean, string?)
 	return true, nil
 end
 
-const function CreateConfig(name: string): (boolean, string?)
+local function CreateConfig(name)
 	-- stylua: ignore start
-	const ok, err = validate_name(name)
+	local ok, err = validate_name(name)
 	if not ok then return false, err end
 
 	if isfile(`atlas/{name}.json`) then
 		return false, "Config already exists"
 	end
 
-	const ok2, err2 = WriteConfig(name, "{}")
+	local ok2, err2 = WriteConfig(name, "{}")
 	if not ok2 then return false, err2 end
 
 	State.SelectedConfig = name
 	return true, nil
 end
 
-const function DeleteConfig(name: string): (boolean, string?)
+local function DeleteConfig(name)
 	if name == State.ActiveConfig then
 		return false, "Cannot delete the active config"
 	end
 
 	-- stylua: ignore start
-	const path = `atlas/{name}.json`
+	local path = `atlas/{name}.json`
 	if not isfile(path) then return false, "Config file not found" end
 
-	const ok, err = Autoload.Redirect(name, State.ActiveConfig)
+	local ok, err = Autoload.Redirect(name, State.ActiveConfig)
 	if not ok then return false, err end
 
 	State.SelectedConfig = State.ActiveConfig
 	return true, nil
 end
 
-const function read_config(name: string, save: boolean): (string?, string?)
+local function read_config(name, save)
 	-- stylua: ignore start
-	const path = `atlas/{name}.json`
+	local path = `atlas/{name}.json`
 	if not isfile(path) then return nil, "Config file not found" end
 	-- stylua: ignore end
 
 	if save then
 		-- stylua: ignore start
-		const saved, err = Config.SaveConfig(true)
+		local saved, err = Config.SaveConfig(true)
 		if not saved then return nil, err end
 	end
 
 	-- stylua: ignore start
-	const ok, raw = pcall(readfile, path)
+	local ok, raw = pcall(readfile, path)
 	if not ok then return nil, `Failed to read config file: {raw}` end
 	-- stylua: ignore end
 
 	return raw, nil
 end
 
-const function copy_config(name: string, new_name: string): (boolean, string?)
-	const raw, err = read_config(name, name == State.ActiveConfig)
+local function copy_config(name, new_name)
+	local raw, err = read_config(name, name == State.ActiveConfig)
 
 	if raw == nil then
 		return false, err
@@ -27520,33 +27694,33 @@ const function copy_config(name: string, new_name: string): (boolean, string?)
 	return WriteConfig(new_name, raw)
 end
 
-const function DuplicateConfig(name: string): (boolean, string?)
+local function DuplicateConfig(name)
 	local new_name = `{name}_copy`
 	while isfile(`atlas/{new_name}.json`) do
 		new_name = `{new_name}_copy`
 	end
 
 	-- stylua: ignore start
-	const ok, err = copy_config(name, new_name)
+	local ok, err = copy_config(name, new_name)
 	if not ok then return false, err end
 
 	State.SelectedConfig = new_name
 	return true, nil
 end
 
-const function RenameConfig(old_name: string, new_name: string): (boolean, string?)
+local function RenameConfig(old_name, new_name)
 	-- stylua: ignore start
-	const ok, err = validate_name(new_name)
+	local ok, err = validate_name(new_name)
 	if not ok then return false, err end
 
 	if isfile(`atlas/{new_name}.json`) then
 		return false, "Config already exists"
 	end
 
-	const ok2, err2 = copy_config(old_name, new_name)
+	local ok2, err2 = copy_config(old_name, new_name)
 	if not ok2 then return false, err2 end
 
-	const ok3, err3 = Autoload.Redirect(old_name, new_name)
+	local ok3, err3 = Autoload.Redirect(old_name, new_name)
 	if not ok3 then return false, err3 end
 
 	if State.ActiveConfig == old_name then
@@ -27557,7 +27731,7 @@ const function RenameConfig(old_name: string, new_name: string): (boolean, strin
 	return true, nil
 end
 
-const function SaveToConfig(name: string): (boolean, string?)
+local function SaveToConfig(name)
 	if not isfile(`atlas/{name}.json`) then
 		return false, "Config file not found"
 	end
@@ -27567,9 +27741,9 @@ end
 
 --- Replaces loaded config when pasting json into textbox.
 --- If called from LoadConfig then old config is already saved.
-const function ImportJSON(json_string: string, loaded_name: string?): (boolean, string?)
+local function ImportJSON(json_string, loaded_name)
 	-- stylua: ignore start
-	const ok, content = pcall(HttpService.JSONDecode, HttpService, json_string)
+	local ok, content = pcall(HttpService.JSONDecode, HttpService, json_string)
 	if not ok or type(content) ~= "table" then return false, `Failed to decode JSON: {content}` end
 	-- stylua: ignore end
 
@@ -27577,25 +27751,25 @@ const function ImportJSON(json_string: string, loaded_name: string?): (boolean, 
 		State.ActiveConfig = loaded_name
 	end
 
-	const changed: {
-		{
-			Id: string,
-			Value: Config.ConfigValue,
-			Old: Config.ConfigValue?,
-		}
-	} = {}
+	local changed
+
+
+
+
+
+ = {}
 
 	for id, default in Defaults do
 		if Config.ExcludedFromExport[id] then
 			continue
 		end
 
-		const old = StateConfig[id]
-		const import: unknown = content[id]
+		local old = StateConfig[id]
+		local import = content[id]
 		local new = default
 
 		if type(import) == "table" and type(default) == "table" then
-			const selected: { [string]: boolean? } = {}
+			local selected = {}
 
 			for key, value in import do
 				if type(key) == "string" and value == true then
@@ -27605,9 +27779,9 @@ const function ImportJSON(json_string: string, loaded_name: string?): (boolean, 
 
 			new = selected
 		elseif type(import) == "number" and type(default) == "number" and import == import then
-			const slider = Sliders[id]
+			local slider = Sliders[id]
 			if slider then
-				const step = if slider.Options then slider.Options.Step else nil
+				local step = if slider.Options then slider.Options.Step else nil
 				new = Config.GetSliderValue(import, slider.Min, slider.Max, step)
 			else
 				new = import
@@ -27644,16 +27818,16 @@ const function ImportJSON(json_string: string, loaded_name: string?): (boolean, 
 	return true, nil
 end
 
-const function LoadConfig(name: string): (boolean, string?)
-	const raw, err = read_config(name, true)
+local function LoadConfig(name)
+	local raw, err = read_config(name, true)
 
 	if raw == nil then
 		return false, err
 	end
 
-	const ok, err2 = ImportJSON(raw, name)
+	local ok, err2 = ImportJSON(raw, name)
 	if ok then
-		const ok_s, err_s = Config.LoadSecrets()
+		local ok_s, err_s = Config.LoadSecrets()
 		if not ok_s and err_s then
 			warn(err_s)
 		end
@@ -27676,7 +27850,7 @@ return {
 end
 
 __ATLAS_MODS["@s/utils/constants/bear_morph"] = function()
-const icons: { read [string]: string? } = {
+local icons = {
 	["Brown Bear Morph"] = "rbxassetid://1472425802",
 	["Panda Bear Morph"] = "rbxassetid://1472580249",
 	["Polar Bear Morph"] = "rbxassetid://1472532912",
@@ -27690,7 +27864,7 @@ return icons
 end
 
 __ATLAS_MODS["@s/utils/constants/duped_tokens"] = function()
-const icons: { read { read Name: string, read Icon: string } } = {
+local icons = {
 	--default
 	{ Name = "Inspire", Icon = "2000457501" },
 	{ Name = "Scratch", Icon = "1104415222" },
@@ -27723,12 +27897,12 @@ return icons
 end
 
 __ATLAS_MODS["@s/utils/constants/smiley"] = function()
-type Condition = {
-	read title: string,
-	read value: string,
-}
 
-const Conditions: { read [number]: Condition } = {
+
+
+
+
+local Conditions = {
 	{ title = "Bear morph", value = "morph" },
 	{ title = "Baby love", value = "love" },
 	{ title = "Scorching star aura", value = "scorching" },
@@ -27744,9 +27918,9 @@ return Conditions
 end
 
 __ATLAS_MODS["@s/utils/format"] = function()
-const suffixes = { "k", "M", "B", "T", "Qd", "Qn", "Sx", "Sp", "O", "N" }
+local suffixes = { "k", "M", "B", "T", "Qd", "Qn", "Sx", "Sp", "O", "N" }
 
-const function FormatNum(num: number): string
+local function FormatNum(num)
 	num = math.round(num)
 
 	if num == 0 then
@@ -27764,12 +27938,12 @@ const function FormatNum(num: number): string
 		magnitude /= 1000
 	end
 
-	const sign = if num < 0 then "-" else ""
-	const truncated = math.floor(magnitude * 100) / 100
+	local sign = if num < 0 then "-" else ""
+	local truncated = math.floor(magnitude * 100) / 100
 	return `{sign}{truncated}{suffixes[i] or "?"}`
 end
 
-const function FormatTime(seconds: number): string
+local function FormatTime(seconds)
 	return string.format(
 		"%02i:%02i:%02i",
 		math.floor(seconds / 3600),
@@ -27785,41 +27959,41 @@ return {
 end
 
 __ATLAS_MODS["@s/utils/hit"] = function()
-const Types = __ATLAS_REQUIRE("@s/types")
+local Types = __ATLAS_REQUIRE("@s/types")
 
-return function(items: Types.AvoidMap, start_position: Vector3, end_position: Vector3): boolean
-	const start_x, start_y, start_z = start_position.X, start_position.Y, start_position.Z
-	const dx = end_position.X - start_x
-	const dy = end_position.Y - start_y
-	const dz = end_position.Z - start_z
+return function(items, start_position, end_position)
+	local start_x, start_y, start_z = start_position.X, start_position.Y, start_position.Z
+	local dx = end_position.X - start_x
+	local dy = end_position.Y - start_y
+	local dz = end_position.Z - start_z
 
-	const path_dist_sq = dx * dx + dy * dy + dz * dz
+	local path_dist_sq = dx * dx + dy * dy + dz * dz
 	-- stylua: ignore
 
 	for avoid, radius in items do
-		const center = if typeof(avoid) == "Vector3" then avoid else avoid.Position
-		const radius_sq = radius * radius
+		local center = if typeof(avoid) == "Vector3" then avoid else avoid.Position
+		local radius_sq = radius * radius
 
 		-- Diff between start and avoid center
-		const dx_avoid, dy_avoid, dz_avoid = center.X - start_x, center.Y - start_y, center.Z - start_z
+		local dx_avoid, dy_avoid, dz_avoid = center.X - start_x, center.Y - start_y, center.Z - start_z
 
 		-- If endpos is inside avoidpos range
-		const dx_end, dy_end, dz_end = dx_avoid - dx, dy_avoid - dy, dz_avoid - dz
+		local dx_end, dy_end, dz_end = dx_avoid - dx, dy_avoid - dy, dz_avoid - dz
 		if dx_end * dx_end + dy_end * dy_end + dz_end * dz_end < radius_sq then return true end
 
 		-- If startpos is inside avoidpos range allow it so player can escape
-		const start_dist_sq = dx_avoid * dx_avoid + dy_avoid * dy_avoid + dz_avoid * dz_avoid
+		local start_dist_sq = dx_avoid * dx_avoid + dy_avoid * dy_avoid + dz_avoid * dz_avoid
 		if start_dist_sq <= radius_sq then continue end
 
 		-- If closest point of path is inside range (dont check ends again)
-		const dot_product = dx_avoid * dx + dy_avoid * dy + dz_avoid * dz
+		local dot_product = dx_avoid * dx + dy_avoid * dy + dz_avoid * dz
 
 		if dot_product > 0 and dot_product < path_dist_sq then
-			const path_scale = dot_product / path_dist_sq
+			local path_scale = dot_product / path_dist_sq
 
-			const dx_path = dx_avoid - dx * path_scale
-			const dy_path = dy_avoid - dy * path_scale
-			const dz_path = dz_avoid - dz * path_scale
+			local dx_path = dx_avoid - dx * path_scale
+			local dy_path = dy_avoid - dy * path_scale
+			local dz_path = dz_avoid - dz * path_scale
 
 			if dx_path * dx_path + dy_path * dy_path + dz_path * dz_path < radius_sq then
 				return true
@@ -28124,12 +28298,12 @@ while not game:IsLoaded() do
 	task.wait()
 end
 
-const Services = __ATLAS_REQUIRE("@s/services")
-const Player = Services.LocalPlayer
+local Services = __ATLAS_REQUIRE("@s/services")
+local Player = Services.LocalPlayer
 
 Services.WaitWhile(function()
-	const gui = Player.PlayerGui:FindFirstChild("LoadingScreenGui")
-	const message = if gui then gui:FindFirstChild("LoadingMessage") else nil
+	local gui = Player.PlayerGui:FindFirstChild("LoadingScreenGui")
+	local message = if gui then gui:FindFirstChild("LoadingMessage") else nil
 	return not message or message:IsA("GuiObject") and message.Visible
 end, 10)
 
@@ -28137,27 +28311,49 @@ end, 10)
 if _G.loading then return end
 _G.loading = true
 
-const init_ok, init_err = pcall(function()
+local init_ok, init_err = pcall(function()
 	if not __ATLAS_REQUIRE("@s/checks/executor_support")() then
 		return
 	end
 
 	--this also loads other config actions
-	const LibraryConfigActions = __ATLAS_REQUIRE("@s/ui_config_actions")
+	local LibraryConfigActions = __ATLAS_REQUIRE("@s/ui_config_actions")
 	__ATLAS_REQUIRE("@s/movement/field").Load()
 
-	const ConfigSchema = __ATLAS_REQUIRE("@s/ui_schema")
-	const Config = __ATLAS_REQUIRE("@s/core/config")
+	local ConfigSchema = __ATLAS_REQUIRE("@s/ui_schema")
+	local Config = __ATLAS_REQUIRE("@s/core/config")
 	Config.GenerateDefaults(ConfigSchema)
 	Config.GenerateDefaults(__ATLAS_REQUIRE("@s/ui_modals").Schemas)
 	__ATLAS_REQUIRE("@s/utils/autoload").LoadPlayerConfig(__ATLAS_REQUIRE("@s/utils/config").LoadConfig)
 
-	const Title = __ATLAS_REQUIRE("@s/build_title")
-	const Library = __ATLAS_REQUIRE("@s/library")(Title)
+	local Title = __ATLAS_REQUIRE("@s/build_title")
+	local Library = __ATLAS_REQUIRE("@s/library")(Title)
 	Library:Load(ConfigSchema)
 	LibraryConfigActions(Library)
 
-	const ClaimHive = __ATLAS_REQUIRE("@s/checks/hive")
+	-- Report any BSS schema / upvalue drift directly to Atlas Console
+	local Remotes = __ATLAS_REQUIRE("@s/remotes")
+	local State = __ATLAS_REQUIRE("@s/state")
+	if type(Remotes.CheckCompatibility) == "function" then
+		local issues = Remotes.CheckCompatibility()
+		if #issues > 0 then
+			for _, issue in issues do
+				warn(`[Atlas Clean] Compatibility warning: {issue}`)
+				if State.Console then
+					State.Console.Warn(`Compat: {issue}`)
+				end
+			end
+			if State.Notify then
+				State.Notify(
+					"BSS Compatibility Check",
+					`{#issues} warning(s) logged in Console (possible game update)`,
+					{ Type = "warning" }
+				)
+			end
+		end
+	end
+
+	local ClaimHive = __ATLAS_REQUIRE("@s/checks/hive")
 	ClaimHive()
 
 	__ATLAS_REQUIRE("@s/listeners/hooks")
@@ -28167,5 +28363,13 @@ end)
 
 _G.loading = nil
 if not init_ok then
-	warn(`Atlas BSS failed to initialize: {init_err}`)
+	local msg = `Atlas BSS failed to initialize: {init_err}`
+	warn(msg)
+	pcall(function()
+		Services.StarterGui:SetCore("SendNotification", {
+			Title = "Atlas Clean — Init Failed",
+			Text = tostring(init_err):sub(1, 180),
+			Duration = 12,
+		})
+	end)
 end

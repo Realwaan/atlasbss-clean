@@ -35,7 +35,14 @@ return function(title_text: string): Types.UI
 	const screen = Instance.new("ScreenGui")
 	screen.DisplayOrder = -1
 	screen.ScreenInsets = Enum.ScreenInsets.None
-	screen.Parent = if not _G.dev and gethui then gethui() else CoreGui
+	local ui_parent: Instance = CoreGui
+	if not _G.dev and type(gethui) == "function" then
+		const hui_ok, hui = pcall(gethui)
+		if hui_ok and typeof(hui) == "Instance" then
+			ui_parent = hui
+		end
+	end
+	screen.Parent = ui_parent
 	_G.atlas = screen
 
 	const desktop = screen.AbsoluteSize.X >= 850 and screen.AbsoluteSize.Y >= 500
@@ -168,8 +175,10 @@ return function(title_text: string): Types.UI
 			return root.AssemblyLinearVelocity.Magnitude > 0.1
 		end, 2)
 
-		for hook in Hooks do
-			restorefunction(hook)
+		if type(restorefunction) == "function" then
+			for hook in Hooks do
+				pcall(restorefunction, hook)
+			end
 		end
 
 		if _G.atlas == screen then

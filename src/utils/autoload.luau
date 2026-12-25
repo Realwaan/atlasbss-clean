@@ -9,8 +9,16 @@ const DEFAULT = "default"
 const AUTOLOAD_PATH = "atlas/_autoload.json"
 const OWN_ID = tostring(Player.UserId)
 
+if isfolder and makefolder then
+	const ok_dir, has_dir = pcall(isfolder, "atlas")
+	if ok_dir and not has_dir then
+		pcall(makefolder, "atlas")
+	end
+end
+
 -- stylua: ignore
-if not isfile(`atlas/{DEFAULT}.json`) then
+const has_default_ok, has_default = pcall(isfile, `atlas/{DEFAULT}.json`)
+if not (has_default_ok and has_default) then
 	const ok, err = Config.WriteConfig(DEFAULT, "{}")
 	if not ok then warn(`Failed to create default config: {err}`) end
 end

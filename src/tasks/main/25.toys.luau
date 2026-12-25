@@ -4,6 +4,7 @@ const Context = State.Context
 const StateConfig = require("@s/core/config").Values
 
 const Remotes = require("@s/remotes")
+const Player = require("@s/services").LocalPlayer
 const Move = require("@s/movement").Move
 const DoMemoryMatch = require("@s/features/memory_match")
 
@@ -19,7 +20,7 @@ const TOY_LIST: { ToyEntry } = {
 	-- Miscellaneous
 	{ ConfigKey = "wealth_clock", ToyName = "Wealth Clock", Cooldown = 3600 },
 	{ ConfigKey = "honeystorm", ToyName = "Honeystorm", Cooldown = 14400 },
-	{ ConfigKey = "sprout_summoner", ToyName = "Free Sprout Summoner", Cooldown = 57600 },
+	{ ConfigKey = "sprout_summoner", ToyName = "Sprout Summoner", Cooldown = 57600 },
 	{ ConfigKey = "meteor", ToyName = "Mythic Meteor Shower", Cooldown = 79200, RequiresCannon = true },
 
 	-- Field Boosters
@@ -85,8 +86,14 @@ const function is_toy_ready(toy: ToyEntry, toy_times: { [string]: number }, now:
 		return false
 	end
 
-	const ok, text = pcall(Remotes.Button, "Toys", true, toy.ToyName)
-	if ok and type(text) == "string" then
+	const ok, text, color, disabled = pcall(Remotes.Button, "Toys", true, Player, obj)
+	if not ok then
+		return false
+	end
+	if color == "Red" or disabled == true then
+		return false
+	end
+	if type(text) == "string" then
 		const lower = text:lower()
 		if lower:find("cooldown", 1, true) or lower:find("wait", 1, true) or lower:find("requires", 1, true) then
 			return false
@@ -142,7 +149,7 @@ Manager.Add("toys", function(_context)
 		end
 
 		task.wait(0.25)
-		pcall(Remotes.Button, "Toys", false, toy.ToyName)
+		pcall(Remotes.Button, "Toys", false, Player, obj)
 		task.wait(0.5)
 
 		if toy.MemoryMatch then

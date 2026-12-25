@@ -1,5 +1,16 @@
 return {
 	{
+		Version = "v1.3.3 (Atlas Clean)",
+		Changes = {
+			"Bundler now performs AST-exact stripping of all Luau type annotations (type, read, index<>, typeof, ::) and lowers const -> local for universal Roblox executor compatibility",
+			"Fixed Auto Toys activation: passes (Player, toyInstance) to Remotes.Button('Toys', ...), checks ButtonText color/disabled cooldown state, and fixes Sprout Summoner name",
+			"Fixed upstream Convert bug: Cache().HiveBalloon instead of Cache('HiveBalloon')",
+			"Fixed Discord Webhook Balloon Pollen (cache.HiveBalloon.Pollen), accurate Nectar remaining duration % via GetBuffTile, and filtered active planters",
+			"Fixed Window Scale persistence across sessions (default '1') and clarified Wind Shrine server-side favor note",
+			"Hardened boot path: executor_support probes APIs before loading remotes, secure_call supports getidentity/syn aliases, lazy BuffTile & guarded upvalue loaders, visible init error notifications, and boot-time BSS Compatibility Check in Console",
+		},
+	},
+	{
 		Version = "v1.3.2 (Atlas Clean)",
 		Changes = {
 			"Settings tab 100% wired (29/29): added Jump Shortcuts (66 A* jumplinks), Hide Flowers, Hide Textures, and Custom Window Background",

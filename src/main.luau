@@ -38,6 +38,28 @@ const init_ok, init_err = pcall(function()
 	Library:Load(ConfigSchema)
 	LibraryConfigActions(Library)
 
+	-- Report any BSS schema / upvalue drift directly to Atlas Console
+	const Remotes = require("@s/remotes")
+	const State = require("@s/state")
+	if type(Remotes.CheckCompatibility) == "function" then
+		const issues = Remotes.CheckCompatibility()
+		if #issues > 0 then
+			for _, issue in issues do
+				warn(`[Atlas Clean] Compatibility warning: {issue}`)
+				if State.Console then
+					State.Console.Warn(`Compat: {issue}`)
+				end
+			end
+			if State.Notify then
+				State.Notify(
+					"BSS Compatibility Check",
+					`{#issues} warning(s) logged in Console (possible game update)`,
+					{ Type = "warning" }
+				)
+			end
+		end
+	end
+
 	const ClaimHive = require("@s/checks/hive")
 	ClaimHive()
 
@@ -48,5 +70,13 @@ end)
 
 _G.loading = nil
 if not init_ok then
-	warn(`Atlas BSS failed to initialize: {init_err}`)
+	const msg = `Atlas BSS failed to initialize: {init_err}`
+	warn(msg)
+	pcall(function()
+		Services.StarterGui:SetCore("SendNotification", {
+			Title = "Atlas Clean — Init Failed",
+			Text = tostring(init_err):sub(1, 180),
+			Duration = 12,
+		})
+	end)
 end

@@ -2,7 +2,7 @@ const Types = require("@s/types")
 const Services = require("@s/services")
 const SecureCall = require("@s/remotes/secure_call")
 
-const ReplicatedStorage = game:GetService("ReplicatedStorage")
+const ReplicatedStorage = Services.ReplicatedStorage
 const Activatables = ReplicatedStorage.Activatables
 
 const Events = ReplicatedStorage.Events
@@ -21,6 +21,25 @@ const LocalFlyingEntity = require(ReplicatedStorage.LocalFlyingEntity).new
 
 const Quests = require(ReplicatedStorage.Quests)
 
+const HealthIssues: { string } = {}
+
+const function record_issue(msg: string)
+	table.insert(HealthIssues, msg)
+end
+
+const function safe_upvalue(fn: any, idx: number, label: string): any
+	if type(fn) ~= "function" or type(debug) ~= "table" or type(debug.getupvalue) ~= "function" then
+		record_issue(`{label}: upvalue source unavailable`)
+		return {}
+	end
+	const ok, val = pcall(debug.getupvalue, fn, idx)
+	if ok and type(val) == "table" then
+		return val
+	end
+	record_issue(`{label}: upvalue #{idx} missing or shifted (game update?)`)
+	return {}
+end
+
 const activatables_fns = {
 	Hives = require(Activatables.Hives),
 	NPCs = require(Activatables.NPCs),
@@ -34,7 +53,11 @@ const Button: Types.ButtonFn = function(kind: string, text: boolean?, ...: unkno
 end :: any
 
 const function Cache(): Types.ClientStatCache
-	return debug.getupvalue(ClientStatCache.Get, 1)
+	const ok, val = pcall(debug.getupvalue, ClientStatCache.Get, 1)
+	if ok and type(val) == "table" then
+		return val
+	end
+	return SecureCall(ClientStatCache.Get, ReplicatedStorage.ClientStatCache, ClientStatCache)
 end
 
 const StatTools: Types.StatTools = setmetatable({}, {
@@ -54,26 +77,50 @@ const Event: Types.Events = setmetatable({}, {
 	end,
 }) :: any
 
-const buffs = debug.getupvalue(BuffTile.GetBuffTile, 1).TilesByTag
-const buffs_permanent = debug.getupvalue(BuffTile.GetBuffTile, 2).TilesByTag
+local buffs_cache: { [string]: any }? = nil
+local buffs_permanent_cache: { [string]: any }? = nil
 
-const function GetBuffInfo(name: string, permanent: boolean?): (number?, number?)
-	if permanent then
-		const tile = buffs_permanent[name]
-		if tile then
-			return tile.TimerStart, tile.Combo
-		end
-	else
-		const tile = buffs[name]
-		if tile then
-			return tile.TimerStart, tile.Combo
+const function resolve_buff_tables(): ({ [string]: any }?, { [string]: any }?)
+	if not buffs_cache then
+		const ok1, u1 = pcall(debug.getupvalue, BuffTile.GetBuffTile, 1)
+		if ok1 and type(u1) == "table" and type(u1.TilesByTag) == "table" then
+			buffs_cache = u1.TilesByTag
 		end
 	end
-	return nil, nil
+	if not buffs_permanent_cache then
+		const ok2, u2 = pcall(debug.getupvalue, BuffTile.GetBuffTile, 2)
+		if ok2 and type(u2) == "table" and type(u2.TilesByTag) == "table" then
+			buffs_permanent_cache = u2.TilesByTag
+		end
+	end
+	return buffs_cache, buffs_permanent_cache
 end
 
-const function GetBuffTile(name: string): Types.BuffTile?
-	return buffs[name]
+const function GetBuffTile(name: string, permanent: boolean?): Types.BuffTile?
+	const regular, perm = resolve_buff_tables()
+	if permanent then
+		if perm and perm[name] then
+			return perm[name]
+		end
+	elseif regular and regular[name] then
+		return regular[name]
+	end
+	-- Public API fallback if upvalue indices shift in a future BSS update
+	if type(BuffTile.GetBuffTile) == "function" then
+		const ok, tile = pcall(BuffTile.GetBuffTile, name)
+		if ok and tile then
+			return tile
+		end
+	end
+	return nil
+end
+
+const function GetBuffInfo(name: string, permanent: boolean?): (number?, number?)
+	const tile = GetBuffTile(name, permanent)
+	if tile then
+		return tile.TimerStart, tile.Combo
+	end
+	return nil, nil
 end
 
 const function IsPlayerFrozen(): boolean
@@ -132,6 +179,45 @@ const function CreateLocalFlyingEntity(
 	return SecureCall(LocalFlyingEntity, ReplicatedStorage.LocalFlyingEntity, id, pos, facing, data)
 end
 
+const EXPECTED_FOLDERS = { "FlowerZones", "Toys", "MonsterSpawners", "Honeycombs" }
+const EXPECTED_TOYS = { "Wealth Clock", "Sprout Summoner", "Field Booster" }
+const EXPECTED_SPAWNERS = { "Commando Chick", "CoconutCrab", "TunnelBear", "King Beetle Cave", "StumpSnail" }
+
+const function CheckCompatibility(): { string }
+	const issues: { string } = table.clone(HealthIssues)
+
+	const regular, perm = resolve_buff_tables()
+	if not regular and not perm then
+		table.insert(issues, "BuffTile.GetBuffTile upvalues not yet mounted (using public fallback)")
+	end
+
+	for _, folder_name in EXPECTED_FOLDERS do
+		if not workspace:FindFirstChild(folder_name) then
+			table.insert(issues, `workspace.{folder_name} not found (game layout changed?)`)
+		end
+	end
+
+	const toys_folder = workspace:FindFirstChild("Toys")
+	if toys_folder then
+		for _, toy_name in EXPECTED_TOYS do
+			if not toys_folder:FindFirstChild(toy_name) then
+				table.insert(issues, `workspace.Toys['{toy_name}'] missing (toy renamed?)`)
+			end
+		end
+	end
+
+	const spawners = workspace:FindFirstChild("MonsterSpawners")
+	if spawners then
+		for _, mob_name in EXPECTED_SPAWNERS do
+			if not spawners:FindFirstChild(mob_name) then
+				table.insert(issues, `workspace.MonsterSpawners['{mob_name}'] missing (spawner renamed?)`)
+			end
+		end
+	end
+
+	return issues
+end
+
 return {
 	SecureCall = SecureCall,
 	IsBeesmas = IsBeesmas,
@@ -149,10 +235,13 @@ return {
 	GetMobCooldown = GetMobCooldown,
 	IsMobReady = IsMobReady,
 
+	HealthIssues = HealthIssues,
+	CheckCompatibility = CheckCompatibility,
+
 	--for rbc mobs
 	LocalAnimation = ReplicatedStorage.LocalAnimation,
 	CreateLocalFlyingEntity = CreateLocalFlyingEntity,
-	FlyingEntitiesByID = debug.getupvalue(require(ReplicatedStorage.LocalFlyingEntity).new, 1),
+	FlyingEntitiesByID = safe_upvalue(LocalFlyingEntity, 1, "LocalFlyingEntity.new"),
 
 	--for planters upvalue
 	LocalPlanters = LocalPlanters,
@@ -172,11 +261,11 @@ return {
 	MemoryMatchGameTypes = require(ReplicatedStorage.MemoryMatchGameTypes),
 
 	--for stickers
-	StickerTypes = debug.getupvalue(require(ReplicatedStorage.Stickers.StickerTypes).GetTypes, 1) :: Types.Stickers,
+	StickerTypes = safe_upvalue(require(ReplicatedStorage.Stickers.StickerTypes).GetTypes, 1, "StickerTypes.GetTypes") :: Types.Stickers,
 
 	--for quests
-	Collectors = debug.getupvalue(require(ReplicatedStorage.Collectors).SyncStats, 1) :: Types.Collectors,
-	NPCData = debug.getupvalue(require(ReplicatedStorage.NPCs).Get, 1) :: Types.Npcs,
-	QuestData = debug.getupvalue(Quests.Get, 1) :: Types.Quests,
+	Collectors = safe_upvalue(require(ReplicatedStorage.Collectors).SyncStats, 1, "Collectors.SyncStats") :: Types.Collectors,
+	NPCData = safe_upvalue(require(ReplicatedStorage.NPCs).Get, 1, "NPCs.Get") :: Types.Npcs,
+	QuestData = safe_upvalue(Quests.Get, 1, "Quests.Get") :: Types.Quests,
 	QuestProgress = QuestProgress,
 }

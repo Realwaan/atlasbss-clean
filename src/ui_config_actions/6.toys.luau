@@ -80,7 +80,7 @@ OnChange("windshrine_check_favour", function()
 	const shrine = (cache :: any).WindShrine
 	const favor = if type(shrine) == "table" then (shrine.Favor or shrine.Favour) else (cache :: any).WindShrineFavor
 	if type(favor) ~= "number" then
-		notify("Wind Shrine", "Favor value not present in client cache", { Type = "warning" })
+		notify("Wind Shrine", "BSS keeps Wind Shrine favor server-side (not exposed in client cache)", { Type = "info" })
 		return
 	end
 
