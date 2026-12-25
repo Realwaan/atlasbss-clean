@@ -1,6 +1,35 @@
 const Types = require("@s/types")
 const State = require("@s/state")
 const Context = State.Context
+const ConfigValues = require("@s/core/config").Values
+
+const TASK_INTERRUPT_CATEGORY: { [string]: string } = {
+	combat = "Combat",
+	vicious = "Combat",
+	windy = "Combat",
+	antchallenge = "Combat",
+	planters = "Planters",
+	quests = "Quests",
+	toys = "Toys",
+	star_amulet = "Toys",
+	hive = "Toys",
+	progression = "Toys",
+}
+
+const function CanInterruptGather(task_name: string): boolean
+	const category = TASK_INTERRUPT_CATEGORY[task_name]
+	if not category then
+		return true
+	end
+	if ConfigValues["toys_interrupt"] == false then
+		return false
+	end
+	const wl = ConfigValues["toys_int_wl"]
+	if type(wl) == "table" and next(wl) ~= nil then
+		return wl[category] == true
+	end
+	return true
+end
 
 export type Task = {
 	read Name: string,
@@ -97,6 +126,9 @@ const function Cancel(name: string, bool: boolean?, task: Task?, cancel_key: Typ
 
 	local cancel: boolean?
 	if bool then
+		if cancel_key == "Cancelled" and State.Status == "farm" and not CanInterruptGather(name) then
+			return
+		end
 		const prio = Priorities[name]
 		cancel = if prio then prio <= task.Priority else nil
 	else
@@ -109,6 +141,9 @@ const function Cancel(name: string, bool: boolean?, task: Task?, cancel_key: Typ
 end
 
 const function CancelTask1(name: string)
+	if State.Status == "farm" and not CanInterruptGather(name) then
+		return
+	end
 	const t1 = State.Task1
 	const prio = Priorities[name]
 
@@ -137,4 +172,5 @@ return {
 	Cancel = Cancel,
 	CancelTask1 = CancelTask1,
 	CancelTask2 = CancelTask2,
+	CanInterruptGather = CanInterruptGather,
 }

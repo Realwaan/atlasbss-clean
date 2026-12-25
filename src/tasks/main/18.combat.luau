@@ -66,9 +66,21 @@ const TUNNEL_END = Vector3.new(410, 5, -45)
 const KING_BEETLE_ARENA = Vector3.new(187, 4, 140)
 
 local last_stinger = 0
+local last_starsaw = 0
 local last_oil = 0
 local mondo_was_alive = false
 local mondo_loot_until = 0
+
+const function can_use_combat_buff(kind: "stingers" | "starsaw", boss_label: string): boolean
+	if StateConfig[kind] ~= true then
+		return false
+	end
+	const wl = StateConfig[`{kind}_wl`]
+	if type(wl) == "table" and next(wl) ~= nil then
+		return wl[boss_label] == true
+	end
+	return true
+end
 
 const function ensure_baby_love(): boolean
 	if StateConfig["baby_love"] ~= true then
@@ -111,13 +123,16 @@ end
 
 const function maybe_use_combat_buffs(boss_label: string)
 	const now = os.clock()
-	if StateConfig["stingers"] == true and (now - last_stinger) >= 28 then
-		const wl = StateConfig["stingers_wl"]
-		if type(wl) ~= "table" or not next(wl) or wl[boss_label] == true then
-			if not Remotes.GetBuffInfo("Stinger") then
-				last_stinger = now
-				pcall(Remotes.Event.PlayerActivesCommand, { Name = "Stinger" })
-			end
+	if can_use_combat_buff("stingers", boss_label) and (now - last_stinger) >= 28 then
+		if not Remotes.GetBuffInfo("Stinger") then
+			last_stinger = now
+			pcall(Remotes.Event.PlayerActivesCommand, { Name = "Stinger" })
+		end
+	end
+	if can_use_combat_buff("starsaw", boss_label) and (now - last_starsaw) >= 28 then
+		if not Remotes.GetBuffInfo("Star Saw") then
+			last_starsaw = now
+			pcall(Remotes.Event.PlayerActivesCommand, { Name = "Stinger" })
 		end
 	end
 	if boss_label == "Coconut Crab" and StateConfig["crab_oil"] == true and (now - last_oil) >= 30 then
@@ -455,6 +470,7 @@ Manager.Add("combat", function()
 		if State.FieldName ~= "Stump Field" then
 			Field.Set("Stump Field", true, true)
 		end
+		maybe_use_combat_buffs("Stump Snail")
 		if State.Console then
 			State.Console.Status(true, "Training Stump Snail")
 		end
@@ -471,4 +487,5 @@ end
 return {
 	BugRunList = BUG_RUN_LIST,
 	AnyCombatEnabled = any_combat_enabled,
+	CanUseCombatBuff = can_use_combat_buff,
 }

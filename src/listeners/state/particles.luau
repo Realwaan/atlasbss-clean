@@ -110,6 +110,11 @@ export type FuzzbombData = {
 	Field: string?,
 }
 
+export type PuffshroomSporeData = {
+	read End: number,
+	Field: string?,
+}
+
 export type ParticlesState = {
 	Avoid: Types.AvoidMap,
 	Shower: { [Vector3]: ShowerData? },
@@ -120,6 +125,7 @@ export type ParticlesState = {
 	CrabCoconut: { [Vector3]: CoconutData? },
 	ComboCoconut: { [Vector3]: ComboCoconutData? },
 	Coconut: { [Vector3]: CoconutData? },
+	PuffshroomSpore: { [Vector3]: PuffshroomSporeData? },
 
 	Precise: { [number]: TargetData? },
 	PreciseGroup: { [number]: number? },
@@ -141,6 +147,7 @@ return function(items: Types.ItemsState)
 	items.CrabCoconut = {}
 	items.ComboCoconut = {}
 	items.Coconut = {}
+	items.PuffshroomSpore = {}
 
 	items.Precise = {}
 	items.PreciseGroup = {}

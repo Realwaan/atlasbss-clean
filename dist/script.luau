@@ -33,7 +33,7 @@ end
 if _G.dev == nil then _G.dev = false end
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.9.0"
+return "Atlas Clean v1.10.0"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -651,6 +651,35 @@ __ATLAS_MODS["@s/core/manager"] = function()
 local Types = __ATLAS_REQUIRE("@s/types")
 local State = __ATLAS_REQUIRE("@s/state")
 local Context = State.Context
+local ConfigValues = __ATLAS_REQUIRE("@s/core/config").Values
+
+local TASK_INTERRUPT_CATEGORY = {
+	combat = "Combat",
+	vicious = "Combat",
+	windy = "Combat",
+	antchallenge = "Combat",
+	planters = "Planters",
+	quests = "Quests",
+	toys = "Toys",
+	star_amulet = "Toys",
+	hive = "Toys",
+	progression = "Toys",
+}
+
+local function CanInterruptGather(task_name)
+	local category = TASK_INTERRUPT_CATEGORY[task_name]
+	if not category then
+		return true
+	end
+	if ConfigValues["toys_interrupt"] == false then
+		return false
+	end
+	local wl = ConfigValues["toys_int_wl"]
+	if type(wl) == "table" and next(wl) ~= nil then
+		return wl[category] == true
+	end
+	return true
+end
 
 
 
@@ -747,6 +776,9 @@ local function Cancel(name, bool, task, cancel_key, set_value)
 
 	local cancel
 	if bool then
+		if cancel_key == "Cancelled" and State.Status == "farm" and not CanInterruptGather(name) then
+			return
+		end
 		local prio = Priorities[name]
 		cancel = if prio then prio <= task.Priority else nil
 	else
@@ -759,6 +791,9 @@ local function Cancel(name, bool, task, cancel_key, set_value)
 end
 
 local function CancelTask1(name)
+	if State.Status == "farm" and not CanInterruptGather(name) then
+		return
+	end
 	local t1 = State.Task1
 	local prio = Priorities[name]
 
@@ -787,6 +822,7 @@ return {
 	Cancel = Cancel,
 	CancelTask1 = CancelTask1,
 	CancelTask2 = CancelTask2,
+	CanInterruptGather = CanInterruptGather,
 }
 end
 
@@ -2738,7 +2774,7 @@ local function get_quest_type(task_info)
 		if task_info.Item == "RoyalJelly" then
 			return if StateConfig.quest_rj then "RJ" else nil
 		else
-			return if StateConfig.quest_items then "Items" else nil
+			return if (StateConfig.quest_items or StateConfig.quest_feed_bees) then "Items" else nil
 		end
 	elseif task_info.Type == "Have Bees" then
 		return if StateConfig.quest_level_bees and task_info.Level then "Level" else nil
@@ -2882,15 +2918,19 @@ local function Refresh()
 							table.insert(list, quest)
 						end
 					elseif quest_type == "Items" and string.find(quest.Description, "Feed", 1, true) then
-						quest.Type = "Feed"
-						quest.Progress = task_prog
-						table.insert(priority, quest)
+						if StateConfig.quest_feed_bees then
+							quest.Type = "Feed"
+							quest.Item = task_info.Item
+							quest.Progress = task_prog
+							table.insert(priority, quest)
+						end
 					elseif
 						quest_type == "Craft"
 						or quest_type == "Share"
 						or quest_type == "RJ"
 						or quest_type == "Donate"
 					then
+						quest.Item = task_info.Item or (task_info).Recipe
 						quest.Progress = task_prog
 						table.insert(priority, quest)
 					elseif quest_type == "Puffshrooms" then
@@ -10536,66 +10576,17 @@ local function on_event(name, t)
 			return
 		end
 	elseif name == "PuffshroomSporeThrow" and StateConfig.puffs_enabled then
-		--todo puffs
-		--[[ for i,data in pairs(items.puffshroom) do
-			type SporeFXData = {
-				read Start: Vector3,
-				read End: Vector3,
+		local spore_data = t
+		if spore_data and typeof(spore_data.Start) == "Vector3" and typeof(spore_data.End) == "Vector3" then
+			local dist = (spore_data.End - spore_data.Start).Magnitude
+			local flight_sec = math.pow(math.max(1, dist), 0.7) / 6 + 0.35
+			Items.PuffshroomSpore[spore_data.End] = {
+				End = os.clock() + flight_sec + 4,
+				Field = nil,
 			}
-
-			type PuffshroomData = {
-				read Position: Vector3,
-				read timeleft: TextLabel,
-				read rarity: number,
-				read level: number,
-				Field: string?,
-			}
-
-			type PuffshroomSporeData = {
-				read End: number,
-				Field: string?,
-			}
-
-			if data.Position.X == instance.Start.X and data.Position.Z == instance.Start.Z then
-				local timeleft2 = 0
-				local time = data.timeleft.Text
-				local _,count = string.gsub(time, ":", "")
-
-				if count > 0 or string.find(time, "s", 1, true) then
-					local mins, secs
-					if count == 1 then mins, secs = string.match(time, "(%d+):(%d+)")
-					else secs = string.match(time, "%d+") end
-
-					if mins then timeleft2 += tonumber(mins) * 60 end
-					if secs then timeleft2 += tonumber(secs) end
-				end
-
-				if timeleft2 < atlas.puffshrooms.mintime or data.level > atlas.puffshrooms.max or data.level < atlas.puffshrooms.min then
-					break
-				end
-
-				if not data.Field then
-					data.Field = findfield(data.Position)
-					if not data.Field then items.puffshroom[i] = nil break end
-				end
-
-				if atlas.puffshrooms.fieldsbl and atlas.puffshrooms.fieldsbl[data.Field] or
-					data.rarity < rarities[atlas.puffshrooms.rarity] or
-					data.Field == "Stump Field" and ismobready("StumpSnail") or
-					data.Field == "Coconut Field" and ismobready("CoconutCrab") or
-					data.Field == "Mountain Top Field" and items.mondo
-				then break end
-
-				local time = math.pow((instance.End - instance.Start).magnitude, 0.7) / 6 + 0.2
-				items.puffshroomspore[instance.End] = {
-					End = os.clock() + time
-				}
-
-				manager.tasks.puffshrooms = true
-				if manager.task1 and manager.priority.puffshrooms < manager.task1.priority then manager.context.cancelled = true end
-				break
-			end
-		end ]]
+			Manager.EnabledTasks.puffshrooms = true
+			Manager.CancelTask1("puffshrooms")
+		end
 	elseif name == "MythicMeteor" then
 		--todo meteors
 		--[[ local meteor = {
@@ -11004,7 +10995,7 @@ local expire_buckets = {
 	Items.CrabCoconut,
 	Items.ComboCoconut,
 	Items.Coconut,
-	--Items.PuffshroomSpore,
+	Items.PuffshroomSpore,
 }
 
 -- stylua: ignore
@@ -11563,6 +11554,12 @@ local Types = __ATLAS_REQUIRE("@s/types")
 
 
 
+
+
+
+
+
+
 return function(items)
 	items.Avoid = {}
 
@@ -11575,6 +11572,7 @@ return function(items)
 	items.CrabCoconut = {}
 	items.ComboCoconut = {}
 	items.Coconut = {}
+	items.PuffshroomSpore = {}
 
 	items.Precise = {}
 	items.PreciseGroup = {}
@@ -23409,6 +23407,9 @@ local Materials = __ATLAS_REQUIRE("@s/features/materials").Run
 local FindField = __ATLAS_REQUIRE("@s/movement/field").Find
 local Equip = __ATLAS_REQUIRE("@s/features/equipment").Equip
 local Move = __ATLAS_REQUIRE("@s/movement").Move
+local WalkTo = __ATLAS_REQUIRE("@s/movement/walk").WalkTo
+
+local FESTIVE_GIFT_ICON = "1874564120"
 
 local State = __ATLAS_REQUIRE("@s/state")
 local Context = State.Context
@@ -23784,7 +23785,28 @@ Manager.Add("convert", function(context, rbc)
 		end
 
 		if StateConfig.convert_festive_gift then
-			--todo use raycasts to check if can collect token
+			local collectibles = if workspace then workspace:FindFirstChild("Collectibles") else nil
+			local root = State.Root
+			if collectibles and root then
+				local ray_params = RaycastParams.new()
+				ray_params.FilterType = Enum.RaycastFilterType.Exclude
+				ray_params.FilterDescendantsInstances = { State.Character, collectibles }
+				for _, tok in collectibles:GetChildren() do
+					if tok:IsA("BasePart") and tok.Transparency < 0.9 and (tok.Position - root.Position).Magnitude <= 45 then
+						local front = tok:FindFirstChild("FrontDecal")
+						local tex = if front and front:IsA("Decal") then front.Texture else ""
+						if string.find(tex, FESTIVE_GIFT_ICON, 1, true) then
+							local delta = tok.Position - root.Position
+							local blocked = workspace:Raycast(root.Position, delta, ray_params)
+							if not blocked then
+								WalkTo(State.Humanoid, root, tok.Position, 4)
+								task.wait(0.3)
+								break
+							end
+						end
+					end
+				end
+			end
 		end
 
 		WaitWhile(function()
@@ -27367,10 +27389,22 @@ local Context = State.Context
 local StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
 
 local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 local Field = __ATLAS_REQUIRE("@s/movement/field")
 local FindField = Field.Find
 local Move = __ATLAS_REQUIRE("@s/movement").Move
 local Quests = __ATLAS_REQUIRE("@s/features/quests")
+
+local function is_boss_blocking_field(field_name)
+	if field_name == "Stump Field" and Remotes.IsMobReady("StumpSnail") then
+		return true
+	elseif field_name == "Coconut Field" and Remotes.IsMobReady("CoconutCrab") then
+		return true
+	elseif field_name == "Mountain Top Field" and Items.Mondo ~= nil then
+		return true
+	end
+	return false
+end
 
 local RARITY_RANK = {
 	Common = 1,
@@ -27521,6 +27555,9 @@ local function select_best_puffshroom(puffs)
 		if puff.TimeLeft < min_time then
 			continue
 		end
+		if is_boss_blocking_field(puff.Field) then
+			continue
+		end
 
 		local matches_quest = quest_fields ~= nil and (quest_fields["*"] == true or quest_fields[puff.Field] == true)
 		if not matches_quest then
@@ -27590,6 +27627,25 @@ Manager.Add("puffshrooms", function()
 	local puffs = scan_puffshrooms()
 	local target = select_best_puffshroom(puffs)
 	if not target then
+		-- Follow landing puffshroom spores if no spawned puffshroom matched yet
+		local spores = Items.PuffshroomSpore
+		if enabled and type(spores) == "table" then
+			local bl = StateConfig["puffs_fields_bl"]
+			local now = os.clock()
+			for pos, sdata in spores do
+				if type(sdata) == "table" and sdata.End > now then
+					local sfield = sdata.Field or FindField(pos)
+					if sfield and not (type(bl) == "table" and bl[sfield] == true) and not is_boss_blocking_field(sfield) then
+						sdata.Field = sfield
+						if State.Console then
+							State.Console.Status(true, `Chasing Puffshroom Spore ({sfield})`)
+						end
+						Move(pos + Vector3.new(0, 3, 0), `Puffshroom Spore ({sfield})`)
+						return true
+					end
+				end
+			end
+		end
 		return true
 	end
 
@@ -27616,6 +27672,7 @@ return {
 	ParsePuffModel = parse_puff_model,
 	SelectBestPuffshroom = select_best_puffshroom,
 	ScanPuffshrooms = scan_puffshrooms,
+	IsBossBlockingField = is_boss_blocking_field,
 	RarityRank = RARITY_RANK,
 }
 end
@@ -27924,9 +27981,21 @@ local TUNNEL_END = Vector3.new(410, 5, -45)
 local KING_BEETLE_ARENA = Vector3.new(187, 4, 140)
 
 local last_stinger = 0
+local last_starsaw = 0
 local last_oil = 0
 local mondo_was_alive = false
 local mondo_loot_until = 0
+
+local function can_use_combat_buff(kind, boss_label)
+	if StateConfig[kind] ~= true then
+		return false
+	end
+	local wl = StateConfig[`{kind}_wl`]
+	if type(wl) == "table" and next(wl) ~= nil then
+		return wl[boss_label] == true
+	end
+	return true
+end
 
 local function ensure_baby_love()
 	if StateConfig["baby_love"] ~= true then
@@ -27969,13 +28038,16 @@ end
 
 local function maybe_use_combat_buffs(boss_label)
 	local now = os.clock()
-	if StateConfig["stingers"] == true and (now - last_stinger) >= 28 then
-		local wl = StateConfig["stingers_wl"]
-		if type(wl) ~= "table" or not next(wl) or wl[boss_label] == true then
-			if not Remotes.GetBuffInfo("Stinger") then
-				last_stinger = now
-				pcall(Remotes.Event.PlayerActivesCommand, { Name = "Stinger" })
-			end
+	if can_use_combat_buff("stingers", boss_label) and (now - last_stinger) >= 28 then
+		if not Remotes.GetBuffInfo("Stinger") then
+			last_stinger = now
+			pcall(Remotes.Event.PlayerActivesCommand, { Name = "Stinger" })
+		end
+	end
+	if can_use_combat_buff("starsaw", boss_label) and (now - last_starsaw) >= 28 then
+		if not Remotes.GetBuffInfo("Star Saw") then
+			last_starsaw = now
+			pcall(Remotes.Event.PlayerActivesCommand, { Name = "Stinger" })
 		end
 	end
 	if boss_label == "Coconut Crab" and StateConfig["crab_oil"] == true and (now - last_oil) >= 30 then
@@ -28313,6 +28385,7 @@ Manager.Add("combat", function()
 		if State.FieldName ~= "Stump Field" then
 			Field.Set("Stump Field", true, true)
 		end
+		maybe_use_combat_buffs("Stump Snail")
 		if State.Console then
 			State.Console.Status(true, "Training Stump Snail")
 		end
@@ -28329,6 +28402,7 @@ end
 return {
 	BugRunList = BUG_RUN_LIST,
 	AnyCombatEnabled = any_combat_enabled,
+	CanUseCombatBuff = can_use_combat_buff,
 }
 end
 
@@ -28450,6 +28524,27 @@ local function maybe_donate_cloud_vials()
 	return true
 end
 
+local function find_hidden_windy_cloud()
+	local clouds = if workspace then workspace:FindFirstChild("Clouds") else nil
+	if not clouds then
+		return nil, nil
+	end
+	for _, cloud in clouds:GetChildren() do
+		local is_windy = string.find(cloud.Name, "Windy", 1, true) ~= nil
+			or cloud:FindFirstChild("WindyCloud", true) ~= nil
+		if is_windy then
+			local part = if cloud:IsA("BasePart") then cloud else cloud:FindFirstChildWhichIsA("BasePart")
+			if part then
+				local fname = Field.Find(part.Position)
+				if fname and Field.FieldNames[fname] then
+					return part.Position, fname
+				end
+			end
+		end
+	end
+	return nil, nil
+end
+
 Manager.Add("windy", function()
 	if StateConfig["windy"] ~= true and StateConfig["vials_donate"] ~= true then
 		Manager.EnabledTasks.windy = nil
@@ -28461,7 +28556,20 @@ Manager.Add("windy", function()
 	end
 
 	local model, pos, lvl, field_name = find_active_windy()
-	if not model or not pos or not should_fight_windy(lvl) then
+	if not model or not pos then
+		if StateConfig["windy"] == true then
+			local cloud_pos, cloud_field = find_hidden_windy_cloud()
+			if cloud_pos and cloud_field then
+				if State.Console then
+					State.Console.Status(true, `Waking Windy Bee cloud ({cloud_field})`)
+				end
+				Move(cloud_pos + Vector3.new(0, 3, 0), `Windy Cloud ({cloud_field})`)
+				task.wait(0.8)
+			end
+		end
+		return true
+	end
+	if not should_fight_windy(lvl) then
 		return true
 	end
 
@@ -28683,11 +28791,31 @@ local Quests = __ATLAS_REQUIRE("@s/features/quests")
 local StateQuests = Quests.State
 local Field = __ATLAS_REQUIRE("@s/movement/field")
 local Move = __ATLAS_REQUIRE("@s/movement").Move
+local WalkTo = __ATLAS_REQUIRE("@s/movement/walk").WalkTo
 local Shops = __ATLAS_REQUIRE("@s/movement/shops")
 local Equip = __ATLAS_REQUIRE("@s/features/equipment").Equip
+local DoMemoryMatch = __ATLAS_REQUIRE("@s/features/memory_match")
 local Menus = __ATLAS_REQUIRE("@s/tasks/main/2.menus")
 local Webhook = __ATLAS_REQUIRE("@s/integrations/webhook")
 local HiveCells = __ATLAS_REQUIRE("@s/utils/hive_cells")
+
+local QUEST_MOB_TARGETS = {
+	Ladybug = { Spawner = "Ladybug Bush", Field = "Clover Field" },
+	["Rhino Beetle"] = { Spawner = "Rhino Bush", Field = "Clover Field" },
+	Spider = { Spawner = "Spider Cave", Field = "Spider Field" },
+	Mantis = { Spawner = "ForestMantis1", Field = "Pine Tree Forest" },
+	Scorpion = { Spawner = "RoseBush", Field = "Rose Field" },
+	Werewolf = { Spawner = "WerewolfCave", Field = "Cactus Field" },
+	["King Beetle"] = { Spawner = "King Beetle Cave", Field = "Clover Field" },
+	["Tunnel Bear"] = { Spawner = "TunnelBear", Field = "White HQ" },
+	["Coconut Crab"] = { Spawner = "CoconutCrab", Field = "Coconut Field" },
+}
+
+local MEMORY_MATCH_BOARDS = {
+	"Memory Match",
+	"Mega Memory Match",
+	"Extreme Memory Match",
+}
 
 local DEFAULT_COLOR_FIELDS = {
 	Blue = "Pine Tree Forest",
@@ -28986,6 +29114,115 @@ local function try_priority_quests()
 				pcall(Remotes.Event.PlayerActivesCommand, { Name = "Jelly Beans" })
 				return true
 			end
+		elseif q.Type == "Craft" and StateConfig.quest_craft == true then
+			-- Idle Blender only: never cancel user's active craft or spend Tickets
+			if cache.BlenderState == nil and type(q.Item) == "string" and q.Item ~= "" then
+				local toys = if workspace then workspace:FindFirstChild("Toys") else nil
+				local blender = if toys then toys:FindFirstChild("Blender") else nil
+				local platform = if blender then blender:FindFirstChild("Platform") else nil
+				local target_pos = if platform and platform:IsA("BasePart")
+					then platform.Position + Vector3.new(0, 3, 0)
+					else Shops.BadgeBearersGuild
+				if Move(target_pos, "Blender (Quest Craft)") then
+					last_priority_step = now
+					local remaining = if type(q.Progress) == "table" and type(q.Progress[2]) == "number"
+						then math.clamp(math.ceil(q.Progress[2]), 1, 25)
+						else 1
+					pcall(Remotes.Event.BlenderCommand, "PlaceOrder", {
+						Recipe = (q.Item:gsub("[%s%-]", "")),
+						Count = remaining,
+					})
+					task.wait(0.5)
+					return true
+				end
+			end
+		elseif q.Type == "Mob" and StateConfig.quest_mobs == true and type(q.MonsterType) == "string" then
+			local mob = QUEST_MOB_TARGETS[q.MonsterType]
+			if mob and Remotes.IsMobReady(mob.Spawner) then
+				local zones = if workspace then workspace:FindFirstChild("FlowerZones") else nil
+				local zone = if zones then zones:FindFirstChild(mob.Field) else nil
+				if zone and zone:IsA("BasePart") and Move(zone.Position + Vector3.new(0, 3, 0), `Quest Mob: {q.MonsterType}`) then
+					last_priority_step = now
+					local deadline = os.clock() + 14
+					local angle = 0
+					while os.clock() < deadline and State.Active and not Context.Cancelled and Remotes.IsMobReady(mob.Spawner) do
+						angle += 0.9
+						WalkTo(State.Humanoid, State.Root, zone.Position + Vector3.new(math.cos(angle) * 12, 3, math.sin(angle) * 12), 4)
+						task.wait(0.25)
+					end
+					return true
+				end
+			end
+		elseif q.Type == "Toy" and StateConfig.quest_toys == true and type(q.Toy) == "string" then
+			local toys = if workspace then workspace:FindFirstChild("Toys") else nil
+			local toy_obj = if toys then toys:FindFirstChild(q.Toy) else nil
+			local platform = if toy_obj then toy_obj:FindFirstChild("Platform") else nil
+			if toy_obj and platform and platform:IsA("BasePart") then
+				local ok_t, text, color, disabled = pcall(Remotes.Button, "Toys", true, Player, toy_obj)
+				if ok_t and color ~= "Red" and disabled ~= true and (type(text) ~= "string" or not text:lower():find("cooldown", 1, true)) then
+					if Move(platform.Position + Vector3.new(0, 3, 0), `Quest Toy: {q.Toy}`) then
+						last_priority_step = now
+						task.wait(0.25)
+						pcall(Remotes.Button, "Toys", false, Player, toy_obj)
+						task.wait(0.5)
+						return true
+					end
+				end
+			end
+		elseif q.Type == "Match" and StateConfig.quest_memory_match == true then
+			local toys = if workspace then workspace:FindFirstChild("Toys") else nil
+			if toys then
+				for _, board_name in ipairs(MEMORY_MATCH_BOARDS) do
+					local board = toys:FindFirstChild(board_name)
+					local platform = if board then board:FindFirstChild("Platform") else nil
+					if board and platform and platform:IsA("BasePart") then
+						local ok_t, text, color, disabled = pcall(Remotes.Button, "Toys", true, Player, board)
+						if ok_t and color ~= "Red" and disabled ~= true and (type(text) ~= "string" or not text:lower():find("cooldown", 1, true)) then
+							if Move(platform.Position + Vector3.new(0, 3, 0), `Quest Match: {board_name}`) then
+								last_priority_step = now
+								task.wait(0.25)
+								pcall(Remotes.Button, "Toys", false, Player, board)
+								task.wait(0.6)
+								pcall(DoMemoryMatch)
+								return true
+							end
+						end
+					end
+				end
+			end
+		elseif q.Type == "Donate" and StateConfig.quest_windshrine == true then
+			local last = if type(Remotes.StatTools) == "table" and type(Remotes.StatTools.GetLastCooldownTime) == "function"
+				then Remotes.StatTools.GetLastCooldownTime(cache, "WindShrine")
+				else nil
+			local now_srv = if workspace and type(workspace.GetServerTimeNow) == "function"
+				then workspace:GetServerTimeNow()
+				else os.time()
+			if type(last) ~= "number" or (now_srv - last) >= 3600 then
+				local eggs = if type(cache.Eggs) == "table" then cache.Eggs else {}
+				local item_key = if type(q.Item) == "string" and (eggs[q.Item] or 0) > 0
+					then q.Item
+					elseif (eggs.Treat or 0) > 0 then "Treat"
+					else nil
+				local npcs = if workspace then workspace:FindFirstChild("NPCs") else nil
+				local shrine = if npcs then npcs:FindFirstChild("Wind Shrine") else nil
+				local platform = if shrine then shrine:FindFirstChild("Platform") else nil
+				if item_key and platform and platform:IsA("BasePart") and Move(platform.Position + Vector3.new(0, 3, 0), "Wind Shrine (Quest)") then
+					last_priority_step = now
+					pcall(Remotes.Event.WindShrineDonation, item_key, 1)
+					pcall(Remotes.Event.WindShrineTrigger)
+					task.wait(0.8)
+					return true
+				end
+			end
+		elseif q.Type == "Rage" and StateConfig.quest_rage_tokens == true then
+			for _, field_name in { "Spider Field", "Clover Field", "Rose Field" } do
+				if Field.FieldNames[field_name] then
+					if State.FieldName ~= field_name then
+						Field.Set(field_name, true, true)
+					end
+					break
+				end
+			end
 		end
 	end
 
@@ -29085,6 +29322,7 @@ return {
 	PickFarmQuest = pick_farm_quest,
 	IsBeeRJAllowed = is_bee_rj_allowed,
 	GetBearRank = get_bear_rank,
+	TryPriorityQuests = try_priority_quests,
 }
 end
 
@@ -30089,10 +30327,51 @@ local Player = Services.LocalPlayer
 local Lighting = Services.Lighting
 local Field = __ATLAS_REQUIRE("@s/movement/field")
 local Move = __ATLAS_REQUIRE("@s/movement").Move
+local WalkTo = __ATLAS_REQUIRE("@s/movement/walk").WalkTo
 local DoMemoryMatch = __ATLAS_REQUIRE("@s/features/memory_match")
 local WindShrine = __ATLAS_REQUIRE("@s/features/wind_shrine")
 local Stickers = __ATLAS_REQUIRE("@s/features/stickers")
 local Beequips = __ATLAS_REQUIRE("@s/features/beequips")
+local RBC = __ATLAS_REQUIRE("@s/features/rbc")
+
+local LOOT_DROP_TOYS = {
+	["Honeystorm"] = true,
+	["Mythic Meteor Shower"] = true,
+	["Snow Machine"] = true,
+	["Samovar"] = true,
+	["Stockings"] = true,
+	["Onett's Lid Art"] = true,
+	["Beesmas Feast"] = true,
+	["Honeyday Candles"] = true,
+	["Gingerbread House"] = true,
+}
+
+local function sweep_nearby_toy_loot(origin, duration_sec)
+	local collectibles = if workspace then workspace:FindFirstChild("Collectibles") else nil
+	if not collectibles then
+		return
+	end
+	local deadline = os.clock() + duration_sec
+	while os.clock() < deadline and State.Active and not Context.Cancelled do
+		local best_pos = nil
+		local best_dist = 42
+		for _, tok in collectibles:GetChildren() do
+			if tok:IsA("BasePart") and tok.Transparency < 0.9 then
+				local d = (tok.Position - origin).Magnitude
+				if d < best_dist and math.abs(tok.Position.Y - origin.Y) <= 10 then
+					best_dist = d
+					best_pos = tok.Position
+				end
+			end
+		end
+		if best_pos then
+			WalkTo(State.Humanoid, State.Root, best_pos, 4)
+			task.wait(0.2)
+		else
+			task.wait(0.35)
+		end
+	end
+end
 
 
 
@@ -30212,6 +30491,10 @@ local function try_field_boosters(cache)
 	if StateConfig["boosters_enabled"] ~= true then
 		return nil
 	end
+	local in_rbc = RBC.GetActiveChallenge(cache) ~= nil
+	if RBC.ShouldSuppressOutsideRBC("boosters", in_rbc) then
+		return nil
+	end
 	local bl = StateConfig["boosters_fields_bl"]
 	local min_boost = if type(StateConfig["boosters_min"]) == "number" then StateConfig["boosters_min"] else 1
 	local wanted_boost = if type(StateConfig["boosters_wanted"]) == "number" then StateConfig["boosters_wanted"] else 1
@@ -30288,8 +30571,16 @@ local function is_toy_ready(toy, toy_times, now)
 	if StateConfig[toy.ConfigKey] ~= true then
 		return false
 	end
-	if toy.ConfigKey == "boosters_enabled" and not is_booster_allowed(toy.ToyName) then
-		return false
+	if toy.ConfigKey == "boosters_enabled" then
+		if not is_booster_allowed(toy.ToyName) then
+			return false
+		end
+		if StateConfig["rbc_booster_srbc"] == true then
+			local ok_c, cache = pcall(Remotes.Cache)
+			if not (ok_c and RBC.GetActiveChallenge(cache) ~= nil) then
+				return false
+			end
+		end
 	end
 	if toy.RequiresCannon and StateConfig["cannon"] ~= true and StateConfig["tween_enabled"] ~= true then
 		return false
@@ -30378,14 +30669,18 @@ Manager.Add("toys", function(_context)
 		if toy.MemoryMatch then
 			task.wait(0.5)
 			DoMemoryMatch()
+		elseif LOOT_DROP_TOYS[toy.ToyName] then
+			task.wait(0.8)
+			sweep_nearby_toy_loot(platform.Position, 3.5)
 		end
 	end
 
 	-- Extended toy-tab automation (Wind Shrine, Stickers, Condenser, Dapper Shop / Beequips)
+	local in_rbc = RBC.GetActiveChallenge(cache) ~= nil
 	if WindShrine.TryDonate(cache) then
 		return true
 	end
-	if Stickers.TryStickerStack(cache) then
+	if not RBC.ShouldSuppressOutsideRBC("stacker", in_rbc) and Stickers.TryStickerStack(cache) then
 		return true
 	end
 	if Stickers.TryDiscardStickers(cache) > 0 then
@@ -33659,6 +33954,15 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.10.0 (Atlas Clean — End-to-End Gameplay Depth)",
+		Changes = {
+			"Completed Quests priority dispatcher (20.quests.luau + features/quests.luau): executes Craft (idle Blender via BlenderCommand), Mob, Toy, Memory Match, Wind Shrine Donate, and Rage token quests + fixed quest_feed_bees gating",
+			"Enforced Gather Interrupt Whitelist (toys_interrupt / toys_int_wl) in core/manager.luau and RBC-only Booster & Sticker Stacker suppression (rbc_booster_srbc / rbc_stacker_rbc) in 25.toys.luau",
+			"Wired Star Saw combat usage (starsaw / starsaw_wl) in 18.combat.luau, raycast Festive Gift pickup during hive convert (1.convert.luau), and post-activation loot token sweep for drop toys",
+			"Hardened Puffshrooms with boss-field safety (skips live Stump Snail / Coconut Crab / Mondo Chick) + PuffshroomSporeThrow landing tracking, and added Windy Bee hidden cloud wakeup",
+		},
+	},
 	{
 		Version = "v1.9.0 (Atlas Clean — Live-BSS Schema Overhaul)",
 		Changes = {

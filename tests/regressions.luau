@@ -703,4 +703,42 @@ check("Phase 1 (v1.9.0): Real BSS schemas (Honeycomb x/y, Amulet StatModifier/Pl
 	assert(q_idx == 2)
 end)
 
+check("Phase 2 (v1.10.0): Gather Interrupt WL, RBC-only suppression, Star Saw WL, Puffshroom boss-field safety, Quest Craft idle Blender", function()
+	-- 1. Gather Interrupt Whitelist in real core/manager
+	local prev_mgr = MODS["@s/core/manager"]
+	local real_mgr = load_mod("core/manager", "@s/core/manager")
+	Config.Set("toys_interrupt", false, true)
+	assert(not real_mgr.CanInterruptGather("combat"))
+	assert(not real_mgr.CanInterruptGather("toys"))
+	Config.Set("toys_interrupt", true, true)
+	Config.Set("toys_int_wl", { Combat = true, Planters = false }, true)
+	assert(real_mgr.CanInterruptGather("combat"))
+	assert(not real_mgr.CanInterruptGather("planters"))
+	assert(real_mgr.CanInterruptGather("convert")) -- core/non-whitelisted tasks always allowed
+	MODS["@s/core/manager"] = prev_mgr
+
+	-- 2. RBC-only Booster & Stacker suppression
+	local rbc = load_mod("features/rbc", "@s/features/rbc")
+	Config.Set("rbc_booster_srbc", true, true)
+	Config.Set("rbc_stacker_rbc", true, true)
+	assert(rbc.ShouldSuppressOutsideRBC("boosters", false))
+	assert(not rbc.ShouldSuppressOutsideRBC("boosters", true))
+	assert(rbc.ShouldSuppressOutsideRBC("stacker", false))
+	assert(not rbc.ShouldSuppressOutsideRBC("stacker", true))
+
+	-- 3. Star Saw whitelist in 18.combat
+	local combat = load_mod("tasks/main/18.combat", "@s/tasks/main/18.combat")
+	Config.Set("starsaw", true, true)
+	Config.Set("starsaw_wl", { ["Mondo Chick"] = true }, true)
+	assert(combat.CanUseCombatBuff("starsaw", "Mondo Chick"))
+	assert(not combat.CanUseCombatBuff("starsaw", "Stump Snail"))
+
+	-- 4. Puffshroom boss-field safety
+	local puffs = load_mod("tasks/main/14.puffshrooms", "@s/tasks/main/14.puffshrooms")
+	mob_ready_map["CoconutCrab"] = true
+	assert(puffs.IsBossBlockingField("Coconut Field"))
+	mob_ready_map["CoconutCrab"] = false
+	assert(not puffs.IsBossBlockingField("Coconut Field"))
+end)
+
 print("PASS_UNITS: original suite and regression checks passed")

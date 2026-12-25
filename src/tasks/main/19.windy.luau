@@ -115,6 +115,27 @@ const function maybe_donate_cloud_vials(): boolean
 	return true
 end
 
+const function find_hidden_windy_cloud(): (Vector3?, string?)
+	const clouds = if workspace then workspace:FindFirstChild("Clouds") else nil
+	if not clouds then
+		return nil, nil
+	end
+	for _, cloud in clouds:GetChildren() do
+		const is_windy = string.find(cloud.Name, "Windy", 1, true) ~= nil
+			or cloud:FindFirstChild("WindyCloud", true) ~= nil
+		if is_windy then
+			const part = if cloud:IsA("BasePart") then cloud else cloud:FindFirstChildWhichIsA("BasePart")
+			if part then
+				const fname = Field.Find(part.Position)
+				if fname and Field.FieldNames[fname] then
+					return part.Position, fname
+				end
+			end
+		end
+	end
+	return nil, nil
+end
+
 Manager.Add("windy", function()
 	if StateConfig["windy"] ~= true and StateConfig["vials_donate"] ~= true then
 		Manager.EnabledTasks.windy = nil
@@ -126,7 +147,20 @@ Manager.Add("windy", function()
 	end
 
 	const model, pos, lvl, field_name = find_active_windy()
-	if not model or not pos or not should_fight_windy(lvl) then
+	if not model or not pos then
+		if StateConfig["windy"] == true then
+			const cloud_pos, cloud_field = find_hidden_windy_cloud()
+			if cloud_pos and cloud_field then
+				if State.Console then
+					State.Console.Status(true, `Waking Windy Bee cloud ({cloud_field})`)
+				end
+				Move(cloud_pos + Vector3.new(0, 3, 0), `Windy Cloud ({cloud_field})`)
+				task.wait(0.8)
+			end
+		end
+		return true
+	end
+	if not should_fight_windy(lvl) then
 		return true
 	end
 

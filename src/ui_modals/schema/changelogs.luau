@@ -1,5 +1,14 @@
 return {
 	{
+		Version = "v1.10.0 (Atlas Clean — End-to-End Gameplay Depth)",
+		Changes = {
+			"Completed Quests priority dispatcher (20.quests.luau + features/quests.luau): executes Craft (idle Blender via BlenderCommand), Mob, Toy, Memory Match, Wind Shrine Donate, and Rage token quests + fixed quest_feed_bees gating",
+			"Enforced Gather Interrupt Whitelist (toys_interrupt / toys_int_wl) in core/manager.luau and RBC-only Booster & Sticker Stacker suppression (rbc_booster_srbc / rbc_stacker_rbc) in 25.toys.luau",
+			"Wired Star Saw combat usage (starsaw / starsaw_wl) in 18.combat.luau, raycast Festive Gift pickup during hive convert (1.convert.luau), and post-activation loot token sweep for drop toys",
+			"Hardened Puffshrooms with boss-field safety (skips live Stump Snail / Coconut Crab / Mondo Chick) + PuffshroomSporeThrow landing tracking, and added Windy Bee hidden cloud wakeup",
+		},
+	},
+	{
 		Version = "v1.9.0 (Atlas Clean — Live-BSS Schema Overhaul)",
 		Changes = {
 			"Fixed Honeycomb cell schema (utils/hive_cells.luau): reads real BSS x{col}.y{row} keys, cell.Type, cell.Traits ('Gifted'/'Radioactive'), cell.Mutas, and exact BeeStats.LevelBondReqs (1..25) across Hive automation, 5x10 Slot Picker, Hive Honey calculator, and Quests",

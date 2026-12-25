@@ -10,6 +10,9 @@ const Materials = require("@s/features/materials").Run
 const FindField = require("@s/movement/field").Find
 const Equip = require("@s/features/equipment").Equip
 const Move = require("@s/movement").Move
+const WalkTo = require("@s/movement/walk").WalkTo
+
+const FESTIVE_GIFT_ICON = "1874564120"
 
 const State = require("@s/state")
 const Context = State.Context
@@ -385,7 +388,28 @@ Manager.Add("convert", function(context, rbc)
 		end
 
 		if StateConfig.convert_festive_gift then
-			--todo use raycasts to check if can collect token
+			const collectibles = if workspace then workspace:FindFirstChild("Collectibles") else nil
+			const root = State.Root
+			if collectibles and root then
+				const ray_params = RaycastParams.new()
+				ray_params.FilterType = Enum.RaycastFilterType.Exclude
+				ray_params.FilterDescendantsInstances = { State.Character, collectibles }
+				for _, tok in collectibles:GetChildren() do
+					if tok:IsA("BasePart") and tok.Transparency < 0.9 and (tok.Position - root.Position).Magnitude <= 45 then
+						const front = tok:FindFirstChild("FrontDecal")
+						const tex = if front and front:IsA("Decal") then front.Texture else ""
+						if string.find(tex, FESTIVE_GIFT_ICON, 1, true) then
+							const delta = tok.Position - root.Position
+							const blocked = workspace:Raycast(root.Position, delta, ray_params)
+							if not blocked then
+								WalkTo(State.Humanoid, root, tok.Position, 4)
+								task.wait(0.3)
+								break
+							end
+						end
+					end
+				end
+			end
 		end
 
 		WaitWhile(function()

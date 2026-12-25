@@ -14,11 +14,31 @@ const Quests = require("@s/features/quests")
 const StateQuests = Quests.State
 const Field = require("@s/movement/field")
 const Move = require("@s/movement").Move
+const WalkTo = require("@s/movement/walk").WalkTo
 const Shops = require("@s/movement/shops")
 const Equip = require("@s/features/equipment").Equip
+const DoMemoryMatch = require("@s/features/memory_match")
 const Menus = require("@s/tasks/main/2.menus")
 const Webhook = require("@s/integrations/webhook")
 const HiveCells = require("@s/utils/hive_cells")
+
+const QUEST_MOB_TARGETS: { [string]: { Spawner: string, Field: string } } = {
+	Ladybug = { Spawner = "Ladybug Bush", Field = "Clover Field" },
+	["Rhino Beetle"] = { Spawner = "Rhino Bush", Field = "Clover Field" },
+	Spider = { Spawner = "Spider Cave", Field = "Spider Field" },
+	Mantis = { Spawner = "ForestMantis1", Field = "Pine Tree Forest" },
+	Scorpion = { Spawner = "RoseBush", Field = "Rose Field" },
+	Werewolf = { Spawner = "WerewolfCave", Field = "Cactus Field" },
+	["King Beetle"] = { Spawner = "King Beetle Cave", Field = "Clover Field" },
+	["Tunnel Bear"] = { Spawner = "TunnelBear", Field = "White HQ" },
+	["Coconut Crab"] = { Spawner = "CoconutCrab", Field = "Coconut Field" },
+}
+
+const MEMORY_MATCH_BOARDS = {
+	"Memory Match",
+	"Mega Memory Match",
+	"Extreme Memory Match",
+}
 
 const DEFAULT_COLOR_FIELDS: { [string]: string } = {
 	Blue = "Pine Tree Forest",
@@ -317,6 +337,115 @@ const function try_priority_quests(): boolean
 				pcall(Remotes.Event.PlayerActivesCommand, { Name = "Jelly Beans" })
 				return true
 			end
+		elseif q.Type == "Craft" and StateConfig.quest_craft == true then
+			-- Idle Blender only: never cancel user's active craft or spend Tickets
+			if cache.BlenderState == nil and type(q.Item) == "string" and q.Item ~= "" then
+				const toys = if workspace then workspace:FindFirstChild("Toys") else nil
+				const blender = if toys then toys:FindFirstChild("Blender") else nil
+				const platform = if blender then blender:FindFirstChild("Platform") else nil
+				const target_pos = if platform and platform:IsA("BasePart")
+					then platform.Position + Vector3.new(0, 3, 0)
+					else Shops.BadgeBearersGuild
+				if Move(target_pos, "Blender (Quest Craft)") then
+					last_priority_step = now
+					const remaining = if type(q.Progress) == "table" and type(q.Progress[2]) == "number"
+						then math.clamp(math.ceil(q.Progress[2]), 1, 25)
+						else 1
+					pcall(Remotes.Event.BlenderCommand, "PlaceOrder", {
+						Recipe = (q.Item:gsub("[%s%-]", "")),
+						Count = remaining,
+					})
+					task.wait(0.5)
+					return true
+				end
+			end
+		elseif q.Type == "Mob" and StateConfig.quest_mobs == true and type(q.MonsterType) == "string" then
+			const mob = QUEST_MOB_TARGETS[q.MonsterType]
+			if mob and Remotes.IsMobReady(mob.Spawner) then
+				const zones = if workspace then workspace:FindFirstChild("FlowerZones") else nil
+				const zone = if zones then zones:FindFirstChild(mob.Field) else nil
+				if zone and zone:IsA("BasePart") and Move(zone.Position + Vector3.new(0, 3, 0), `Quest Mob: {q.MonsterType}`) then
+					last_priority_step = now
+					const deadline = os.clock() + 14
+					local angle = 0
+					while os.clock() < deadline and State.Active and not Context.Cancelled and Remotes.IsMobReady(mob.Spawner) do
+						angle += 0.9
+						WalkTo(State.Humanoid, State.Root, zone.Position + Vector3.new(math.cos(angle) * 12, 3, math.sin(angle) * 12), 4)
+						task.wait(0.25)
+					end
+					return true
+				end
+			end
+		elseif q.Type == "Toy" and StateConfig.quest_toys == true and type(q.Toy) == "string" then
+			const toys = if workspace then workspace:FindFirstChild("Toys") else nil
+			const toy_obj = if toys then toys:FindFirstChild(q.Toy) else nil
+			const platform = if toy_obj then toy_obj:FindFirstChild("Platform") else nil
+			if toy_obj and platform and platform:IsA("BasePart") then
+				const ok_t, text, color, disabled = pcall(Remotes.Button, "Toys", true, Player, toy_obj)
+				if ok_t and color ~= "Red" and disabled ~= true and (type(text) ~= "string" or not text:lower():find("cooldown", 1, true)) then
+					if Move(platform.Position + Vector3.new(0, 3, 0), `Quest Toy: {q.Toy}`) then
+						last_priority_step = now
+						task.wait(0.25)
+						pcall(Remotes.Button, "Toys", false, Player, toy_obj)
+						task.wait(0.5)
+						return true
+					end
+				end
+			end
+		elseif q.Type == "Match" and StateConfig.quest_memory_match == true then
+			const toys = if workspace then workspace:FindFirstChild("Toys") else nil
+			if toys then
+				for _, board_name in ipairs(MEMORY_MATCH_BOARDS) do
+					const board = toys:FindFirstChild(board_name)
+					const platform = if board then board:FindFirstChild("Platform") else nil
+					if board and platform and platform:IsA("BasePart") then
+						const ok_t, text, color, disabled = pcall(Remotes.Button, "Toys", true, Player, board)
+						if ok_t and color ~= "Red" and disabled ~= true and (type(text) ~= "string" or not text:lower():find("cooldown", 1, true)) then
+							if Move(platform.Position + Vector3.new(0, 3, 0), `Quest Match: {board_name}`) then
+								last_priority_step = now
+								task.wait(0.25)
+								pcall(Remotes.Button, "Toys", false, Player, board)
+								task.wait(0.6)
+								pcall(DoMemoryMatch)
+								return true
+							end
+						end
+					end
+				end
+			end
+		elseif q.Type == "Donate" and StateConfig.quest_windshrine == true then
+			const last = if type(Remotes.StatTools) == "table" and type(Remotes.StatTools.GetLastCooldownTime) == "function"
+				then Remotes.StatTools.GetLastCooldownTime(cache, "WindShrine")
+				else nil
+			const now_srv = if workspace and type(workspace.GetServerTimeNow) == "function"
+				then workspace:GetServerTimeNow()
+				else os.time()
+			if type(last) ~= "number" or (now_srv - last) >= 3600 then
+				const eggs = if type(cache.Eggs) == "table" then cache.Eggs else {}
+				const item_key = if type(q.Item) == "string" and (eggs[q.Item] or 0) > 0
+					then q.Item
+					elseif (eggs.Treat or 0) > 0 then "Treat"
+					else nil
+				const npcs = if workspace then workspace:FindFirstChild("NPCs") else nil
+				const shrine = if npcs then npcs:FindFirstChild("Wind Shrine") else nil
+				const platform = if shrine then shrine:FindFirstChild("Platform") else nil
+				if item_key and platform and platform:IsA("BasePart") and Move(platform.Position + Vector3.new(0, 3, 0), "Wind Shrine (Quest)") then
+					last_priority_step = now
+					pcall(Remotes.Event.WindShrineDonation, item_key, 1)
+					pcall(Remotes.Event.WindShrineTrigger)
+					task.wait(0.8)
+					return true
+				end
+			end
+		elseif q.Type == "Rage" and StateConfig.quest_rage_tokens == true then
+			for _, field_name in { "Spider Field", "Clover Field", "Rose Field" } do
+				if Field.FieldNames[field_name] then
+					if State.FieldName ~= field_name then
+						Field.Set(field_name, true, true)
+					end
+					break
+				end
+			end
 		end
 	end
 
@@ -416,4 +545,5 @@ return {
 	PickFarmQuest = pick_farm_quest,
 	IsBeeRJAllowed = is_bee_rj_allowed,
 	GetBearRank = get_bear_rank,
+	TryPriorityQuests = try_priority_quests,
 }

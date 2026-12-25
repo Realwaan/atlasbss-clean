@@ -177,6 +177,7 @@ def run_luau_tests(args, root: str, luau_bin: str) -> int:
         "tasks/main/25.toys": open(os.path.join(src_dir, "tasks", "main", "25.toys.luau"), encoding="utf-8").read(),
         "utils/format": open(os.path.join(src_dir, "utils", "format.luau"), encoding="utf-8").read(),
         "utils/hive_cells": open(os.path.join(src_dir, "utils", "hive_cells.luau"), encoding="utf-8").read(),
+        "core/manager": open(os.path.join(src_dir, "core", "manager.luau"), encoding="utf-8").read(),
     }
 
     for path in (Path(src_dir) / "ui_schema").glob("*.luau"):
@@ -620,6 +621,7 @@ load_mod("features/stickers", "@s/features/stickers")
 load_mod("features/beequips", "@s/features/beequips")
 load_mod("features/hive", "@s/features/hive")
 load_mod("features/progression", "@s/features/progression")
+load_mod("features/rbc", "@s/features/rbc")
 local CombatMod = load_mod("tasks/main/18.combat", "@s/tasks/main/18.combat")
 local QuestsMod = load_mod("tasks/main/20.quests", "@s/tasks/main/20.quests")
 local PlantersMod = load_mod("tasks/main/22.planters", "@s/tasks/main/22.planters")

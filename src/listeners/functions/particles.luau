@@ -286,66 +286,17 @@ const function on_event(name: string, t: unknown): ...unknown
 			return
 		end
 	elseif name == "PuffshroomSporeThrow" and StateConfig.puffs_enabled then
-		--todo puffs
-		--[[ for i,data in pairs(items.puffshroom) do
-			export type SporeFXData = {
-				read Start: Vector3,
-				read End: Vector3,
+		const spore_data = t :: { Start: Vector3?, End: Vector3? }
+		if spore_data and typeof(spore_data.Start) == "Vector3" and typeof(spore_data.End) == "Vector3" then
+			const dist = (spore_data.End - spore_data.Start).Magnitude
+			const flight_sec = math.pow(math.max(1, dist), 0.7) / 6 + 0.35
+			Items.PuffshroomSpore[spore_data.End] = {
+				End = os.clock() + flight_sec + 4,
+				Field = nil,
 			}
-
-			export type PuffshroomData = {
-				read Position: Vector3,
-				read timeleft: TextLabel,
-				read rarity: number,
-				read level: number,
-				Field: string?,
-			}
-
-			export type PuffshroomSporeData = {
-				read End: number,
-				Field: string?,
-			}
-
-			if data.Position.X == instance.Start.X and data.Position.Z == instance.Start.Z then
-				local timeleft2 = 0
-				local time = data.timeleft.Text
-				local _,count = string.gsub(time, ":", "")
-
-				if count > 0 or string.find(time, "s", 1, true) then
-					local mins, secs
-					if count == 1 then mins, secs = string.match(time, "(%d+):(%d+)")
-					else secs = string.match(time, "%d+") end
-
-					if mins then timeleft2 += tonumber(mins) * 60 end
-					if secs then timeleft2 += tonumber(secs) end
-				end
-
-				if timeleft2 < atlas.puffshrooms.mintime or data.level > atlas.puffshrooms.max or data.level < atlas.puffshrooms.min then
-					break
-				end
-
-				if not data.Field then
-					data.Field = findfield(data.Position)
-					if not data.Field then items.puffshroom[i] = nil break end
-				end
-
-				if atlas.puffshrooms.fieldsbl and atlas.puffshrooms.fieldsbl[data.Field] or
-					data.rarity < rarities[atlas.puffshrooms.rarity] or
-					data.Field == "Stump Field" and ismobready("StumpSnail") or
-					data.Field == "Coconut Field" and ismobready("CoconutCrab") or
-					data.Field == "Mountain Top Field" and items.mondo
-				then break end
-
-				local time = math.pow((instance.End - instance.Start).magnitude, 0.7) / 6 + 0.2
-				items.puffshroomspore[instance.End] = {
-					End = os.clock() + time
-				}
-
-				manager.tasks.puffshrooms = true
-				if manager.task1 and manager.priority.puffshrooms < manager.task1.priority then manager.context.cancelled = true end
-				break
-			end
-		end ]]
+			Manager.EnabledTasks.puffshrooms = true
+			Manager.CancelTask1("puffshrooms")
+		end
 	elseif name == "MythicMeteor" then
 		--todo meteors
 		--[[ local meteor = {

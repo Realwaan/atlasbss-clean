@@ -15,7 +15,7 @@ const expire_buckets = {
 	Items.CrabCoconut,
 	Items.ComboCoconut,
 	Items.Coconut,
-	--Items.PuffshroomSpore,
+	Items.PuffshroomSpore,
 }
 
 -- stylua: ignore

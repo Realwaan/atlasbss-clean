@@ -9,10 +9,51 @@ const Player = Services.LocalPlayer
 const Lighting = Services.Lighting
 const Field = require("@s/movement/field")
 const Move = require("@s/movement").Move
+const WalkTo = require("@s/movement/walk").WalkTo
 const DoMemoryMatch = require("@s/features/memory_match")
 const WindShrine = require("@s/features/wind_shrine")
 const Stickers = require("@s/features/stickers")
 const Beequips = require("@s/features/beequips")
+const RBC = require("@s/features/rbc")
+
+const LOOT_DROP_TOYS: { [string]: boolean } = {
+	["Honeystorm"] = true,
+	["Mythic Meteor Shower"] = true,
+	["Snow Machine"] = true,
+	["Samovar"] = true,
+	["Stockings"] = true,
+	["Onett's Lid Art"] = true,
+	["Beesmas Feast"] = true,
+	["Honeyday Candles"] = true,
+	["Gingerbread House"] = true,
+}
+
+const function sweep_nearby_toy_loot(origin: Vector3, duration_sec: number)
+	const collectibles = if workspace then workspace:FindFirstChild("Collectibles") else nil
+	if not collectibles then
+		return
+	end
+	const deadline = os.clock() + duration_sec
+	while os.clock() < deadline and State.Active and not Context.Cancelled do
+		local best_pos: Vector3? = nil
+		local best_dist = 42
+		for _, tok in collectibles:GetChildren() do
+			if tok:IsA("BasePart") and tok.Transparency < 0.9 then
+				const d = (tok.Position - origin).Magnitude
+				if d < best_dist and math.abs(tok.Position.Y - origin.Y) <= 10 then
+					best_dist = d
+					best_pos = tok.Position
+				end
+			end
+		end
+		if best_pos then
+			WalkTo(State.Humanoid, State.Root, best_pos, 4)
+			task.wait(0.2)
+		else
+			task.wait(0.35)
+		end
+	end
+end
 
 type ToyEntry = {
 	read ConfigKey: string,
@@ -132,6 +173,10 @@ const function try_field_boosters(cache: any): string?
 	if StateConfig["boosters_enabled"] ~= true then
 		return nil
 	end
+	const in_rbc = RBC.GetActiveChallenge(cache) ~= nil
+	if RBC.ShouldSuppressOutsideRBC("boosters", in_rbc) then
+		return nil
+	end
 	const bl = StateConfig["boosters_fields_bl"]
 	const min_boost = if type(StateConfig["boosters_min"]) == "number" then StateConfig["boosters_min"] else 1
 	const wanted_boost = if type(StateConfig["boosters_wanted"]) == "number" then StateConfig["boosters_wanted"] else 1
@@ -208,8 +253,16 @@ const function is_toy_ready(toy: ToyEntry, toy_times: { [string]: number }, now:
 	if StateConfig[toy.ConfigKey] ~= true then
 		return false
 	end
-	if toy.ConfigKey == "boosters_enabled" and not is_booster_allowed(toy.ToyName) then
-		return false
+	if toy.ConfigKey == "boosters_enabled" then
+		if not is_booster_allowed(toy.ToyName) then
+			return false
+		end
+		if StateConfig["rbc_booster_srbc"] == true then
+			const ok_c, cache = pcall(Remotes.Cache)
+			if not (ok_c and RBC.GetActiveChallenge(cache) ~= nil) then
+				return false
+			end
+		end
 	end
 	if toy.RequiresCannon and StateConfig["cannon"] ~= true and StateConfig["tween_enabled"] ~= true then
 		return false
@@ -298,14 +351,18 @@ Manager.Add("toys", function(_context)
 		if toy.MemoryMatch then
 			task.wait(0.5)
 			DoMemoryMatch()
+		elseif LOOT_DROP_TOYS[toy.ToyName] then
+			task.wait(0.8)
+			sweep_nearby_toy_loot(platform.Position, 3.5)
 		end
 	end
 
 	-- Extended toy-tab automation (Wind Shrine, Stickers, Condenser, Dapper Shop / Beequips)
+	const in_rbc = RBC.GetActiveChallenge(cache) ~= nil
 	if WindShrine.TryDonate(cache) then
 		return true
 	end
-	if Stickers.TryStickerStack(cache) then
+	if not RBC.ShouldSuppressOutsideRBC("stacker", in_rbc) and Stickers.TryStickerStack(cache) then
 		return true
 	end
 	if Stickers.TryDiscardStickers(cache) > 0 then

@@ -110,7 +110,7 @@ const function get_quest_type(task_info: Types.QuestTask): string?
 		if task_info.Item == "RoyalJelly" then
 			return if StateConfig.quest_rj then "RJ" else nil
 		else
-			return if StateConfig.quest_items then "Items" else nil
+			return if (StateConfig.quest_items or StateConfig.quest_feed_bees) then "Items" else nil
 		end
 	elseif task_info.Type == "Have Bees" then
 		return if StateConfig.quest_level_bees and task_info.Level then "Level" else nil
@@ -254,15 +254,19 @@ const function Refresh()
 							table.insert(list, quest)
 						end
 					elseif quest_type == "Items" and string.find(quest.Description, "Feed", 1, true) then
-						quest.Type = "Feed"
-						quest.Progress = task_prog
-						table.insert(priority, quest)
+						if StateConfig.quest_feed_bees then
+							quest.Type = "Feed"
+							quest.Item = task_info.Item
+							quest.Progress = task_prog
+							table.insert(priority, quest)
+						end
 					elseif
 						quest_type == "Craft"
 						or quest_type == "Share"
 						or quest_type == "RJ"
 						or quest_type == "Donate"
 					then
+						quest.Item = task_info.Item or (task_info :: any).Recipe
 						quest.Progress = task_prog
 						table.insert(priority, quest)
 					elseif quest_type == "Puffshrooms" then

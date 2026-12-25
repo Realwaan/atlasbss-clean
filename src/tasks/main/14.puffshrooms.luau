@@ -4,10 +4,22 @@ const Context = State.Context
 const StateConfig = require("@s/core/config").Values
 
 const Remotes = require("@s/remotes")
+const Items = require("@s/listeners/state").Items
 const Field = require("@s/movement/field")
 const FindField = Field.Find
 const Move = require("@s/movement").Move
 const Quests = require("@s/features/quests")
+
+const function is_boss_blocking_field(field_name: string): boolean
+	if field_name == "Stump Field" and Remotes.IsMobReady("StumpSnail") then
+		return true
+	elseif field_name == "Coconut Field" and Remotes.IsMobReady("CoconutCrab") then
+		return true
+	elseif field_name == "Mountain Top Field" and Items.Mondo ~= nil then
+		return true
+	end
+	return false
+end
 
 const RARITY_RANK: { [string]: number } = {
 	Common = 1,
@@ -158,6 +170,9 @@ const function select_best_puffshroom(puffs: { PuffInfo }): PuffInfo?
 		if puff.TimeLeft < min_time then
 			continue
 		end
+		if is_boss_blocking_field(puff.Field) then
+			continue
+		end
 
 		const matches_quest = quest_fields ~= nil and (quest_fields["*"] == true or quest_fields[puff.Field] == true)
 		if not matches_quest then
@@ -227,6 +242,25 @@ Manager.Add("puffshrooms", function()
 	const puffs = scan_puffshrooms()
 	const target = select_best_puffshroom(puffs)
 	if not target then
+		-- Follow landing puffshroom spores if no spawned puffshroom matched yet
+		const spores = Items.PuffshroomSpore
+		if enabled and type(spores) == "table" then
+			const bl = StateConfig["puffs_fields_bl"]
+			const now = os.clock()
+			for pos, sdata in spores do
+				if type(sdata) == "table" and sdata.End > now then
+					const sfield = sdata.Field or FindField(pos)
+					if sfield and not (type(bl) == "table" and bl[sfield] == true) and not is_boss_blocking_field(sfield) then
+						sdata.Field = sfield
+						if State.Console then
+							State.Console.Status(true, `Chasing Puffshroom Spore ({sfield})`)
+						end
+						Move(pos + Vector3.new(0, 3, 0), `Puffshroom Spore ({sfield})`)
+						return true
+					end
+				end
+			end
+		end
 		return true
 	end
 
@@ -253,5 +287,6 @@ return {
 	ParsePuffModel = parse_puff_model,
 	SelectBestPuffshroom = select_best_puffshroom,
 	ScanPuffshrooms = scan_puffshrooms,
+	IsBossBlockingField = is_boss_blocking_field,
 	RarityRank = RARITY_RANK,
 }
