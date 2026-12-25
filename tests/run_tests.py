@@ -7,12 +7,12 @@ Checks:
   3. Static regression guards (HiveBalloon cache, convert_coconut_use, window_scale, sprouts_amount)
   4. Bundle reproducibility check (re-running scripts/bundle.py matches committed dist/ SHA-256s)
   5. Real Luau bytecode compilation (loadstring) under default and --fflags=false
-  6. Runtime unit tests (17 tests):
+  6. Runtime unit tests and production UI schema checks:
      - Lazy executor_support check
      - Secret isolation, Export(false), _secrets.json, ImportJSON protection
      - Path traversal guard before isfile
      - Discord webhook HTTPS validation & PNG multipart boundary hardening
-     - Webhook fields (HiveBalloon.Pollen, 50% Nectar duration, Stickers, Beequips, Dapper Shop, Items, Drives, Console)
+     - Webhook fields (HiveBalloon.Pollen, 50% Nectar duration, Stickers, Beequips, Samovar, Items, Drives, Console)
      - Live Diagnostics.Run() (healthy 10/10 PASS + degraded FAIL detection)
      - Auto Toys (Player, toyObj) activation, Sprout Summoner name, Red/disabled cooldown skip
      - Planters engine (harvest PlanterModelCollect, smoking skip, Manual & Nectar plant PlayerActivesCommand)
@@ -25,6 +25,7 @@ import argparse
 import hashlib
 import json
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -77,6 +78,7 @@ def main() -> int:
     ap.add_argument("--root", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     ap.add_argument("--luau", help="Path to luau / luau.exe")
     ap.add_argument("--luau-ast", help="Path to luau-ast / luau-ast.exe")
+    ap.add_argument("--controls", action="store_true", help="Report production control references by tab")
     args = ap.parse_args()
 
     luau_bin = find_bin(args.luau, "luau.exe" if os.name == "nt" else "luau")
@@ -166,6 +168,13 @@ def main() -> int:
         "dist/loader": open(os.path.join(dist_dir, "loader.luau"), encoding="utf-8").read(),
     }
 
+    for path in (Path(src_dir) / "ui_schema").glob("*.luau"):
+        pre_files["ui_schema/" + path.stem] = path.read_text(encoding="utf-8")
+    for key in ("utils/autoload", "integrations/websocket", "ui_config_actions/8.webhook", "tasks/main/13.sprouts",
+                "core/listeners", "ui_config_actions/9.settings", "movement/field", "movement/tween", "tasks/tabs/2.farming",
+                "listeners/events/clouds", "listeners/events/flowers", "listeners/events/sprouts"):
+        pre_files[key] = (Path(src_dir) / (key + ".luau")).read_text(encoding="utf-8")
+
     # Test 5a: Compile stripped dist bundles under BOTH default and --fflags=false
     compile_only = (
         "local FILES = {\n"
@@ -217,7 +226,9 @@ function listfiles() return {} end
 Vector3 = {
     new = function(x, y, z)
         return setmetatable({ X = x, Y = y, Z = z }, {
-            __add = function(a, b) return Vector3.new(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end
+            __add = function(a, b) return Vector3.new(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end,
+            __sub = function(a, b) return Vector3.new(a.X - b.X, a.Y - b.Y, a.Z - b.Z) end,
+            __mul = function(a, b) return Vector3.new(a.X * b, a.Y * b, a.Z * b) end,
         })
     end
 }
@@ -290,6 +301,7 @@ local mock_now = 1700000000
 local toy_button_calls = {}
 local npc_button_calls = {}
 local dialog_calls = 0
+local quest_claimed = false
 local planter_collect_calls = {}
 local active_cmd_calls = {}
 local quest_done_notices = {}
@@ -363,7 +375,8 @@ end
 
 local mob_ready_map = {}
 local registered_tasks = {}
-local MockManager = {
+local MockManager
+MockManager = {
     EnabledTasks = {},
     Add = function(name, fn) registered_tasks[name] = fn end,
     Cancel = function(name, val) MockManager.EnabledTasks[name] = val or nil end,
@@ -398,6 +411,7 @@ local MODS = {
         },
         Find = function(pos)
             if pos and pos.X == -30 then return "Dandelion Field" end
+            if pos and pos.X == -320 then return "Pine Tree Forest" end
             return nil
         end,
         Set = function(name)
@@ -409,7 +423,7 @@ local MODS = {
     ["@s/remotes/secure_call"] = function(fn, _, ...) return fn(...) end,
     ["@s/tasks/main/2.menus"] = {
         Dialog = { ButtonOverlay = { MouseButton1Click = {} } },
-        DoDialog = function() dialog_calls += 1; return true end,
+        DoDialog = function() dialog_calls += 1; quest_claimed = true; return true end,
     },
     ["@s/features/quests"] = {
         State = mock_quests_state,
@@ -428,7 +442,7 @@ local MOCK_REMOTES = {
             Stickers = { BookSize = 32, Book = { [1] = { 1 }, [2] = { 2 } }, Stack = { IDs = { 1, 2, 3 } } },
             Beequips = { { T = "Elf Cap" }, { T = "Icicles" } },
             Quests = {
-                Active = {
+                Active = if quest_claimed then {} else {
                     { Name = "Sunflower Start", StartValues = { 0 } },
                 },
             },
@@ -521,14 +535,19 @@ assert(remotes_required == false, "executor_support required @s/remotes despite 
 load_mod("build_title", "@s/build_title")
 local Config = load_mod("core/config", "@s/core/config")
 local Utils = load_mod("utils/config", "@s/utils/config")
+local requests, response = {}, { StatusCode = 204 }
+function request(data)
+    table.insert(requests, data)
+    return response
+end
 local Integrations = load_mod("integrations/init", "@s/integrations")
 load_mod("utils/format", "@s/utils/format")
 local Webhook = load_mod("integrations/webhook", "@s/integrations/webhook")
 -- Spy on NotifyQuestDone
 local orig_nqd = Webhook.NotifyQuestDone
-Webhook.NotifyQuestDone = function(title, npc)
+Webhook.NotifyQuestDone = function(npc, title)
     table.insert(quest_done_notices, { title = title, npc = npc })
-    return orig_nqd(title, npc)
+    return orig_nqd(npc, title)
 end
 local Diagnostics = load_mod("remotes/diagnostics", "@s/remotes/diagnostics")
 local MemoryMatch = load_mod("features/memory_match", "@s/features/memory_match")
@@ -615,7 +634,7 @@ assert(b1 == nil and e1 == "Invalid PNG payload header", "Failed to reject non-P
 local b2, ct2, e2 = Integrations.BuildMultipartPNG('{}', "\137PNG\r\n\26\n\0\0\0\13IHDR")
 assert(b2 ~= nil and ct2:find("AtlasBoundary_", 1, true) and e2 == nil, "Failed valid PNG multipart")
 
--- Test 8: Webhook status fields (22/22 incl. HiveBalloon.Pollen, 50% Nectar, Stickers, Beequips, Dapper Shop)
+-- Test 8: Webhook status fields
 local wf = Webhook.BuildStatusFields(600, 1200000)
 local wnames = {}
 for _, f in ipairs(wf) do wnames[f.name] = f.value end
@@ -625,7 +644,7 @@ assert(wnames["Items"] and wnames["Items"]:find("Tickets", 1, true), "Missing It
 assert(wnames["Digital Bee Drives"] and wnames["Digital Bee Drives"]:find("Red: 2", 1, true), "Missing Drives field")
 assert(wnames["Stickers"] == "Book: 2/32 | Stack: 3", "Unexpected Stickers field: " .. tostring(wnames["Stickers"]))
 assert(wnames["Beequips"] == "Stored: 2", "Unexpected Beequips field: " .. tostring(wnames["Beequips"]))
-assert(wnames["Dapper Shop"] and wnames["Dapper Shop"]:find("Samovar", 1, true), "Missing Dapper Shop field")
+assert(wnames["Samovar"] and not wnames["Dapper Shop"], "Samovar usage must not be presented as shop data")
 assert(wnames["Console"] and wnames["Console"]:find("Farming Pine Tree", 1, true), "Missing Console field")
 
 -- Test 9: Diagnostics.Run() healthy 10/10 PASS & degraded FAIL detection
@@ -667,6 +686,11 @@ assert(activated_sprout and not activated_clock, "Auto Toys activation or cooldo
 
 -- Test 11-12: Planters Engine — harvests 100% planter via PlanterModelCollect, then plants via PlayerActivesCommand
 Config.Set("planters_enabled", true, true)
+Config.Set("planters_manual_planter2_planter", "Candy Planter", true)
+Config.Set("planters_manual_planter2_field1", "Dandelion Field", true)
+Config.Set("planters_manual_planter2_harvest", true, true)
+Config.Set("planters_manual_planter2_harvest_at_percentage", true, true)
+Config.Set("planters_manual_planter2_harvest_at", 100, true)
 mock_planters_list = {
     { ActorID = 77, Type = "Candy", Active = true, Collected = false, GrowthPercent = 1.0, Pos = Vector3.new(-30, 4, 220) },
 }
@@ -676,6 +700,37 @@ registered_tasks.planters(MockState.Context)
 assert(planter_collect_calls[1] == 77, "Planters failed to call PlanterModelCollect(77)")
 assert(active_cmd_calls[1] == "Plastic Planter", "Planters failed to plant Plastic Planter, got: " .. tostring(active_cmd_calls[1]))
 assert(PlantersMod.PlanterDisplayToKey["The Planter Of Plenty"] == "Plenty", "Plenty key mismatch")
+assert(not PlantersMod.ShouldHarvest({ Type = "Plastic", Pos = Vector3.new(-30, 4, 220), GrowthPercent = 1 }, "Manual"),
+    "An unconfigured field must not inherit the first slot's harvest rule")
+Config.Set("planters_manual_planter2_harvest", false, true)
+assert(not PlantersMod.ShouldHarvest(mock_planters_list[1], "Manual"), "List order overrode disabled slot")
+assert(not PlantersMod.ShouldHarvest(mock_planters_list[1], "Unknown"), "Invalid method must not harvest")
+mock_planters_list = nil
+active_cmd_calls = {}
+registered_tasks.planters(MockState.Context)
+assert(#active_cmd_calls == 0, "Missing planter data must not be treated as empty")
+mock_planters_list = {}
+
+-- A partial cycle keeps its thresholds and never refills the first slot early.
+Config.Values.planters_method = "Cycles"
+Config.Values.planters_cycles_cycle2_planter1 = "Candy Planter"
+Config.Values.planters_cycles_cycle2_field1 = "Dandelion Field"
+Config.Values.planters_cycles_cycle2_planter2 = "Paper Planter"
+Config.Values.planters_cycles_cycle2_field2 = "Pine Tree Forest"
+Config.Values.planters_cycles_cycle2_harvest_at_percentage = true
+Config.Values.planters_cycles_cycle4_planter1 = "Plastic Planter"
+Config.Values.planters_cycles_cycle4_field1 = "Pine Tree Forest"
+mock_planters_list = {
+    { ActorID = 81, Type = "Paper", GrowthPercent = 0.5, Pos = Vector3.new(-320, 68, -180) },
+    { ActorID = 82, Type = "Candy", GrowthPercent = 1, Pos = Vector3.new(-30, 4, 220) },
+}
+planter_collect_calls = {}
+registered_tasks.planters(MockState.Context)
+assert(#active_cmd_calls == 0 and planter_collect_calls[1] == 82 and #planter_collect_calls == 1)
+mock_planters_list[1].GrowthPercent = 1
+registered_tasks.planters(MockState.Context)
+assert(planter_collect_calls[2] == 81 and active_cmd_calls[1] == "Plastic Planter", "Cycle did not skip blank slots")
+mock_planters_list = {}
 
 -- Test 13-14: Quests Runner — ResolveQuestField, auto-claim via Button("NPCs", false, Player, npc) + DoDialog + NotifyQuestDone
 assert(QuestsMod.ResolveQuestField({ Type = "Farm", Color = "Red", Title = "T", Description = "D" }) == "Rose Field")
@@ -690,7 +745,15 @@ registered_tasks.quests(MockState.Context)
 assert(#npc_button_calls == 1 and npc_button_calls[1].player == MockPlayer and npc_button_calls[1].obj == mock_black_bear,
     "Quests failed to interact with Black Bear via Remotes.Button('NPCs', false, Player, npc)")
 assert(dialog_calls == 1, "Quests failed to run DoDialog()")
-assert(#quest_done_notices == 1 and quest_done_notices[1].npc == "Black Bear", "Quests failed to fire NotifyQuestDone")
+assert(#quest_done_notices == 1 and quest_done_notices[1].npc == "Black Bear"
+    and quest_done_notices[1].title == "Sunflower Start", "Quests failed to fire NotifyQuestDone")
+quest_claimed = false
+MODS["@s/tasks/main/2.menus"].DoDialog = function() return true end
+registered_tasks.quests(MockState.Context)
+assert(#quest_done_notices == 1, "Quest still active after dialog generated a false notification")
+MODS["@s/tasks/main/2.menus"].DoDialog = function() error("dialog unavailable") end
+registered_tasks.quests(MockState.Context)
+assert(#quest_done_notices == 1, "Dialog failure generated a false notification")
 
 -- Test 15: Combat Runner — Stump Snail training & Bug Run ready check
 assert(#CombatMod.BugRunList == 16, "Expected 16 bug run spawners")
@@ -739,8 +802,8 @@ local mm_ok2 = MemoryMatch()
 debug = old_debug
 assert(mm_ok2 == true, "MemoryMatch failed to exit cleanly when all tiles revealed/blacklisted")
 
-print("PASS_UNITS: all 17 security, diagnostics, webhook, auto-toys, planters, quests, combat & memory-match unit tests passed")
 '''
+        + (Path(root) / "tests" / "regressions.luau").read_text(encoding="utf-8")
     )
 
     with tempfile.NamedTemporaryFile("w", suffix=".luau", delete=False, encoding="utf-8") as tf:
@@ -748,11 +811,16 @@ print("PASS_UNITS: all 17 security, diagnostics, webhook, auto-toys, planters, q
         tf_path = tf.name
     try:
         r = subprocess.run([luau_bin, tf_path], capture_output=True, text=True, timeout=30)
-        print(r.stdout.strip())
+        for line in r.stdout.splitlines():
+            if not line.startswith("CONTROL\t"):
+                print(line)
         if r.stderr.strip():
             print("LUAU STDERR:", r.stderr.strip(), file=sys.stderr)
         if r.returncode != 0 or "PASS_UNITS" not in r.stdout:
             return 1
+        if args.controls:
+            import feature_audit
+            feature_audit.report(Path(src_dir), r.stdout)
     finally:
         os.unlink(tf_path)
 

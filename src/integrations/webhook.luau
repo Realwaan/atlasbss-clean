@@ -18,7 +18,6 @@ const FormatNum = Format.FormatNum
 const FormatTime = Format.FormatTime
 
 const session_start = os.clock()
-local honey_start: number? = nil
 
 const NECTAR_NAMES = {
 	"Comforting Nectar",
@@ -58,6 +57,8 @@ const function get_honey(): number
 	end)
 	return if ok and type(value) == "number" then value else 0
 end
+
+const honey_start = get_honey()
 
 const function safe_cache(): any
 	const ok, cache = pcall(Remotes.Cache)
@@ -186,12 +187,12 @@ const function build_status_fields(elapsed: number, gained: number): { EmbedFiel
 		end
 	end
 
+	-- Keep the old config key so existing opt-outs continue to apply.
 	if StateConfig.webhook_dappershop and cache and type(cache.ToyTimes) == "table" then
-		const last_samovar = cache.ToyTimes["Samovar"]
-		const dapper_status = if type(last_samovar) == "number"
-			then `Samovar last used {FormatTime(math.max(0, os.time() - last_samovar))} ago`
-			else "Shop tracked"
-		table.insert(fields, { name = "Dapper Shop", value = dapper_status, inline = true })
+		const last = cache.ToyTimes.Samovar
+		if type(last) == "number" and last > 0 then
+			table.insert(fields, { name = "Samovar", value = `Last used {FormatTime(math.max(0, os.time() - last))} ago`, inline = true })
+		end
 	end
 
 	if StateConfig.webhook_console and State.Console and State.Console.GetRecentLines then
@@ -208,13 +209,13 @@ const function build_status_fields(elapsed: number, gained: number): { EmbedFiel
 	return fields
 end
 
-const function SendEmbed(
+const function send_to(
+	url: string,
 	title: string,
 	description: string,
 	fields: { EmbedField }?,
 	color: number?
 ): (boolean, string?)
-	const url = StateConfig.webhook_url
 	if not IsValidDiscordWebhook(url) then
 		return false, "Invalid or unset Discord webhook URL (must start with https://discord.com/api/webhooks/)"
 	end
@@ -236,7 +237,7 @@ const function SendEmbed(
 		embeds = { embed },
 	})
 
-	const body, status = HttpRequest({
+	const _, status = HttpRequest({
 		Method = "POST",
 		Url = url,
 		Headers = { ["Content-Type"] = "application/json" },
@@ -247,17 +248,22 @@ const function SendEmbed(
 		return true, nil
 	end
 
-	return false, body or `HTTP status {tostring(status)}`
+	return false, if status then `HTTP status {status}` else "Webhook request failed. Check the console."
+end
+
+const function SendEmbed(title: string, description: string, fields: { EmbedField }?, color: number?): (boolean, string?)
+	return send_to(StateConfig.webhook_url, title, description, fields, color)
+end
+
+const function TestGraphDestination(): (boolean, string?)
+	return send_to(StateConfig.webhook_graph_url, "Atlas Clean Graph Destination Test",
+		"Discord can receive messages at this URL. This test does not use the graph relay.", nil, 0x1E8E68)
 end
 
 const function SendStatus(): (boolean, string?)
 	const current_honey = get_honey()
-	if honey_start == nil then
-		honey_start = current_honey
-	end
-
 	const elapsed = math.max(os.clock() - session_start, 1)
-	const gained = current_honey - (honey_start :: number)
+	const gained = current_honey - honey_start
 	const fields = build_status_fields(elapsed, gained)
 
 	return SendEmbed(
@@ -305,6 +311,7 @@ return {
 	SendEmbed = SendEmbed,
 	SendStatus = SendStatus,
 	SendTest = SendTest,
+	TestGraphDestination = TestGraphDestination,
 	NotifyQuestDone = NotifyQuestDone,
 	SetEnabled = SetEnabled,
 }

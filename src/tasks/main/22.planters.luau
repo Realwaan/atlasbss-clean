@@ -54,15 +54,16 @@ const NECTAR_BUFF_NAMES: { [string]: string } = {
 
 const planted_seen_at: { [number]: number } = {}
 local active_cycle_idx = 1
+local finishing_cycle = false
 
-const function get_active_planters(): { any }
+const function get_active_planters(): { any }?
 	const out = {}
 	if type(debug) ~= "table" or type(debug.getupvalue) ~= "function" then
-		return out
+		return nil
 	end
 	const ok, list = pcall(debug.getupvalue, Remotes.LocalPlanters, 1)
 	if not ok or type(list) ~= "table" then
-		return out
+		return nil
 	end
 	const now = os.time()
 	for _, p in list do
@@ -112,7 +113,55 @@ const function find_field_part(field_name: string): BasePart?
 	return nil
 end
 
-const function should_harvest(planter: any, method: string, slot_idx: number): boolean
+-- List order changes when a planter is collected. Only use a slot matching
+-- both the configured planter type and one of its selected fields.
+const function manual_slot(planter: any): number?
+	const field = if planter.Pos then FindField(planter.Pos) else nil
+	if not field then return nil end
+	for i = 1, 3 do
+		const prefix = `planters_manual_planter{i}_`
+		const display = StateConfig[prefix .. "planter"]
+		if type(display) == "string" and PLANTER_DISPLAY_TO_KEY[display] == planter.Type then
+			for j = 1, 4 do
+				if StateConfig[prefix .. "field" .. tostring(j)] == field then
+					return i
+				end
+			end
+		end
+	end
+	return nil
+end
+
+const function cycle_matches(planter: any, index: number): boolean
+	const field = if planter.Pos then FindField(planter.Pos) else nil
+	if not field then return false end
+	const prefix = `planters_cycles_cycle{index}_`
+	for i = 1, 3 do
+		const display = StateConfig[prefix .. "planter" .. tostring(i)]
+		if type(display) == "string" and PLANTER_DISPLAY_TO_KEY[display] == planter.Type
+			and StateConfig[prefix .. "field" .. tostring(i)] == field then
+			return true
+		end
+	end
+	return false
+end
+
+const function select_cycle(start: number): boolean
+	for offset = 0, 4 do
+		const index = (start - 1 + offset) % 5 + 1
+		const prefix = `planters_cycles_cycle{index}_`
+		for i = 1, 3 do
+			const display = StateConfig[prefix .. "planter" .. tostring(i)]
+			if type(display) == "string" and PLANTER_DISPLAY_TO_KEY[display] then
+				active_cycle_idx = index
+				return true
+			end
+		end
+	end
+	return false
+end
+
+const function should_harvest(planter: any, method: string): boolean
 	const growth = if type(planter.GrowthPercent) == "number" then planter.GrowthPercent * 100 else 0
 	const now = os.time()
 	const seen = if type(planter.ActorID) == "number" then planted_seen_at[planter.ActorID] or now else now
@@ -125,6 +174,8 @@ const function should_harvest(planter: any, method: string, slot_idx: number): b
 	local target_hours = 4
 
 	if method == "Manual" then
+		const slot_idx = manual_slot(planter)
+		if not slot_idx then return false end
 		const prefix = `planters_manual_planter{slot_idx}_`
 		if StateConfig[prefix .. "harvest"] ~= true then
 			return false
@@ -142,11 +193,14 @@ const function should_harvest(planter: any, method: string, slot_idx: number): b
 		target_hours = if type(StateConfig["planters_nectar_time_to_harvest"]) == "number" then StateConfig["planters_nectar_time_to_harvest"] else 2
 	elseif method == "Cycles" then
 		const prefix = `planters_cycles_cycle{active_cycle_idx}_`
+		if not cycle_matches(planter, active_cycle_idx) then return false end
 		ignore_smoking = StateConfig[prefix .. "ignore_smoking"] == true
 		use_pct = StateConfig[prefix .. "harvest_at_percentage"] == true
 		target_pct = if type(StateConfig[prefix .. "harvest_at"]) == "number" then StateConfig[prefix .. "harvest_at"] else 100
 		use_time = StateConfig[prefix .. "harvest_after_time"] == true
 		target_hours = if type(StateConfig[prefix .. "time_to_harvest"]) == "number" then StateConfig[prefix .. "time_to_harvest"] else 2
+	else
+		return false
 	end
 
 	if ignore_smoking and is_smoking(planter) then
@@ -342,26 +396,41 @@ Manager.Add("planters", function(_context)
 
 	const method = if type(StateConfig["planters_method"]) == "string" then StateConfig["planters_method"] else "Manual"
 	const active = get_active_planters()
+	if not active then return true end
+	if method ~= "Cycles" then
+		finishing_cycle = false
+	elseif not finishing_cycle and not select_cycle(active_cycle_idx) then
+		return true
+	end
 
 	-- 1. Harvest any planter meeting threshold
 	local harvested_any = false
-	for idx, planter in active do
+	for _, planter in active do
 		if Context.Cancelled or not State.Active or StateConfig["planters_enabled"] ~= true then
 			return false
 		end
-		if should_harvest(planter, method, math.min(idx, 3)) then
+		if should_harvest(planter, method) then
 			if harvest_planter(planter) then
 				harvested_any = true
+				finishing_cycle = method == "Cycles"
 			end
 		end
 	end
 
-	if harvested_any and method == "Cycles" then
-		active_cycle_idx = (active_cycle_idx % 5) + 1
-	end
-
 	-- 2. Plant if below 3 active planters
 	const refreshed = if harvested_any then get_active_planters() else active
+	if not refreshed or Context.Cancelled or not State.Active or StateConfig["planters_enabled"] ~= true
+		or StateConfig["planters_method"] ~= method then
+		return true
+	end
+	-- Do not refill a harvested slot or switch thresholds while a sibling is still growing.
+	if finishing_cycle then
+		for _, planter in refreshed do
+			if cycle_matches(planter, active_cycle_idx) then return true end
+		end
+		finishing_cycle = false
+		if not select_cycle(active_cycle_idx + 1) then return true end
+	end
 	if #refreshed < MAX_ACTIVE_PLANTERS then
 		const deployed, occupied_fields = build_occupied(refreshed)
 		local disp: string?, fname: string?

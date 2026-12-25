@@ -7,6 +7,9 @@ const Blocked = require("@s/movement/pathfinding/route_rules")
 const FindNodes = require("@s/movement/pathfinding/find_nodes")
 const RunCustomPath = require("@s/movement/pathfinding/paths")
 
+const ConfigValues = require("@s/core/config").Values
+const TweenTo = require("@s/movement/tween").TweenTo
+
 const Walk = require("@s/movement/walk")
 const DistanceSq = Walk.HorizontalDistanceSquared
 const Stopped = Walk.Stopped
@@ -86,6 +89,10 @@ const function GetPath(
 end
 
 const function Pathfind(waypoint: Vector3, name: string?, waypoints: Path?): boolean
+	if ConfigValues["tween_enabled"] == true then
+		return TweenTo(waypoint, ConfigValues["tween_speed"])
+	end
+
 	const character = State.Character
 	const humanoid = State.Humanoid
 	const root = State.Root

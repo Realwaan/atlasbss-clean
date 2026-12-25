@@ -8,7 +8,7 @@ const Clouds = Items.Cloud
 const function added(instance: Instance)
 	-- stylua: ignore start
 	local plane = instance:WaitForChild("Plane", 2)
-	if not plane or not plane:IsA("Part") or not State.Active then return end
+	if not plane or not plane:IsA("Part") or not State.Active or not instance.Parent or not Listeners.Get("clouds1") then return end
 	-- stylua: ignore end
 
 	Clouds[instance] = {

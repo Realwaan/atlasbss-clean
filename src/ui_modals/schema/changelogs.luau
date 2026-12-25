@@ -1,5 +1,13 @@
 return {
 	{
+		Version = "v1.4.1 (Atlas Clean)",
+		Changes = {
+			"Fixed Auto Night Memory Match bug: verifies nighttime via BSS workspace.Platforms.NightPlatforms (moon steps CanCollide) with Lighting.ClockTime fallback before attempting the moon obby",
+			"Added Use Tween Movement + Tween Speed (20-150 studs/s) in Settings -> Movement (covers Move, movetofield, and sprouts via smooth linear CFrame tween with auto-noclip, velocity zeroing, and instant cancel/collision restore)",
+			"Added Custom WalkSpeed + WalkSpeed slider (16-120) in Settings -> Movement (Heartbeat-enforced against BSS speed ticks, auto-restores original WalkSpeed on disable or UI close)",
+		},
+	},
+	{
 		Version = "v1.4.0 (Atlas Clean)",
 		Changes = {
 			"Added 1-click Run BSS Self-Test & Copy Diagnostics Report buttons in Settings (probes 10 live BSS subsystems read-only and logs PASS/WARN/FAIL to Console)",

@@ -18,7 +18,7 @@ end
 
 -- stylua: ignore
 const has_default_ok, has_default = pcall(isfile, `atlas/{DEFAULT}.json`)
-if not (has_default_ok and has_default) then
+if has_default_ok and not has_default then
 	const ok, err = Config.WriteConfig(DEFAULT, "{}")
 	if not ok then warn(`Failed to create default config: {err}`) end
 end
@@ -35,7 +35,7 @@ if isfile(AUTOLOAD_PATH) then
 			for key, entry in map do
 				if type(key) == "string" and key ~= "" and type(entry) == "table" then
 					const config, username = entry[1], entry[2]
-					if type(config) == "string" and config ~= "" and type(username) == "string" and username ~= "" then
+					if type(config) == "string" and Config.ValidateName(config) and type(username) == "string" and username ~= "" then
 						autoload_map[key] = { config, username }
 					end
 				end
@@ -194,10 +194,17 @@ const function LoadPlayerConfig(load_config: (string) -> (boolean, string?))
 
 	-- stylua: ignore start
 	const ok2, err2 = load_config(DEFAULT)
-	if not ok2 then warn(`Failed to load default config: {err2}`) end
+	if ok2 then
+		State.SelectedConfig = DEFAULT
+	else
+		warn(`Failed to load default config: {err2}`)
+	end
 end
 
 const function Redirect(name: string, replacement: string): (boolean, string?)
+	if not Config.ValidateName(name) or not Config.ValidateName(replacement) or name:lower() == replacement:lower() then
+		return false, "Invalid config redirect"
+	end
 	const old_map = autoload_map
 	local updated: AutoloadMap?
 

@@ -180,9 +180,30 @@ const function LoadSecrets(): (boolean, string?)
 	return true, nil
 end
 
+const function ValidateName(name: string): (boolean, string?)
+	if type(name) ~= "string" or not name:find("%S") then
+		return false, "Config name cannot be empty"
+	elseif #name > 64 then
+		return false, "Config name cannot exceed 64 characters"
+	elseif name:sub(1, 1) == "_" then
+		return false, "Config name cannot start with an underscore"
+	elseif name:match("[/\\]") or name:match("%.%.") then
+		return false, "Config name cannot contain slashes or '..'"
+	elseif name:match('[<>:"|?*]') or name:match("[. ]$") then
+		return false, "Invalid config filename"
+	elseif name:match("[%c]") then
+		return false, "Config name cannot contain control characters"
+	elseif name:lower():match("%.json$") then
+		return false, "Config name cannot end with .json"
+	end
+
+	return true, nil
+end
+
 const function WriteConfig(name: string, contents: string?): (boolean, string?)
-	if name == "" or name:match("[/\\]") or name:match("%.%.") then
-		return false, "Invalid config name"
+	const valid, reason = ValidateName(name)
+	if not valid then
+		return false, reason
 	end
 
 	const ok, err = pcall(function()
@@ -236,7 +257,12 @@ end
 const function RunAction(id: string, value: ConfigValue?, old: ConfigValue?)
 	-- stylua: ignore start
 	const action = Actions[id]
-	if not action then return end
+	if not action then
+		if value == nil and old == nil and State.Notify then
+			State.Notify("Action unavailable", `No action is registered for {id} in this build.`, { Type = "warning" })
+		end
+		return
+	end
 	-- stylua: ignore end
 
 	const ok, err = pcall(action, value, old)
@@ -333,6 +359,7 @@ return {
 	GenerateDefaults = GenerateDefaults,
 	GetSliderValue = GetSliderValue,
 	SaveConfig = SaveConfig,
+	ValidateName = ValidateName,
 	WriteConfig = WriteConfig,
 	Export = Export,
 	SaveSecrets = SaveSecrets,

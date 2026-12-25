@@ -1,0 +1,433 @@
+-- Appended to the offline harness by run_tests.py. All files and HTTP requests are mocked.
+local function check(name, fn)
+	fn()
+	print("[PASS] " .. name)
+end
+
+check("Config operations reject reserved and invalid names before touching files", function()
+	ISFILE_CALLS = {}
+	for _, bad in { "_secrets", "_autoload", "../other", "some/path", "x.json", "X.JSON", "a:b", " ", string.rep("x", 65) } do
+		assert(not Utils.LoadConfig(bad))
+		assert(not Utils.SaveToConfig(bad))
+		assert(not Utils.DeleteConfig(bad))
+		assert(not Utils.RenameConfig(bad, "valid"))
+		assert(not Utils.DuplicateConfig(bad))
+		assert(not Config.WriteConfig(bad, "{}"))
+		assert(not Utils.ImportJSON("{}", bad))
+	end
+	assert(#ISFILE_CALLS == 0 and MockState.ActiveConfig == "default")
+end)
+
+check("Graph test checks the configured destination and reports HTTP errors", function()
+	load_mod("ui_config_actions/8.webhook", "@s/ui_config_actions/8.webhook")
+	local notices = {}
+	MockState.Notify = function(_, message, options)
+		table.insert(notices, {message, options.Type})
+	end
+	local destination = "https://discord.com/api/webhooks/234/GRAPH"
+	Config.Set("webhook_graph_url", "", true)
+	Config.RunAction("webhook_graph_test")
+	assert(#requests == 0 and notices[1][2] == "error")
+	Config.Set("webhook_graph_url", destination, true)
+	Config.RunAction("webhook_graph_test")
+	assert(#requests == 1 and requests[1].Url == destination and notices[2][2] == "success")
+	response = { Success = false, StatusCode = 429, Body = "not for display" }
+	Config.RunAction("webhook_graph_test")
+	assert(notices[3][2] == "error" and notices[3][1] == "HTTP status 429")
+	response = { Success = true, StatusCode = 204 }
+	MockState.Notify = function() end
+end)
+
+local function signal()
+	local listeners = {}
+	return {
+		Connect = function(_, fn)
+			listeners[fn] = true
+			return { Disconnect = function() listeners[fn] = nil end }
+		end,
+		Fire = function(_, ...)
+			for fn in listeners do fn(...) end
+		end,
+	}
+end
+
+check("Disabled graph uploads and old socket messages are ignored", function()
+	local services = MODS["@s/services"]
+	services.Players = {}
+	MODS["@s/tasks/main/30.follow"] = {}
+	local socket = { OnMessage = signal(), OnClose = signal(), Send = function() end, Close = function() end }
+	WebSocket = { connect = function() return socket end }
+	local tasks = MODS["@s/core/tasks"]
+	local previousAdd, previousWait = tasks.Add, task.wait
+	tasks.Add = function(_, fn)
+		assert(coroutine.resume(coroutine.create(fn)))
+	end
+	task.wait = coroutine.yield
+	local toggle = load_mod("integrations/websocket", "@s/integrations/websocket")
+	Config.Values.follow = "None"
+	Config.Values.enable_websocket = true
+	Config.Values.webhook_graph = false
+	toggle(true)
+	local before = #requests
+	local msg = "gt\137PNG\r\n\26\nmock"
+	socket.OnMessage:Fire(msg)
+	assert(#requests == before)
+	Config.Values.webhook_graph = true
+	socket.OnMessage:Fire(msg)
+	assert(#requests == before + 1 and requests[#requests].Url == Config.Values.webhook_graph_url)
+	toggle(false)
+	socket.OnMessage:Fire(msg)
+	assert(#requests == before + 1)
+	tasks.Add, task.wait = previousAdd, previousWait
+end)
+
+-- Use fresh config modules with the actual tab definitions instead of the small fixture above.
+Config = load_mod("core/config", "@s/core/config")
+MockState.SelectedProfile = { Username = "Tester", Autoload = "default", UserId = "1" }
+local Autoload = load_mod("utils/autoload", "@s/utils/autoload")
+Utils = load_mod("utils/config", "@s/utils/config")
+MODS["@s/library/utils"] = { SettingsIcon = "", OriginalColor = { ToHex = function() return "ffffff" end } }
+load_mod("ui_schema/builder", "@s/ui_schema/builder")
+local tabs = {}
+check("Production tabs build and generate unique defaults", function()
+	for i = 1, 10 do
+		for key in FILES do
+			if key:match("^ui_schema/" .. i .. "%.") then
+				table.insert(tabs, load_mod(key, "@s/" .. key))
+			end
+		end
+	end
+	assert(#tabs == 10)
+	Config.GenerateDefaults(tabs)
+	local seen = {}
+	local function inspect(tab, group)
+		for _, item in group.Children or {} do
+			if item.Children then
+				inspect(tab, item)
+			elseif item.ID then
+				assert(not seen[item.ID], "Duplicate control ID " .. item.ID)
+				seen[item.ID] = true
+				if item.Kind == "textbox" and item.Options and item.Options.Number then
+					assert(type(Config.Defaults[item.ID]) == "number", item.ID)
+				end
+				print("CONTROL", tab.Title, item.ID)
+			end
+		end
+	end
+	for _, tab in tabs do inspect(tab, tab) end
+end)
+
+check("Numeric settings survive save and reload, legacy strings migrate, invalid fields reset", function()
+	Config.Set("window_scale", 1.25, true)
+	Config.Set("sprouts_amount", 7, true)
+	Config.Set("field", "Rose Field", true)
+	assert(Config.SaveConfig(true, true))
+	Config.Set("window_scale", 1, true)
+	Config.Set("sprouts_amount", 1, true)
+	Config.Set("field", "Dandelion Field", true)
+	assert(Utils.LoadConfig("default"))
+	assert(Config.Values.window_scale == 1.25 and Config.Values.sprouts_amount == 7)
+	assert(Config.Values.field == "Rose Field")
+	assert(Utils.ImportJSON('{"window_scale":"0.8","sprouts_amount":"3","field":"Unknown"}'))
+	assert(Config.Values.window_scale == 0.8 and Config.Values.sprouts_amount == 3)
+	assert(Config.Values.field == "Dandelion Field")
+end)
+
+check("Sprout count initializes after autoload and updates on changes", function()
+	MODS["@s/listeners/state"] = { Items = { Sprout = {} } }
+	MODS["@s/movement/pathfinding"] = {}
+	MODS["@s/tasks"] = {}
+	local label
+	Config.GetEvents("sprouts_left").Update = function(text) label = text end
+	load_mod("tasks/main/13.sprouts", "@s/tasks/main/13.sprouts")
+	assert(label == "Amount Left: 3")
+	Config.Set("sprouts_amount", 5)
+	assert(label == "Amount Left: 5")
+end)
+
+check("Config lifecycle keeps active profiles and private files intact", function()
+	local secrets = VFS["atlas/_secrets.json"]
+	assert(Utils.CreateConfig("Demo"))
+	assert(Utils.LoadConfig("Demo"))
+	assert(Autoload.Set())
+	assert(Utils.RenameConfig("Demo", "Example"))
+	assert(MockState.SelectedProfile.Autoload == "Example" and MockState.ActiveConfig == "Example")
+	assert(not Utils.DeleteConfig("EXAMPLE"))
+	assert(Utils.DuplicateConfig("Example"))
+	assert(Utils.DuplicateConfig("Example") and MockState.SelectedConfig == "Example_copy2")
+	assert(Utils.LoadConfig("default"))
+	assert(Utils.DeleteConfig("Example"))
+	assert(MockState.SelectedProfile.Autoload == "default")
+	assert(VFS["atlas/_secrets.json"] == secrets)
+end)
+
+check("Cloud, leaf and sprout listeners follow toggles and disconnect cleanly", function()
+	local items = MODS["@s/listeners/state"].Items
+	items.Cloud, items.Leaves, items.Sparkles, items.AntFire = {}, {}, {}, {}
+	local previous = workspace.FindFirstChild
+	local sprout = {
+		Name = "Sprout", IsA = function() return true end, Position = Vector3.new(-30,4,220),
+		BrickColor = { Name = "Sage green" },
+	}
+	local folders = {}
+	for _, name in {"Flowers", "Clouds", "Sprouts"} do
+		folders[name] = {
+			ChildAdded = signal(), ChildRemoved = signal(),
+			DescendantAdded = signal(), DescendantRemoving = signal(),
+			GetChildren = function() return if name == "Sprouts" then {sprout} else {} end,
+		}
+	end
+	workspace.FindFirstChild = function(self, key) return folders[key] or previous(self, key) end
+	local listeners = load_mod("core/listeners", "@s/core/listeners")
+	MockManager.CancelTask2 = function() end
+	for _, name in {"flowers", "clouds", "sprouts"} do
+		local path = "listeners/events/" .. name
+		load_mod(path, "@s/" .. path)
+	end
+	load_mod("tasks/tabs/2.farming", "@s/tasks/tabs/2.farming")
+	assert(listeners.Get("clouds1") and not listeners.Get("sprouts1") and not listeners.Get("flowers1"))
+	Config.Set("clouds", false)
+	Config.Set("sprouts_enabled", true)
+	Config.Set("leaves", true)
+	assert(not listeners.Get("clouds1") and listeners.Get("sprouts1") and listeners.Get("flowers1"))
+	assert(items.Sprout[sprout] and MockManager.EnabledTasks.sprouts and not Config.Values.sprouts_plant)
+	local parent = { IsA = function() return true end }
+	folders.Flowers.DescendantAdded:Fire({Name = "LeafBurst", Parent = parent})
+	assert(items.Leaves[parent] and MockManager.EnabledTasks.leaves)
+	Config.Set("leaves", false)
+	Config.Set("sprouts_enabled", false)
+	assert(not next(items.Sprout) and not next(items.Leaves))
+	assert(not listeners.Get("flowers1") and not listeners.Get("sprouts1"))
+	listeners.DisconnectAll()
+	workspace.FindFirstChild = previous
+end)
+
+check("Unimplemented actions give feedback instead of silently doing nothing", function()
+	local warning
+	MockState.Notify = function(_, message, options) warning = options.Type end
+	Config.RunAction("priority_tokens_open")
+	assert(warning == "warning")
+	MockState.Notify = function() end
+end)
+
+check("Field refresh removes stale access while keeping the complete list", function()
+	local count = 35
+	MOCK_REMOTES.StatTools = { CountBees = function() return count end }
+	workspace.FlowerZones = setmetatable({}, { __index = function()
+		return { Position = Vector3.new(0,0,0), Size = Vector3.new(10,10,10), FindFirstChild = function() end }
+	end })
+	local fields = load_mod("movement/field", "@s/movement/field")
+	fields.Load()
+	assert(fields.FieldNames["Pepper Patch"] and #fields.AllFields == 17)
+	count = 0
+	fields.Load()
+	assert(not fields.FieldNames["Pepper Patch"] and #fields.FieldSearch == 5 and #fields.AllFields == 17)
+end)
+
+check("Visual toggles preserve original visibility and clean up respawn listeners", function()
+	local function character(part)
+		return { GetDescendants = function() return {part} end }
+	end
+	local function part(alpha)
+		return { LocalTransparencyModifier = alpha, IsA = function(_, kind) return kind == "BasePart" end }
+	end
+	local first, second, flower = part(0.2), part(0.6), part(0.4)
+	local other = { UserId = 7, Character = character(first), CharacterAdded = signal() }
+	local services = MODS["@s/services"]
+	services.Players = {
+		GetPlayers = function() return {MockPlayer, other} end,
+		PlayerAdded = signal(), PlayerRemoving = signal(),
+	}
+	local oldFind = workspace.FindFirstChild
+	workspace.FindFirstChild = function(self, key)
+		if key == "Flowers" then return { GetChildren = function() return {flower} end } end
+		return oldFind(self, key)
+	end
+	MockScreenGui.Enabled = false
+	MockScreenGui.IsA = function(_, kind) return kind == "ScreenGui" end
+	local listeners = load_mod("core/listeners", "@s/core/listeners")
+	local settings = load_mod("ui_config_actions/9.settings", "@s/ui_config_actions/9.settings")
+	settings.RestoreVisuals()
+	assert(first.LocalTransparencyModifier == 0.2 and flower.LocalTransparencyModifier == 0.4)
+	Config.Set("hide_other_players", true)
+	Config.Set("hide_flowers", true)
+	Config.Set("hide_bssui", true)
+	assert(first.LocalTransparencyModifier == 1 and flower.LocalTransparencyModifier == 1)
+	other.Character = character(second)
+	other.CharacterAdded:Fire(other.Character)
+	assert(second.LocalTransparencyModifier == 1)
+	settings.RestoreVisuals()
+	assert(not listeners.Get("hide_character_7") and not MockScreenGui.Enabled)
+	assert(second.LocalTransparencyModifier == 0.6 and flower.LocalTransparencyModifier == 0.4)
+end)
+
+check("Night Memory Match checks NightPlatforms / ClockTime before running", function()
+	local services = MODS["@s/services"]
+	local clock_time = 12
+	services.Lighting = setmetatable({}, {
+		__index = function(_, k) return if k == "ClockTime" then clock_time else nil end,
+	})
+	local moon_step = {
+		CanCollide = false,
+		IsA = function(_, c) return c == "BasePart" end,
+		FindFirstChild = function() return nil end,
+	}
+	local night_mm = {
+		Name = "Night Memory Match",
+		FindFirstChild = function(_, ch)
+			if ch == "Platform" then return make_part(Vector3.new(-40, 80, 120)) end
+			return nil
+		end,
+	}
+	local oldFind = workspace.FindFirstChild
+	workspace.FindFirstChild = function(self, key)
+		if key == "Platforms" then
+			return {
+				FindFirstChild = function(_, p)
+					if p == "NightPlatforms" then
+						return { GetChildren = function() return { moon_step } end }
+					end
+					return nil
+				end,
+			}
+		elseif key == "Toys" then
+			return {
+				FindFirstChild = function(_, tname)
+					if tname == "Night Memory Match" then return night_mm end
+					return nil
+				end,
+			}
+		end
+		return oldFind(self, key)
+	end
+
+	local old_mm = MODS["@s/features/memory_match"]
+	local mm_runs = 0
+	MODS["@s/features/memory_match"] = function()
+		mm_runs += 1
+		return true
+	end
+	local toys_mod = load_mod("tasks/main/25.toys", "@s/tasks/main/25.toys")
+	MockState.Context.Cancelled = nil
+	Config.Set("toys_enabled", true, true)
+	Config.Set("memorymatch_night", true, true)
+
+	-- Daytime: moon steps CanCollide=false -> skipped
+	moon_step.CanCollide = false
+	clock_time = 12
+	assert(toys_mod.IsNightActive() == false)
+	toy_button_calls = {}
+	registered_tasks.toys(MockState.Context)
+	for _, c in ipairs(toy_button_calls) do
+		assert(c.obj ~= night_mm, "Night Memory Match ran during daytime!")
+	end
+
+	-- Nighttime: moon steps CanCollide=true -> activated
+	moon_step.CanCollide = true
+	clock_time = 22
+	assert(toys_mod.IsNightActive() == true)
+	toy_button_calls = {}
+	registered_tasks.toys(MockState.Context)
+	local activated = false
+	for _, c in ipairs(toy_button_calls) do
+		if not c.is_text and c.obj == night_mm then activated = true end
+	end
+	assert(activated and mm_runs == 1, "Night Memory Match failed to activate at nighttime")
+
+	-- Fallback to Lighting.ClockTime when Platforms folder absent
+	workspace.FindFirstChild = function(self, key)
+		if key == "Platforms" then return nil end
+		return oldFind(self, key)
+	end
+	clock_time = 14
+	assert(toys_mod.IsNightActive() == false)
+	clock_time = 20
+	assert(toys_mod.IsNightActive() == true)
+	workspace.FindFirstChild = oldFind
+	MODS["@s/features/memory_match"] = old_mm
+end)
+
+check("TweenTo moves smoothly, restores character CanCollide, and respects cancellation", function()
+	local services = MODS["@s/services"]
+	Vector3.zero = Vector3.new(0, 0, 0)
+	local old_v3_new = Vector3.new
+	Vector3.new = function(x, y, z)
+		local v = old_v3_new(x, y, z)
+		local mt = getmetatable(v)
+		mt.__sub = function(a, b)
+			local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
+			return { X = dx, Y = dy, Z = dz, Magnitude = math.sqrt(dx * dx + dy * dy + dz * dz) }
+		end
+		return v
+	end
+	CFrame = { new = function(v) return { Position = v } end }
+	Enum = { EasingStyle = { Linear = 1 }, EasingDirection = { Out = 1 } }
+	TweenInfo = { new = function(dur, style, dir) return { Time = dur, EasingStyle = style, EasingDirection = dir } end }
+
+	local last_info = nil
+	services.TweenService = {
+		Create = function(_, inst, info, props)
+			last_info = info
+			local done_cb
+			return {
+				Completed = { Connect = function(_, fn) done_cb = fn; return { Disconnect = function() end } end },
+				Play = function()
+					inst.Position = props.CFrame.Position
+					if done_cb then done_cb() end
+				end,
+				Cancel = function() end,
+			}
+		end,
+	}
+	services.RunService = { Heartbeat = signal() }
+	services.RunService.Heartbeat.Wait = function() end
+	MODS["@s/movement/walk"].Stopped = function(h) return h.Health == 0 or MockState.Context.Cancelled == true end
+
+	local char_part = { Parent = {}, CanCollide = true, IsA = function(_, c) return c == "BasePart" end }
+	MockState.Character = { GetDescendants = function() return { char_part } end }
+	MockState.Humanoid = { Health = 100, WalkSpeed = 28 }
+	MockState.Root = make_part(Vector3.new(0, 5, 0))
+	MockState.Context.Cancelled = nil
+
+	local tween_mod = load_mod("movement/tween", "@s/movement/tween")
+	Config.Set("tween_enabled", true, true)
+	Config.Set("tween_speed", 100, true)
+	assert(tween_mod.TweenTo(Vector3.new(100, 5, 0), 100) == true)
+	assert(MockState.Root.Position.X == 100)
+	assert(char_part.CanCollide == true)
+	assert(last_info and math.abs(last_info.Time - 1.0) < 0.05)
+
+	MockState.Context.Cancelled = true
+	assert(tween_mod.TweenTo(Vector3.new(200, 5, 0), 100) == false)
+	MockState.Context.Cancelled = nil
+	Vector3.new = old_v3_new
+end)
+
+check("Custom WalkSpeed enforces speed on Heartbeat and restores original WalkSpeed", function()
+	local services = MODS["@s/services"]
+	local hb = signal()
+	services.RunService = { Heartbeat = hb, Set3dRenderingEnabled = function() end }
+	MockState.Humanoid = { Health = 100, WalkSpeed = 28 }
+
+	local listeners = load_mod("core/listeners", "@s/core/listeners")
+	local settings = load_mod("ui_config_actions/9.settings", "@s/ui_config_actions/9.settings")
+	Config.Set("walkspeed_value", 85)
+	Config.Set("walkspeed_enabled", true)
+	assert(MockState.Humanoid.WalkSpeed == 85 and listeners.Get("walkspeed_loop") ~= nil)
+
+	-- Simulate BSS overwriting WalkSpeed; Heartbeat restores custom speed
+	MockState.Humanoid.WalkSpeed = 30
+	hb:Fire()
+	assert(MockState.Humanoid.WalkSpeed == 85)
+
+	-- Slider change updates live
+	Config.Set("walkspeed_value", 95)
+	assert(MockState.Humanoid.WalkSpeed == 95)
+
+	-- Disabling restores original WalkSpeed and disconnects loop
+	Config.Set("walkspeed_enabled", false)
+	assert(MockState.Humanoid.WalkSpeed == 28 and listeners.Get("walkspeed_loop") == nil)
+	settings.RestoreVisuals()
+end)
+
+print("PASS_UNITS: original suite and regression checks passed")

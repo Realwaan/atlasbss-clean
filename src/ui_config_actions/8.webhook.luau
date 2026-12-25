@@ -8,13 +8,13 @@ const IsValidDiscordWebhook = Integrations.IsValidDiscordWebhook
 const Webhook = require("@s/integrations/webhook")
 
 OnChange("webhook", function(value)
-	if type(value) == "boolean" then
+	if State.Console and type(value) == "boolean" then
 		Webhook.SetEnabled(value)
 	end
 end)
 
 OnChange("webhook_interval", function()
-	if StateConfig.webhook then
+	if State.Console and StateConfig.webhook then
 		Webhook.SetEnabled(true)
 	end
 end)
@@ -49,15 +49,12 @@ end)
 
 OnChange("webhook_graph_test", function()
 	const notify = assert(State.Notify)
-	if not IsValidDiscordWebhook(StateConfig.webhook_graph_url) then
-		notify("Graph Webhook", "Set a valid Discord webhook URL first", { Type = "error" })
-		return
+	const ok, err = Webhook.TestGraphDestination()
+	if ok then
+		notify("Graph Webhook", "Discord accepted the test message. Graph relay untested.", { Type = "success" })
+	else
+		notify("Graph Webhook", err or "Failed to send test message", { Type = "error" })
 	end
-	if not StateConfig.enable_websocket then
-		notify("Graph Webhook", "Enable Websocket in Settings to request live graphs", { Type = "error" })
-		return
-	end
-	notify("Graph Webhook", "Graph webhook URL validated; waiting for WebSocket graph relay", { Type = "success" })
 end)
 
 OnChange("dashboard_copy", function()

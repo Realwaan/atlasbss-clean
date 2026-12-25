@@ -4,7 +4,9 @@ const Context = State.Context
 const StateConfig = require("@s/core/config").Values
 
 const Remotes = require("@s/remotes")
-const Player = require("@s/services").LocalPlayer
+const Services = require("@s/services")
+const Player = Services.LocalPlayer
+const Lighting = Services.Lighting
 const Move = require("@s/movement").Move
 const DoMemoryMatch = require("@s/features/memory_match")
 
@@ -14,6 +16,7 @@ type ToyEntry = {
 	read Cooldown: number, -- seconds
 	read MemoryMatch: boolean?,
 	read RequiresCannon: boolean?,
+	read RequiresNight: boolean?,
 }
 
 const TOY_LIST: { ToyEntry } = {
@@ -51,10 +54,40 @@ const TOY_LIST: { ToyEntry } = {
 	-- Memory Match
 	{ ConfigKey = "memorymatch_basic", ToyName = "Memory Match", Cooldown = 7200, MemoryMatch = true },
 	{ ConfigKey = "memorymatch_mega", ToyName = "Mega Memory Match", Cooldown = 14400, MemoryMatch = true },
-	{ ConfigKey = "memorymatch_night", ToyName = "Night Memory Match", Cooldown = 28800, MemoryMatch = true },
+	{ ConfigKey = "memorymatch_night", ToyName = "Night Memory Match", Cooldown = 28800, MemoryMatch = true, RequiresNight = true },
 	{ ConfigKey = "memorymatch_extreme", ToyName = "Extreme Memory Match", Cooldown = 28800, MemoryMatch = true },
 	{ ConfigKey = "memorymatch_winter", ToyName = "Winter Memory Match", Cooldown = 14400, MemoryMatch = true },
 }
+
+-- Authoritative BSS night check:
+-- 1. Primary: workspace.Platforms.NightPlatforms (BSS LocalPartTools.UpdateNightPlatforms sets CanCollide=true on moon steps at night)
+-- 2. Fallback: Lighting.ClockTime (>= 18.5 or <= 5.5)
+const function is_night_active(): boolean
+	const platforms = if workspace then workspace:FindFirstChild("Platforms") else nil
+	const night_platforms = if platforms then platforms:FindFirstChild("NightPlatforms") else nil
+	if night_platforms then
+		local checked_moon_step = false
+		for _, child in night_platforms:GetChildren() do
+			if child:IsA("BasePart") and not child:FindFirstChild("OwnToReveal") then
+				checked_moon_step = true
+				if child.CanCollide then
+					return true
+				end
+			end
+		end
+		if checked_moon_step then
+			return false
+		end
+	end
+
+	const ok, clock_time = pcall(function()
+		return Lighting.ClockTime
+	end)
+	if ok and type(clock_time) == "number" then
+		return clock_time >= 18.5 or clock_time <= 5.5
+	end
+	return false
+end
 
 const function is_booster_allowed(toy_name: string): boolean
 	const allowed = StateConfig["boosters_allowed"]
@@ -71,7 +104,10 @@ const function is_toy_ready(toy: ToyEntry, toy_times: { [string]: number }, now:
 	if toy.ConfigKey == "boosters_enabled" and not is_booster_allowed(toy.ToyName) then
 		return false
 	end
-	if toy.RequiresCannon and StateConfig["cannon"] ~= true then
+	if toy.RequiresCannon and StateConfig["cannon"] ~= true and StateConfig["tween_enabled"] ~= true then
+		return false
+	end
+	if toy.RequiresNight and not is_night_active() then
 		return false
 	end
 
@@ -165,4 +201,8 @@ if StateConfig["toys_enabled"] == true then
 	Manager.EnabledTasks.toys = true
 end
 
-return true
+return {
+	ToyList = TOY_LIST,
+	IsNightActive = is_night_active,
+	IsToyReady = is_toy_ready,
+}

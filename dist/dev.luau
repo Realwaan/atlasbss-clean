@@ -33,7 +33,7 @@ end
 _G.dev = true
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.4.0"
+return "Atlas Clean v1.4.1"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -389,9 +389,30 @@ local function LoadSecrets()
 	return true, nil
 end
 
+local function ValidateName(name)
+	if type(name) ~= "string" or not name:find("%S") then
+		return false, "Config name cannot be empty"
+	elseif #name > 64 then
+		return false, "Config name cannot exceed 64 characters"
+	elseif name:sub(1, 1) == "_" then
+		return false, "Config name cannot start with an underscore"
+	elseif name:match("[/\\]") or name:match("%.%.") then
+		return false, "Config name cannot contain slashes or '..'"
+	elseif name:match('[<>:"|?*]') or name:match("[. ]$") then
+		return false, "Invalid config filename"
+	elseif name:match("[%c]") then
+		return false, "Config name cannot contain control characters"
+	elseif name:lower():match("%.json$") then
+		return false, "Config name cannot end with .json"
+	end
+
+	return true, nil
+end
+
 local function WriteConfig(name, contents)
-	if name == "" or name:match("[/\\]") or name:match("%.%.") then
-		return false, "Invalid config name"
+	local valid, reason = ValidateName(name)
+	if not valid then
+		return false, reason
 	end
 
 	local ok, err = pcall(function()
@@ -445,7 +466,12 @@ end
 local function RunAction(id, value, old)
 	-- stylua: ignore start
 	local action = Actions[id]
-	if not action then return end
+	if not action then
+		if value == nil and old == nil and State.Notify then
+			State.Notify("Action unavailable", `No action is registered for {id} in this build.`, { Type = "warning" })
+		end
+		return
+	end
 	-- stylua: ignore end
 
 	local ok, err = pcall(action, value, old)
@@ -542,6 +568,7 @@ return {
 	GenerateDefaults = GenerateDefaults,
 	GetSliderValue = GetSliderValue,
 	SaveConfig = SaveConfig,
+	ValidateName = ValidateName,
 	WriteConfig = WriteConfig,
 	Export = Export,
 	SaveSecrets = SaveSecrets,
@@ -1886,21 +1913,14 @@ local function HttpRequest(data, message)
 
 	local ok, req = pcall(request_fn, data)
 	if not ok or type(req) ~= "table" then
-		log_error(message, req)
+		-- Request errors can contain the full webhook URL.
+		log_error(message, "HTTP request failed")
 		return nil, nil
 	end
 
-	if not req.Success or (req.StatusCode ~= 200 and req.StatusCode ~= 204) then
+	if req.Success == false or (req.StatusCode ~= 200 and req.StatusCode ~= 204) then
 		log_error(message, req.StatusCode)
-
-		-- print body if not html
-		local content_type = if type(req.Headers) == "table" then req.Headers["Content-Type"] else nil
-
-		if not content_type or not content_type:find("text/html", 1, true) then
-			warn(req.Body or req.StatusMessage)
-		end
-
-		return nil, nil
+		return nil, if req.StatusCode ~= 200 and req.StatusCode ~= 204 then req.StatusCode else nil
 	end
 
 	return req.Body, req.StatusCode
@@ -1982,7 +2002,6 @@ local FormatNum = Format.FormatNum
 local FormatTime = Format.FormatTime
 
 local session_start = os.clock()
-local honey_start = nil
 
 local NECTAR_NAMES = {
 	"Comforting Nectar",
@@ -2022,6 +2041,8 @@ local function get_honey()
 	end)
 	return if ok and type(value) == "number" then value else 0
 end
+
+local honey_start = get_honey()
 
 local function safe_cache()
 	local ok, cache = pcall(Remotes.Cache)
@@ -2150,12 +2171,12 @@ local function build_status_fields(elapsed, gained)
 		end
 	end
 
+	-- Keep the old config key so existing opt-outs continue to apply.
 	if StateConfig.webhook_dappershop and cache and type(cache.ToyTimes) == "table" then
-		local last_samovar = cache.ToyTimes["Samovar"]
-		local dapper_status = if type(last_samovar) == "number"
-			then `Samovar last used {FormatTime(math.max(0, os.time() - last_samovar))} ago`
-			else "Shop tracked"
-		table.insert(fields, { name = "Dapper Shop", value = dapper_status, inline = true })
+		local last = cache.ToyTimes.Samovar
+		if type(last) == "number" and last > 0 then
+			table.insert(fields, { name = "Samovar", value = `Last used {FormatTime(math.max(0, os.time() - last))} ago`, inline = true })
+		end
 	end
 
 	if StateConfig.webhook_console and State.Console and State.Console.GetRecentLines then
@@ -2172,13 +2193,13 @@ local function build_status_fields(elapsed, gained)
 	return fields
 end
 
-local function SendEmbed(
+local function send_to(
+	url,
 	title,
 	description,
 	fields,
 	color
 )
-	local url = StateConfig.webhook_url
 	if not IsValidDiscordWebhook(url) then
 		return false, "Invalid or unset Discord webhook URL (must start with https://discord.com/api/webhooks/)"
 	end
@@ -2200,7 +2221,7 @@ local function SendEmbed(
 		embeds = { embed },
 	})
 
-	local body, status = HttpRequest({
+	local _, status = HttpRequest({
 		Method = "POST",
 		Url = url,
 		Headers = { ["Content-Type"] = "application/json" },
@@ -2211,17 +2232,22 @@ local function SendEmbed(
 		return true, nil
 	end
 
-	return false, body or `HTTP status {tostring(status)}`
+	return false, if status then `HTTP status {status}` else "Webhook request failed. Check the console."
+end
+
+local function SendEmbed(title, description, fields, color)
+	return send_to(StateConfig.webhook_url, title, description, fields, color)
+end
+
+local function TestGraphDestination()
+	return send_to(StateConfig.webhook_graph_url, "Atlas Clean Graph Destination Test",
+		"Discord can receive messages at this URL. This test does not use the graph relay.", nil, 0x1E8E68)
 end
 
 local function SendStatus()
 	local current_honey = get_honey()
-	if honey_start == nil then
-		honey_start = current_honey
-	end
-
 	local elapsed = math.max(os.clock() - session_start, 1)
-	local gained = current_honey - (honey_start)
+	local gained = current_honey - honey_start
 	local fields = build_status_fields(elapsed, gained)
 
 	return SendEmbed(
@@ -2269,6 +2295,7 @@ return {
 	SendEmbed = SendEmbed,
 	SendStatus = SendStatus,
 	SendTest = SendTest,
+	TestGraphDestination = TestGraphDestination,
 	NotifyQuestDone = NotifyQuestDone,
 	SetEnabled = SetEnabled,
 }
@@ -2375,7 +2402,7 @@ local function connect_loop()
 
 		res.OnMessage:Connect(function(message)
 			-- stylua: ignore
-			if not State.Active or closing or type(message) ~= "string" then return end
+			if socket ~= res or not State.Active or closing or not StateConfig.enable_websocket or type(message) ~= "string" then return end
 			local char = string.sub(message, 1, 1)
 
 			if char == "{" then
@@ -2389,7 +2416,7 @@ local function connect_loop()
 				end
 
 				if content.type == "farm_field" then
-					if type(content.field) == "string" and FieldNames[content.field] and StateConfig.follow_fields_bl[content.field] then
+					if StateConfig.follow ~= "None" and type(content.field) == "string" and FieldNames[content.field] and not StateConfig.follow_fields_bl[content.field] then
 						StateFollow.Following = true
 
 						local t1 = State.Task1
@@ -2401,6 +2428,7 @@ local function connect_loop()
 					end
 				elseif content.type == "follow_stop" then
 					StateFollow.Following = nil
+					StateFollow.Field = nil
 				elseif content.type == "followed" then
 					if type(content.value) == "boolean" or content.value == nil then
 						StateFollow.Followed = content.value
@@ -2417,7 +2445,7 @@ local function connect_loop()
 						}))
 					end)
 				end
-			elseif char == "g" then
+			elseif char == "g" and StateConfig.webhook_graph == true then
 				local webhook_url = StateConfig.webhook_graph_url
 				if not IsValidDiscordWebhook(webhook_url) then
 					console.Warn("Skipped graph upload: invalid or unset Discord webhook URL")
@@ -2459,9 +2487,8 @@ local function connect_loop()
 
 		res.OnClose:Connect(function()
 			closed_flag = true
-			if socket == res then
-				socket = nil
-			end
+			if socket ~= res then return end
+			socket = nil
 
 			StateFollow.Field = nil
 			StateFollow.Following = nil
@@ -2495,6 +2522,9 @@ end
 local function close()
 	closing = true
 	close_socket()
+	StateFollow.Following = nil
+	StateFollow.Field = nil
+	StateFollow.Followed = nil
 end
 
 return function(enabled)
@@ -5128,7 +5158,10 @@ return function(
 	local text = if initial_value == nil then "" else tostring(initial_value)
 
 	local function render_text(editing)
-		textbox.Text = if editing then text elseif text == "" then placeholder else `{placeholder}: {text}`
+		textbox.Text = if editing then text
+			elseif text == "" then placeholder
+			elseif Config.ExcludedFromExport[id] then `{placeholder}: ••••••••`
+			else `{placeholder}: {text}`
 	end
 
 	-- stylua: ignore start
@@ -5138,7 +5171,7 @@ return function(
 
 	textbox.FocusLost:Connect(function()
 		local value = if number_mode then tonumber(textbox.Text) else textbox.Text
-		if value then
+		if value and (type(value) ~= "number" or math.abs(value) < math.huge) then
 			text = tostring(value)
 			if on_changed then
 				on_changed(id, value)
@@ -6981,6 +7014,131 @@ return function(enabled)
 end
 end
 
+__ATLAS_MODS["@s/listeners/events/clouds"] = function()
+local State = __ATLAS_REQUIRE("@s/state")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local Listeners = __ATLAS_REQUIRE("@s/core/listeners")
+
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Clouds = Items.Cloud
+
+local function added(instance)
+	-- stylua: ignore start
+	local plane = instance:WaitForChild("Plane", 2)
+	if not plane or not plane:IsA("Part") or not State.Active or not instance.Parent or not Listeners.Get("clouds1") then return end
+	-- stylua: ignore end
+
+	Clouds[instance] = {
+		Plane = plane,
+	}
+
+	Manager.EnabledTasks.clouds = true
+	Manager.CancelTask2("clouds")
+end
+
+local function removed(instance)
+	Clouds[instance] = nil
+end
+
+return function(enabled)
+	if enabled and not Listeners.Get("clouds1") then
+		local clouds = workspace:FindFirstChild("Clouds")
+
+		if clouds then
+			Listeners.Add("clouds1", clouds.ChildAdded:Connect(added))
+			Listeners.Add("clouds2", clouds.ChildRemoved:Connect(removed))
+
+			for _, instance in clouds:GetChildren() do
+				task.spawn(added, instance)
+			end
+		end
+	elseif not enabled then
+		Listeners.Disconnect("clouds1")
+		Listeners.Disconnect("clouds2")
+
+		table.clear(Clouds)
+		Manager.EnabledTasks.clouds = nil
+	end
+end
+end
+
+__ATLAS_MODS["@s/listeners/events/flowers"] = function()
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Listeners = __ATLAS_REQUIRE("@s/core/listeners")
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+
+local Leaves = Items.Leaves
+local Sparkles = Items.Sparkles
+local AntFire = Items.AntFire
+
+local function added(instance)
+	local name = instance.Name
+	local parent = instance.Parent
+
+	if not parent then
+		return
+	end
+
+	if name == "FireParticles" then
+		AntFire[parent] = true
+	elseif StateConfig.leaves and parent:IsA("BasePart") then
+		if name == "LeafBurst" then
+			Leaves[parent] = {}
+		elseif name == "Sparkles" then
+			Sparkles[parent] = {}
+		else
+			return
+		end
+
+		Manager.EnabledTasks.leaves = true
+		Manager.CancelTask2("leaves")
+	end
+end
+
+local function removing(instance)
+	local name = instance.Name
+	local parent = instance.Parent
+
+	if not parent then
+		return
+	end
+
+	if name == "FireParticles" then
+		AntFire[parent] = nil
+	elseif parent:IsA("BasePart") then
+		if name == "LeafBurst" then
+			Leaves[parent] = nil
+		elseif name == "Sparkles" then
+			Sparkles[parent] = nil
+		end
+	end
+end
+
+return function(enabled)
+	if enabled and not Listeners.Get("flowers1") then
+		local flowers = workspace:FindFirstChild("Flowers")
+
+		if flowers then
+			Listeners.Add("flowers1", flowers.DescendantAdded:Connect(added))
+			Listeners.Add("flowers2", flowers.DescendantRemoving:Connect(removing))
+		end
+	else
+		if not StateConfig.leaves then
+			table.clear(Leaves)
+			table.clear(Sparkles)
+			Manager.EnabledTasks.leaves = nil
+		end
+
+		if not StateConfig.leaves then
+			table.clear(AntFire)
+			Listeners.Disconnect("flowers1")
+			Listeners.Disconnect("flowers2")
+		end
+	end
+end
+end
+
 __ATLAS_MODS["@s/listeners/events/monsters"] = function()
 local Types = __ATLAS_REQUIRE("@s/types")
 local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
@@ -7259,6 +7417,120 @@ local particles = workspace.Particles
 Listeners.Add("particles1", particles.ChildAdded:Connect(added))
 Listeners.Add("particles2", particles.ChildRemoved:Connect(removed))
 return true
+end
+
+__ATLAS_MODS["@s/listeners/events/sprouts"] = function()
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
+
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Listeners = __ATLAS_REQUIRE("@s/core/listeners")
+local FindField = __ATLAS_REQUIRE("@s/movement/field").Find
+
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local EnabledTasks = Manager.EnabledTasks
+
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Sprouts = Items.Sprout
+
+local rarities = {
+	["Sage green"] = 1, -- Basic
+	["Light grey metallic"] = 2, -- Rare
+	["Medium blue"] = 3, -- Moon
+	Alder = 4, -- Gummy
+
+	-- "CGA brown" = Epic
+	-- "Electric blue" = Legendary
+	-- "Bright green" = Festive
+}
+
+
+local rarities_name = {
+	"Basic",
+	"Rare",
+	"Moon",
+	"Gummy",
+	"Epic+",
+}
+
+local function added(instance)
+	if not StateConfig.sprouts_enabled or instance.Name ~= "Sprout" or not instance:IsA("MeshPart") then
+		return
+	end
+
+	local pos = instance.Position
+	local field = FindField(pos)
+
+	if not field then
+		return
+	end
+
+	EnabledTasks.sprouts = true
+	local rarity = rarities[instance.BrickColor.Name] or 5
+
+	Sprouts[instance] = {
+		Rarity = rarity,
+		RarityName = rarities_name[rarity],
+
+		Pos = pos,
+		Field = field,
+	}
+
+	local t1 = State.Task1
+	if Items.SproutLooting or not t1 then
+		return
+	end
+
+	local current_rarity = Items.SproutCurrentRarity
+	local prio = Manager.Priorities.sprouts
+
+	if
+		(t1.Name ~= "sprouts" or not current_rarity) and prio and prio < t1.Priority
+		or t1.Name == "sprouts" and current_rarity and rarity > current_rarity
+	then
+		Context.Cancelled = true
+	end
+end
+
+local function removed(instance)
+	if instance.Name == "Sprout" then
+		Sprouts[instance] = nil
+	end
+end
+
+return function()
+	local enabled = StateConfig.sprouts_enabled
+
+	if enabled and not Listeners.Get("sprouts1") then
+		local sprouts = workspace:FindFirstChild("Sprouts")
+
+		if sprouts then
+			Listeners.Add("sprouts1", sprouts.ChildAdded:Connect(added))
+			Listeners.Add("sprouts2", sprouts.ChildRemoved:Connect(removed))
+			for _, instance in sprouts:GetChildren() do
+				added(instance)
+			end
+		end
+	elseif not enabled then
+		table.clear(Sprouts)
+		EnabledTasks.sprouts = false
+
+		Listeners.Disconnect("sprouts1")
+		Listeners.Disconnect("sprouts2")
+	end
+
+	Items.SproutCurrentRarity = nil
+	Items.SproutLooting = nil
+
+	EnabledTasks.sprouts = if enabled and (next(Sprouts) ~= nil or StateConfig.sprouts_plant) then true else nil
+
+	local t1 = State.Task1
+	Manager.Cancel("sprouts", EnabledTasks.sprouts, t1, "Cancelled")
+
+	if not enabled and t1 and t1.Name == "sprouts" then
+		Context.Cancelled = true
+	end
+end
 end
 
 __ATLAS_MODS["@s/listeners/functions/alerts"] = function()
@@ -8707,6 +8979,7 @@ local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 
 local State = __ATLAS_REQUIRE("@s/state")
 local Context = State.Context
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
 
 local Services = __ATLAS_REQUIRE("@s/services")
 local RunService = Services.RunService
@@ -8717,6 +8990,7 @@ local Remotes = __ATLAS_REQUIRE("@s/remotes")
 local Shops = __ATLAS_REQUIRE("@s/movement/shops")
 
 local Pathfind = __ATLAS_REQUIRE("@s/movement/pathfinding").Pathfind
+local TweenTo = __ATLAS_REQUIRE("@s/movement/tween").TweenTo
 local Walk = __ATLAS_REQUIRE("@s/movement/walk")
 local Stopped = Walk.Stopped
 
@@ -8749,16 +9023,22 @@ local function Move(waypoint, name, waypoints, skip_cave_exit)
 
 	local root = State.Root
 	if (root.Position - waypoint).Magnitude > 9 then
-		if not Pathfind(waypoint, name, waypoints) then
-			return false
-		end
+		if StateConfig["tween_enabled"] == true then
+			if not TweenTo(waypoint, StateConfig["tween_speed"]) then
+				return false
+			end
+		else
+			if not Pathfind(waypoint, name, waypoints) then
+				return false
+			end
 
-		WaitWhile(function()
-			return root.AssemblyLinearVelocity.Magnitude > 0.1
-		end, 2)
+			WaitWhile(function()
+				return root.AssemblyLinearVelocity.Magnitude > 0.1
+			end, 2)
 
-		if (root.Position - waypoint).Magnitude > 9 then
-			return false
+			if (root.Position - waypoint).Magnitude > 9 then
+				return false
+			end
 		end
 	end
 	return true
@@ -8947,6 +9227,7 @@ end
 
 return {
 	Move = Move,
+	TweenTo = TweenTo,
 	GummyLeave = GummyLeave,
 	FarmParticle = FarmParticle,
 }
@@ -9108,6 +9389,7 @@ end
 
 local function Load()
 	table.clear(FieldSearch)
+	table.clear(FieldNames)
 	table.clear(AllFields)
 
 	table.clear(BlueFields)
@@ -9122,7 +9404,7 @@ local function Load()
 		local req = zone.req
 
 		if bees < req then
-			break
+			continue
 		end
 
 		for _, name in zone.fields do
@@ -9183,6 +9465,9 @@ local Search = __ATLAS_REQUIRE("@s/movement/pathfinding/search")
 local Blocked = __ATLAS_REQUIRE("@s/movement/pathfinding/route_rules")
 local FindNodes = __ATLAS_REQUIRE("@s/movement/pathfinding/find_nodes")
 local RunCustomPath = __ATLAS_REQUIRE("@s/movement/pathfinding/paths")
+
+local ConfigValues = __ATLAS_REQUIRE("@s/core/config").Values
+local TweenTo = __ATLAS_REQUIRE("@s/movement/tween").TweenTo
 
 local Walk = __ATLAS_REQUIRE("@s/movement/walk")
 local DistanceSq = Walk.HorizontalDistanceSquared
@@ -9263,6 +9548,10 @@ local function GetPath(
 end
 
 local function Pathfind(waypoint, name, waypoints)
+	if ConfigValues["tween_enabled"] == true then
+		return TweenTo(waypoint, ConfigValues["tween_speed"])
+	end
+
 	local character = State.Character
 	local humanoid = State.Humanoid
 	local root = State.Root
@@ -19059,6 +19348,128 @@ return {
 }
 end
 
+__ATLAS_MODS["@s/movement/tween"] = function()
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
+
+local Services = __ATLAS_REQUIRE("@s/services")
+local TweenService = Services.TweenService
+local Heartbeat = Services.RunService.Heartbeat
+
+local Walk = __ATLAS_REQUIRE("@s/movement/walk")
+local Stopped = Walk.Stopped
+
+local DEFAULT_TWEEN_SPEED = 65
+local MIN_TWEEN_SPEED = 16
+local MAX_TWEEN_SPEED = 200
+local ARRIVAL_RADIUS = 12
+
+local function set_noclip(character)
+	local saved = {}
+	if not character then
+		return saved
+	end
+	pcall(function()
+		for _, desc in character:GetDescendants() do
+			if desc:IsA("BasePart") then
+				saved[desc] = desc.CanCollide
+				desc.CanCollide = false
+			end
+		end
+	end)
+	return saved
+end
+
+local function restore_noclip(saved)
+	pcall(function()
+		for part, prev in saved do
+			if part and part.Parent then
+				part.CanCollide = prev
+			end
+		end
+	end)
+end
+
+local function zero_velocity(root)
+	pcall(function()
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+	end)
+end
+
+local function TweenTo(target, speed)
+	local character = State.Character
+	local humanoid = State.Humanoid
+	local root = State.Root
+
+	if not root or not humanoid or Stopped(humanoid) or not State.Active then
+		return false
+	end
+
+	local distance = (root.Position - target).Magnitude
+	if distance <= 4 then
+		return true
+	end
+
+	local raw_speed = if type(speed) == "number"
+		then speed
+		elseif type(StateConfig["tween_speed"]) == "number" then StateConfig["tween_speed"]
+		else DEFAULT_TWEEN_SPEED
+	local spd = math.clamp(raw_speed, MIN_TWEEN_SPEED, MAX_TWEEN_SPEED)
+	local duration = math.clamp(distance / spd, 0.05, 30)
+
+	local saved_collide = set_noclip(character)
+	zero_velocity(root)
+
+	local info = TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
+	local tween = TweenService:Create(root, info, { CFrame = CFrame.new(target) })
+
+	local finished = false
+	local completed_conn = tween.Completed:Connect(function()
+		finished = true
+	end)
+
+	tween:Play()
+
+	local deadline = os.clock() + duration + 1.5
+	local aborted = false
+
+	while not finished and os.clock() < deadline do
+		if Stopped(humanoid) or not State.Active or StateConfig["tween_enabled"] ~= true then
+			aborted = true
+			break
+		end
+		zero_velocity(root)
+		Heartbeat:Wait()
+	end
+
+	if not finished then
+		pcall(function()
+			tween:Cancel()
+		end)
+	end
+	if completed_conn then
+		pcall(function()
+			completed_conn:Disconnect()
+		end)
+	end
+
+	zero_velocity(root)
+	restore_noclip(saved_collide)
+
+	if aborted or Stopped(humanoid) then
+		return false
+	end
+
+	return (root.Position - target).Magnitude <= ARRIVAL_RADIUS
+end
+
+return {
+	TweenTo = TweenTo,
+}
+end
+
 __ATLAS_MODS["@s/movement/walk"] = function()
 local State = __ATLAS_REQUIRE("@s/state")
 local Context = State.Context
@@ -23597,12 +24008,20 @@ local function update_amount_label()
 	end
 end
 
-Config.OnChange("sprouts_amount", function(value)
+local function update_amount(value)
 	if type(value) == "number" and value >= 0 and value % 1 == 0 then
 		plant_amount_left = value
-		update_amount_label()
+	else
+		plant_amount_left = 0
 	end
-end)
+	if StateConfig.sprouts_enabled and StateConfig.sprouts_plant and plant_amount_left > 0 then
+		Manager.EnabledTasks.sprouts = true
+	end
+	update_amount_label()
+end
+
+Config.OnChange("sprouts_amount", update_amount)
+update_amount(StateConfig.sprouts_amount)
 
 local function get_sprout_amount()
 	local amount = 0
@@ -23675,7 +24094,7 @@ local function farm_sprout(instance, data, planted_by_me)
 		end
 
 		if
-			StateConfig.sprouts_plant
+			StateConfig.sprouts_enabled and StateConfig.sprouts_plant
 			and StateConfig.field == data.Field
 			and plant_amount_left > 0
 			and (data.Field ~= "Stump Field" or not IsMobReady("StumpSnail"))
@@ -23746,6 +24165,10 @@ local function plant_sprout()
 			end
 		end
 
+		if Context.Cancelled or not State.Active or not StateConfig.sprouts_enabled
+			or not StateConfig.sprouts_plant or plant_amount_left <= 0 then
+			return false
+		end
 		plant_amount_left -= 1
 		update_amount_label()
 
@@ -23770,12 +24193,15 @@ local function plant_sprout()
 end
 
 Manager.Add("sprouts", function(context)
-	if not next(Sprouts) then
+	if not StateConfig.sprouts_enabled or (not next(Sprouts) and not (StateConfig.sprouts_plant and plant_amount_left > 0)) then
 		Manager.EnabledTasks.sprouts = nil
+		current_sprout = nil
+		current_data = nil
+		Items.SproutCurrentRarity = nil
 		return true
 	end
 
-	if current_sprout and not current_sprout.Parent then
+	if current_sprout and (not current_sprout.Parent or not Sprouts[current_sprout]) then
 		current_sprout = nil
 		current_data = nil
 		Items.SproutCurrentRarity = nil
@@ -23805,7 +24231,7 @@ Manager.Add("sprouts", function(context)
 				local dz = pos.Z - start_pos.Z
 				local distance = dx * dx + dz * dz
 
-				if not nearest or not nearestd or rarity > nearest.Rarity or distance < nearestd then
+				if not nearest or not nearestd or rarity > nearest.Rarity or (rarity == nearest.Rarity and distance < nearestd) then
 					id = i
 					nearest = data
 					nearestd = distance
@@ -24521,10 +24947,21 @@ local function try_claim_completed_quests()
 		end
 
 		task.wait(0.25)
-		pcall(Remotes.Button, "NPCs", false, Player, npc_obj)
+		local interacted, result = pcall(Remotes.Button, "NPCs", false, Player, npc_obj)
+		if not interacted or result == false then return false end
 		task.wait(0.4)
-		if type(Menus.DoDialog) == "function" then
-			pcall(Menus.DoDialog)
+		if Context.Cancelled or not State.Active or type(Menus.DoDialog) ~= "function" then return false end
+		local dialog_ok, completed = pcall(Menus.DoDialog)
+		if not dialog_ok or not completed then return false end
+
+		-- A dialog can close without awarding the quest. Only announce a
+		-- completion after the active quest list confirms it.
+		task.wait(0.4)
+		local refreshed, updated = pcall(Remotes.Cache)
+		if not refreshed or type(updated) ~= "table" or type(updated.Quests) ~= "table"
+			or type(updated.Quests.Active) ~= "table" then return false end
+		for _, remaining in updated.Quests.Active do
+			if remaining.Name == active_q.Name then return false end
 		end
 
 		local title = qdata.Name
@@ -24538,7 +24975,7 @@ local function try_claim_completed_quests()
 		end
 
 		if type(Webhook.NotifyQuestDone) == "function" then
-			task.spawn(Webhook.NotifyQuestDone, title, qdata.NPC)
+			task.spawn(Webhook.NotifyQuestDone, qdata.NPC, title)
 		end
 		last_refresh = 0
 		return true
@@ -24690,15 +25127,16 @@ local NECTAR_BUFF_NAMES = {
 
 local planted_seen_at = {}
 local active_cycle_idx = 1
+local finishing_cycle = false
 
 local function get_active_planters()
 	local out = {}
 	if type(debug) ~= "table" or type(debug.getupvalue) ~= "function" then
-		return out
+		return nil
 	end
 	local ok, list = pcall(debug.getupvalue, Remotes.LocalPlanters, 1)
 	if not ok or type(list) ~= "table" then
-		return out
+		return nil
 	end
 	local now = os.time()
 	for _, p in list do
@@ -24748,7 +25186,55 @@ local function find_field_part(field_name)
 	return nil
 end
 
-local function should_harvest(planter, method, slot_idx)
+-- List order changes when a planter is collected. Only use a slot matching
+-- both the configured planter type and one of its selected fields.
+local function manual_slot(planter)
+	local field = if planter.Pos then FindField(planter.Pos) else nil
+	if not field then return nil end
+	for i = 1, 3 do
+		local prefix = `planters_manual_planter{i}_`
+		local display = StateConfig[prefix .. "planter"]
+		if type(display) == "string" and PLANTER_DISPLAY_TO_KEY[display] == planter.Type then
+			for j = 1, 4 do
+				if StateConfig[prefix .. "field" .. tostring(j)] == field then
+					return i
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local function cycle_matches(planter, index)
+	local field = if planter.Pos then FindField(planter.Pos) else nil
+	if not field then return false end
+	local prefix = `planters_cycles_cycle{index}_`
+	for i = 1, 3 do
+		local display = StateConfig[prefix .. "planter" .. tostring(i)]
+		if type(display) == "string" and PLANTER_DISPLAY_TO_KEY[display] == planter.Type
+			and StateConfig[prefix .. "field" .. tostring(i)] == field then
+			return true
+		end
+	end
+	return false
+end
+
+local function select_cycle(start)
+	for offset = 0, 4 do
+		local index = (start - 1 + offset) % 5 + 1
+		local prefix = `planters_cycles_cycle{index}_`
+		for i = 1, 3 do
+			local display = StateConfig[prefix .. "planter" .. tostring(i)]
+			if type(display) == "string" and PLANTER_DISPLAY_TO_KEY[display] then
+				active_cycle_idx = index
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function should_harvest(planter, method)
 	local growth = if type(planter.GrowthPercent) == "number" then planter.GrowthPercent * 100 else 0
 	local now = os.time()
 	local seen = if type(planter.ActorID) == "number" then planted_seen_at[planter.ActorID] or now else now
@@ -24761,6 +25247,8 @@ local function should_harvest(planter, method, slot_idx)
 	local target_hours = 4
 
 	if method == "Manual" then
+		local slot_idx = manual_slot(planter)
+		if not slot_idx then return false end
 		local prefix = `planters_manual_planter{slot_idx}_`
 		if StateConfig[prefix .. "harvest"] ~= true then
 			return false
@@ -24778,11 +25266,14 @@ local function should_harvest(planter, method, slot_idx)
 		target_hours = if type(StateConfig["planters_nectar_time_to_harvest"]) == "number" then StateConfig["planters_nectar_time_to_harvest"] else 2
 	elseif method == "Cycles" then
 		local prefix = `planters_cycles_cycle{active_cycle_idx}_`
+		if not cycle_matches(planter, active_cycle_idx) then return false end
 		ignore_smoking = StateConfig[prefix .. "ignore_smoking"] == true
 		use_pct = StateConfig[prefix .. "harvest_at_percentage"] == true
 		target_pct = if type(StateConfig[prefix .. "harvest_at"]) == "number" then StateConfig[prefix .. "harvest_at"] else 100
 		use_time = StateConfig[prefix .. "harvest_after_time"] == true
 		target_hours = if type(StateConfig[prefix .. "time_to_harvest"]) == "number" then StateConfig[prefix .. "time_to_harvest"] else 2
+	else
+		return false
 	end
 
 	if ignore_smoking and is_smoking(planter) then
@@ -24978,26 +25469,41 @@ Manager.Add("planters", function(_context)
 
 	local method = if type(StateConfig["planters_method"]) == "string" then StateConfig["planters_method"] else "Manual"
 	local active = get_active_planters()
+	if not active then return true end
+	if method ~= "Cycles" then
+		finishing_cycle = false
+	elseif not finishing_cycle and not select_cycle(active_cycle_idx) then
+		return true
+	end
 
 	-- 1. Harvest any planter meeting threshold
 	local harvested_any = false
-	for idx, planter in active do
+	for _, planter in active do
 		if Context.Cancelled or not State.Active or StateConfig["planters_enabled"] ~= true then
 			return false
 		end
-		if should_harvest(planter, method, math.min(idx, 3)) then
+		if should_harvest(planter, method) then
 			if harvest_planter(planter) then
 				harvested_any = true
+				finishing_cycle = method == "Cycles"
 			end
 		end
 	end
 
-	if harvested_any and method == "Cycles" then
-		active_cycle_idx = (active_cycle_idx % 5) + 1
-	end
-
 	-- 2. Plant if below 3 active planters
 	local refreshed = if harvested_any then get_active_planters() else active
+	if not refreshed or Context.Cancelled or not State.Active or StateConfig["planters_enabled"] ~= true
+		or StateConfig["planters_method"] ~= method then
+		return true
+	end
+	-- Do not refill a harvested slot or switch thresholds while a sibling is still growing.
+	if finishing_cycle then
+		for _, planter in refreshed do
+			if cycle_matches(planter, active_cycle_idx) then return true end
+		end
+		finishing_cycle = false
+		if not select_cycle(active_cycle_idx + 1) then return true end
+	end
 	if #refreshed < MAX_ACTIVE_PLANTERS then
 		local deployed, occupied_fields = build_occupied(refreshed)
 		local disp, fname
@@ -25036,9 +25542,12 @@ local Context = State.Context
 local StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
 
 local Remotes = __ATLAS_REQUIRE("@s/remotes")
-local Player = __ATLAS_REQUIRE("@s/services").LocalPlayer
+local Services = __ATLAS_REQUIRE("@s/services")
+local Player = Services.LocalPlayer
+local Lighting = Services.Lighting
 local Move = __ATLAS_REQUIRE("@s/movement").Move
 local DoMemoryMatch = __ATLAS_REQUIRE("@s/features/memory_match")
+
 
 
 
@@ -25083,10 +25592,40 @@ local TOY_LIST = {
 	-- Memory Match
 	{ ConfigKey = "memorymatch_basic", ToyName = "Memory Match", Cooldown = 7200, MemoryMatch = true },
 	{ ConfigKey = "memorymatch_mega", ToyName = "Mega Memory Match", Cooldown = 14400, MemoryMatch = true },
-	{ ConfigKey = "memorymatch_night", ToyName = "Night Memory Match", Cooldown = 28800, MemoryMatch = true },
+	{ ConfigKey = "memorymatch_night", ToyName = "Night Memory Match", Cooldown = 28800, MemoryMatch = true, RequiresNight = true },
 	{ ConfigKey = "memorymatch_extreme", ToyName = "Extreme Memory Match", Cooldown = 28800, MemoryMatch = true },
 	{ ConfigKey = "memorymatch_winter", ToyName = "Winter Memory Match", Cooldown = 14400, MemoryMatch = true },
 }
+
+-- Authoritative BSS night check:
+-- 1. Primary: workspace.Platforms.NightPlatforms (BSS LocalPartTools.UpdateNightPlatforms sets CanCollide=true on moon steps at night)
+-- 2. Fallback: Lighting.ClockTime (>= 18.5 or <= 5.5)
+local function is_night_active()
+	local platforms = if workspace then workspace:FindFirstChild("Platforms") else nil
+	local night_platforms = if platforms then platforms:FindFirstChild("NightPlatforms") else nil
+	if night_platforms then
+		local checked_moon_step = false
+		for _, child in night_platforms:GetChildren() do
+			if child:IsA("BasePart") and not child:FindFirstChild("OwnToReveal") then
+				checked_moon_step = true
+				if child.CanCollide then
+					return true
+				end
+			end
+		end
+		if checked_moon_step then
+			return false
+		end
+	end
+
+	local ok, clock_time = pcall(function()
+		return Lighting.ClockTime
+	end)
+	if ok and type(clock_time) == "number" then
+		return clock_time >= 18.5 or clock_time <= 5.5
+	end
+	return false
+end
 
 local function is_booster_allowed(toy_name)
 	local allowed = StateConfig["boosters_allowed"]
@@ -25103,7 +25642,10 @@ local function is_toy_ready(toy, toy_times, now)
 	if toy.ConfigKey == "boosters_enabled" and not is_booster_allowed(toy.ToyName) then
 		return false
 	end
-	if toy.RequiresCannon and StateConfig["cannon"] ~= true then
+	if toy.RequiresCannon and StateConfig["cannon"] ~= true and StateConfig["tween_enabled"] ~= true then
+		return false
+	end
+	if toy.RequiresNight and not is_night_active() then
 		return false
 	end
 
@@ -25197,7 +25739,11 @@ if StateConfig["toys_enabled"] == true then
 	Manager.EnabledTasks.toys = true
 end
 
-return true
+return {
+	ToyList = TOY_LIST,
+	IsNightActive = is_night_active,
+	IsToyReady = is_toy_ready,
+}
 end
 
 __ATLAS_MODS["@s/tasks/main/30.follow"] = function()
@@ -25425,6 +25971,24 @@ end
 
 Config.OnChange("autofarm", autofarm)
 autofarm(StateConfig.autofarm)
+
+-- These listeners have to start even when the saved value equals the schema default.
+local Clouds = __ATLAS_REQUIRE("@s/listeners/events/clouds")
+local Flowers = __ATLAS_REQUIRE("@s/listeners/events/flowers")
+local Sprouts = __ATLAS_REQUIRE("@s/listeners/events/sprouts")
+local function sync_clouds()
+	Clouds(StateConfig.clouds == true)
+end
+local function sync_leaves()
+	Flowers(StateConfig.leaves == true)
+end
+Config.OnChange("clouds", sync_clouds)
+Config.OnChange("leaves", sync_leaves)
+Config.OnChange("sprouts_enabled", Sprouts)
+Config.OnChange("sprouts_plant", Sprouts)
+sync_clouds()
+sync_leaves()
+Sprouts()
 
 return true
 end
@@ -26236,13 +26800,13 @@ local IsValidDiscordWebhook = Integrations.IsValidDiscordWebhook
 local Webhook = __ATLAS_REQUIRE("@s/integrations/webhook")
 
 OnChange("webhook", function(value)
-	if type(value) == "boolean" then
+	if State.Console and type(value) == "boolean" then
 		Webhook.SetEnabled(value)
 	end
 end)
 
 OnChange("webhook_interval", function()
-	if StateConfig.webhook then
+	if State.Console and StateConfig.webhook then
 		Webhook.SetEnabled(true)
 	end
 end)
@@ -26277,15 +26841,12 @@ end)
 
 OnChange("webhook_graph_test", function()
 	local notify = assert(State.Notify)
-	if not IsValidDiscordWebhook(StateConfig.webhook_graph_url) then
-		notify("Graph Webhook", "Set a valid Discord webhook URL first", { Type = "error" })
-		return
+	local ok, err = Webhook.TestGraphDestination()
+	if ok then
+		notify("Graph Webhook", "Discord accepted the test message. Graph relay untested.", { Type = "success" })
+	else
+		notify("Graph Webhook", err or "Failed to send test message", { Type = "error" })
 	end
-	if not StateConfig.enable_websocket then
-		notify("Graph Webhook", "Enable Websocket in Settings to request live graphs", { Type = "error" })
-		return
-	end
-	notify("Graph Webhook", "Graph webhook URL validated; waiting for WebSocket graph relay", { Type = "success" })
 end)
 
 OnChange("dashboard_copy", function()
@@ -26333,14 +26894,24 @@ local function apply_3d_rendering(value)
 	end
 end
 
+local hidden_gui = nil
+local was_enabled = false
 local function apply_bss_ui(value)
 	if type(value) ~= "boolean" then
 		return
 	end
 	pcall(function()
+		if not value then
+			local previous = hidden_gui
+			hidden_gui = nil
+			if previous then previous.Enabled = was_enabled end
+			return
+		end
 		local gui = Player.PlayerGui:FindFirstChild("ScreenGui")
-		if gui and gui:IsA("ScreenGui") then
-			gui.Enabled = not value
+		if gui and gui:IsA("ScreenGui") and gui ~= hidden_gui then
+			hidden_gui = gui
+			was_enabled = gui.Enabled
+			gui.Enabled = false
 		end
 	end)
 end
@@ -26363,37 +26934,36 @@ local function set_character_hidden(char, hidden)
 			elseif saved_transparencies[desc] ~= nil then
 				desc.LocalTransparencyModifier = saved_transparencies[desc]
 				saved_transparencies[desc] = nil
-			else
-				desc.LocalTransparencyModifier = 0
 			end
 		end
 	end
+end
+
+local function watch_player(p)
+	if p == Player then return end
+	Listeners.Add(`hide_character_{p.UserId}`, p.CharacterAdded:Connect(function(char)
+		if Config.State.hide_other_players then set_character_hidden(char, true) end
+	end))
+	set_character_hidden(p.Character, true)
 end
 
 local function apply_hide_other_players(value)
 	if type(value) ~= "boolean" then
 		return
 	end
-	pcall(function()
-		for _, p in Players:GetPlayers() do
-			if p ~= Player then
-				set_character_hidden(p.Character, value)
-			end
-		end
-	end)
 	if value then
-		Listeners.Add("hide_other_players_added", Players.PlayerAdded:Connect(function(p)
-			if p == Player then
-				return
-			end
-			p.CharacterAdded:Connect(function(char)
-				if Config.State.hide_other_players then
-					task.defer(set_character_hidden, char, true)
-				end
-			end)
+		Listeners.Add("hide_other_players_added", Players.PlayerAdded:Connect(watch_player))
+		Listeners.Add("hide_other_players_removed", Players.PlayerRemoving:Connect(function(p)
+			Listeners.Disconnect(`hide_character_{p.UserId}`)
 		end))
+		for _, p in Players:GetPlayers() do watch_player(p) end
 	else
 		Listeners.Disconnect("hide_other_players_added")
+		Listeners.Disconnect("hide_other_players_removed")
+		for _, p in Players:GetPlayers() do
+			Listeners.Disconnect(`hide_character_{p.UserId}`)
+			if p ~= Player then set_character_hidden(p.Character, false) end
+		end
 	end
 end
 
@@ -26416,8 +26986,6 @@ local function apply_hide_flowers(value)
 				elseif saved_flower_transparencies[child] ~= nil then
 					child.LocalTransparencyModifier = saved_flower_transparencies[child]
 					saved_flower_transparencies[child] = nil
-				else
-					child.LocalTransparencyModifier = 0
 				end
 			end
 		end
@@ -26452,7 +27020,7 @@ local function apply_hide_textures(value)
 end
 
 OnChange("enable_websocket", function(value)
-	if type(value) == "boolean" then
+	if State.Console and type(value) == "boolean" then
 		Websocket(value)
 	end
 end)
@@ -26483,6 +27051,66 @@ OnChange("copy_diagnostics", function()
 	end
 end)
 
+local saved_walkspeed = nil
+
+local function get_target_walkspeed()
+	local v = Config.Values["walkspeed_value"]
+	return if type(v) == "number" then math.clamp(v, 16, 200) else 60
+end
+
+local function apply_walkspeed(enabled)
+	if enabled == true then
+		local hum = State.Humanoid
+		if hum and saved_walkspeed == nil then
+			saved_walkspeed = hum.WalkSpeed
+		end
+		local target = get_target_walkspeed()
+		if hum and hum.Health > 0 then
+			hum.WalkSpeed = target
+		end
+		Listeners.Add("walkspeed_loop", RunService.Heartbeat:Connect(function()
+			if Config.Values["walkspeed_enabled"] ~= true then
+				return
+			end
+			local h = State.Humanoid
+			if h and h.Health > 0 then
+				local spd = get_target_walkspeed()
+				if math.abs(h.WalkSpeed - spd) > 0.1 then
+					h.WalkSpeed = spd
+				end
+			end
+		end))
+	else
+		Listeners.Disconnect("walkspeed_loop")
+		local hum = State.Humanoid
+		if hum and saved_walkspeed ~= nil then
+			pcall(function()
+				hum.WalkSpeed = saved_walkspeed
+			end)
+		end
+		saved_walkspeed = nil
+	end
+end
+
+OnChange("tween_enabled", function()
+	State.Context.Cancelled = true
+end)
+
+OnChange("tween_speed", function()
+	-- Read dynamically by movement/tween.luau on every Move()
+end)
+
+OnChange("walkspeed_enabled", apply_walkspeed)
+
+OnChange("walkspeed_value", function()
+	if Config.Values["walkspeed_enabled"] == true then
+		local hum = State.Humanoid
+		if hum and hum.Health > 0 then
+			hum.WalkSpeed = get_target_walkspeed()
+		end
+	end
+end)
+
 OnChange("color", apply_color)
 OnChange("hide_3d_rendering", apply_3d_rendering)
 OnChange("hide_bssui", apply_bss_ui)
@@ -26499,11 +27127,13 @@ return {
 		apply_hide_other_players(s.hide_other_players)
 		apply_hide_flowers(s.hide_flowers)
 		apply_hide_textures(s.hide_textures)
+		apply_walkspeed(Config.Values["walkspeed_enabled"])
 		if s.enable_websocket == true then
 			Websocket(true)
 		end
 	end,
 	RestoreVisuals = function()
+		apply_walkspeed(false)
 		apply_3d_rendering(false)
 		apply_bss_ui(false)
 		apply_hide_other_players(false)
@@ -26607,7 +27237,7 @@ return function(library)
 	OnChange("mobile_toggle", update_mobile_toggle)
 
 	update_title(StateConfig.window_title)
-	update_scale((StateConfig).window_scale)
+	update_scale(StateConfig.window_scale)
 	update_background(StateConfig.window_background)
 	update_mobile_toggle(StateConfig.mobile_toggle)
 	if StateConfig.mobile_toggle and StateConfig.start_minimized then
@@ -27049,6 +27679,14 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.4.1 (Atlas Clean)",
+		Changes = {
+			"Fixed Auto Night Memory Match bug: verifies nighttime via BSS workspace.Platforms.NightPlatforms (moon steps CanCollide) with Lighting.ClockTime fallback before attempting the moon obby",
+			"Added Use Tween Movement + Tween Speed (20-150 studs/s) in Settings -> Movement (covers Move, movetofield, and sprouts via smooth linear CFrame tween with auto-noclip, velocity zeroing, and instant cancel/collision restore)",
+			"Added Custom WalkSpeed + WalkSpeed slider (16-120) in Settings -> Movement (Heartbeat-enforced against BSS speed ticks, auto-restores original WalkSpeed on disable or UI close)",
+		},
+	},
 	{
 		Version = "v1.4.0 (Atlas Clean)",
 		Changes = {
@@ -27933,7 +28571,7 @@ return UI.Tab("Farming", "rbxassetid://10723407389", {
 			UI.Switch("Day Only", "sprouts_plant_day", false, { Indent = true, ShowIf = { Id = "sprouts_plant" } }),
 			UI.Switch("Night Only", "sprouts_plant_night", false, { Indent = true, ShowIf = { Id = "sprouts_plant" } }),
 			UI.Switch("Collect Tokens", "sprouts_collect", true, { Indent = true, ShowIf = { Id = "sprouts_plant" } }),
-			UI.TextBox("Amount To Plant", "sprouts_amount", "1", {
+			UI.TextBox("Amount To Plant", "sprouts_amount", 1, {
 				Number = true,
 				Width = 178,
 				Indent = true,
@@ -28716,6 +29354,7 @@ local Field = __ATLAS_REQUIRE("@s/movement/field")
 
 return UI.Tab("RBC", "rbxassetid://113324128574355", {
 	UI.Folder("Robo Bear Challenge", {
+		UI.Label("Settings only. Auto RBC is unavailable."),
 		UI.Switch("Auto RBC", "rbc_enabled", false),
 		UI.Dropdown("Preset", "rbc_preset", {
 			"Blue",
@@ -28877,7 +29516,9 @@ return UI.Tab("Webhook", "rbxassetid://10723426722", {
 		UI.Switch("Send Stickers", "webhook_stickers", false),
 		UI.Switch("Send Beequips", "webhook_beequips", false),
 		UI.Switch("Send Digital Bee Drives", "webhook_drives", true),
-		UI.Switch("Send Dapper Bear Shop", "webhook_dappershop", true),
+		UI.Switch("Send Samovar Time", "webhook_dappershop", true, {
+			Tooltip = "Only Samovar usage is available. Dapper Bear Shop data is unavailable.",
+		}),
 		UI.Switch("Send Disconnect", "webhook_disconnect", false),
 		UI.TextBox("Disconnect Ping ID", "webhook_disconnect_id", ""),
 	}, { Right = true, Enabled_D = true }),
@@ -28885,11 +29526,12 @@ return UI.Tab("Webhook", "rbxassetid://10723426722", {
 	UI.Folder("Graph Settings", {
 		UI.Switch("Enabled", "webhook_graph", false),
 		UI.TextBox("Webhook URL", "webhook_graph_url", ""),
-		UI.Button("Send Test (Graph)", "webhook_graph_test"),
+		UI.Button("Send Test to Graph URL", "webhook_graph_test"),
 	}),
 
 	UI.Folder("Dashboard", {
-		UI.Switch("Enable Dashboard", "dashboard", false),
+		UI.Label("Dashboard sync is unavailable"),
+		UI.Switch("Enable Dashboard", "dashboard", false, { Tooltip = "Reserved for future dashboard sync" }),
 		UI.TextBox("API Key", "dashboard_key", ""),
 		UI.Button("Copy Link", "dashboard_copy"),
 	}),
@@ -28904,6 +29546,18 @@ return UI.Tab("Settings", Utils.SettingsIcon, {
 	UI.Folder("Movement", {
 		UI.Switch("Use Red Cannon", "cannon", false),
 		UI.Switch("Use Jump Shortcuts", "jump_shortcuts", false),
+		UI.Switch("Use Tween Movement", "tween_enabled", false, {
+			Tooltip = "Smoothly tweens directly to targets instead of A* walking",
+		}),
+		UI.Slider("Tween Speed (studs/s)", "tween_speed", 20, 150, 65, {
+			Indent = true,
+			ShowIf = { Id = "tween_enabled" },
+		}),
+		UI.Switch("Custom WalkSpeed", "walkspeed_enabled", false),
+		UI.Slider("WalkSpeed", "walkspeed_value", 16, 120, 60, {
+			Indent = true,
+			ShowIf = { Id = "walkspeed_enabled" },
+		}),
 	}, { Enabled = true }),
 
 	UI.Folder("Settings", {
@@ -28928,7 +29582,7 @@ return UI.Tab("Settings", Utils.SettingsIcon, {
 
 		UI.TextBox("Window Title", "window_title", ""),
 		UI.TextBox("Window Background", "window_background", ""),
-		UI.TextBox("Window Scale", "window_scale", "1", { Number = true }),
+		UI.TextBox("Window Scale", "window_scale", 1, { Number = true }),
 		UI.ColorPicker("Configure Color", "color", `#{Utils.OriginalColor:ToHex()}`),
 	}, { Enabled_D = true }),
 
@@ -28952,7 +29606,7 @@ return UI.Tab("Settings", Utils.SettingsIcon, {
 		UI.Switch("Hide Bees", "hide_bees", false),
 		UI.Switch("Hide Flowers", "hide_flowers", false),
 		UI.Switch("Destroy Balloons", "hide_balloons", false),
-		UI.Switch("Destroy Textures", "hide_textures", false),
+		UI.Switch("Hide Textures", "hide_textures", false),
 		UI.Switch("Destroy Decorations", "hide_decorations", false),
 		UI.Switch("Disable 3D Rendering", "hide_3d_rendering", false),
 		UI.Switch("Hide Other Players", "hide_other_players", false),
@@ -29151,7 +29805,7 @@ end
 
 -- stylua: ignore
 local has_default_ok, has_default = pcall(isfile, `atlas/{DEFAULT}.json`)
-if not (has_default_ok and has_default) then
+if has_default_ok and not has_default then
 	local ok, err = Config.WriteConfig(DEFAULT, "{}")
 	if not ok then warn(`Failed to create default config: {err}`) end
 end
@@ -29168,7 +29822,7 @@ if isfile(AUTOLOAD_PATH) then
 			for key, entry in map do
 				if type(key) == "string" and key ~= "" and type(entry) == "table" then
 					local config, username = entry[1], entry[2]
-					if type(config) == "string" and config ~= "" and type(username) == "string" and username ~= "" then
+					if type(config) == "string" and Config.ValidateName(config) and type(username) == "string" and username ~= "" then
 						autoload_map[key] = { config, username }
 					end
 				end
@@ -29327,10 +29981,17 @@ local function LoadPlayerConfig(load_config)
 
 	-- stylua: ignore start
 	local ok2, err2 = load_config(DEFAULT)
-	if not ok2 then warn(`Failed to load default config: {err2}`) end
+	if ok2 then
+		State.SelectedConfig = DEFAULT
+	else
+		warn(`Failed to load default config: {err2}`)
+	end
 end
 
 local function Redirect(name, replacement)
+	if not Config.ValidateName(name) or not Config.ValidateName(replacement) or name:lower() == replacement:lower() then
+		return false, "Invalid config redirect"
+	end
 	local old_map = autoload_map
 	local updated
 
@@ -29397,6 +30058,7 @@ local Defaults = Config.Defaults
 local Sliders = Config.Sliders
 
 local WriteConfig = Config.WriteConfig
+local validate_name = Config.ValidateName
 local DEFAULT = "default"
 
 local function ListConfigs()
@@ -29412,7 +30074,7 @@ local function ListConfigs()
 	local names = {}
 	for _, path in files do
 		local name = path:match("([^/\\]+)%.json$")
-		if name and name:sub(1, 1) ~= "_" then
+		if name and validate_name(name) then
 			table.insert(names, name)
 		end
 	end
@@ -29422,24 +30084,6 @@ local function ListConfigs()
 	end
 
 	return names
-end
-
-local function validate_name(name)
-	if name == "" then
-		return false, "Config name cannot be empty"
-	elseif #name > 64 then
-		return false, "Config name cannot exceed 64 characters"
-	elseif name:sub(1, 1) == "_" then
-		return false, "Config name cannot start with an underscore"
-	elseif name:match("[/\\]") or name:match("%.%.") then
-		return false, "Config name cannot contain slashes or '..'"
-	elseif name:match("[%c]") then
-		return false, "Config name cannot contain control characters"
-	elseif name:match("%.json$") then
-		return false, "Config name cannot end with .json"
-	end
-
-	return true, nil
 end
 
 local function CreateConfig(name)
@@ -29459,7 +30103,10 @@ local function CreateConfig(name)
 end
 
 local function DeleteConfig(name)
-	if name == State.ActiveConfig then
+	local valid, reason = validate_name(name)
+	if not valid then return false, reason end
+
+	if name:lower() == State.ActiveConfig:lower() then
 		return false, "Cannot delete the active config"
 	end
 
@@ -29475,6 +30122,9 @@ local function DeleteConfig(name)
 end
 
 local function read_config(name, save)
+	local valid, reason = validate_name(name)
+	if not valid then return nil, reason end
+
 	-- stylua: ignore start
 	local path = `atlas/{name}.json`
 	if not isfile(path) then return nil, "Config file not found" end
@@ -29505,9 +30155,17 @@ local function copy_config(name, new_name)
 end
 
 local function DuplicateConfig(name)
+	local valid, reason = validate_name(name)
+	if not valid then return false, reason end
+
 	local new_name = `{name}_copy`
-	while isfile(`atlas/{new_name}.json`) do
-		new_name = `{new_name}_copy`
+	local index = 1
+	while true do
+		local allowed, err = validate_name(new_name)
+		if not allowed then return false, err end
+		if not isfile(`atlas/{new_name}.json`) then break end
+		index += 1
+		new_name = `{name}_copy{index}`
 	end
 
 	-- stylua: ignore start
@@ -29519,6 +30177,9 @@ local function DuplicateConfig(name)
 end
 
 local function RenameConfig(old_name, new_name)
+	local valid, reason = validate_name(old_name)
+	if not valid then return false, reason end
+
 	-- stylua: ignore start
 	local ok, err = validate_name(new_name)
 	if not ok then return false, err end
@@ -29542,6 +30203,9 @@ local function RenameConfig(old_name, new_name)
 end
 
 local function SaveToConfig(name)
+	local valid, reason = validate_name(name)
+	if not valid then return false, reason end
+
 	if not isfile(`atlas/{name}.json`) then
 		return false, "Config file not found"
 	end
@@ -29558,6 +30222,8 @@ local function ImportJSON(json_string, loaded_name)
 	-- stylua: ignore end
 
 	if loaded_name then
+		local valid, reason = validate_name(loaded_name)
+		if not valid then return false, reason end
 		State.ActiveConfig = loaded_name
 	end
 
@@ -29576,6 +30242,10 @@ local function ImportJSON(json_string, loaded_name)
 
 		local old = StateConfig[id]
 		local import = content[id]
+		-- Legacy numeric text boxes were saved both as strings and as numbers.
+		if type(default) == "number" and not Sliders[id] and type(import) == "string" then
+			import = tonumber(import)
+		end
 		local new = default
 
 		if type(import) == "table" and type(default) == "table" then
@@ -29588,7 +30258,7 @@ local function ImportJSON(json_string, loaded_name)
 			end
 
 			new = selected
-		elseif type(import) == "number" and type(default) == "number" and import == import then
+		elseif type(import) == "number" and type(default) == "number" and math.abs(import) < math.huge then
 			local slider = Sliders[id]
 			if slider then
 				local step = if slider.Options then slider.Options.Step else nil
@@ -29597,7 +30267,7 @@ local function ImportJSON(json_string, loaded_name)
 				new = import
 			end
 		elseif type(import) == "string" and type(default) == "string" then
-			if id == "field1" or id == "field2" or id == "field3" then
+			if id == "field" then
 				if FieldNames[import] then
 					new = import
 				end

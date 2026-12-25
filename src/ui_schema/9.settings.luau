@@ -5,6 +5,18 @@ return UI.Tab("Settings", Utils.SettingsIcon, {
 	UI.Folder("Movement", {
 		UI.Switch("Use Red Cannon", "cannon", false),
 		UI.Switch("Use Jump Shortcuts", "jump_shortcuts", false),
+		UI.Switch("Use Tween Movement", "tween_enabled", false, {
+			Tooltip = "Smoothly tweens directly to targets instead of A* walking",
+		}),
+		UI.Slider("Tween Speed (studs/s)", "tween_speed", 20, 150, 65, {
+			Indent = true,
+			ShowIf = { Id = "tween_enabled" },
+		}),
+		UI.Switch("Custom WalkSpeed", "walkspeed_enabled", false),
+		UI.Slider("WalkSpeed", "walkspeed_value", 16, 120, 60, {
+			Indent = true,
+			ShowIf = { Id = "walkspeed_enabled" },
+		}),
 	}, { Enabled = true }),
 
 	UI.Folder("Settings", {
@@ -29,7 +41,7 @@ return UI.Tab("Settings", Utils.SettingsIcon, {
 
 		UI.TextBox("Window Title", "window_title", ""),
 		UI.TextBox("Window Background", "window_background", ""),
-		UI.TextBox("Window Scale", "window_scale", "1", { Number = true }),
+		UI.TextBox("Window Scale", "window_scale", 1, { Number = true }),
 		UI.ColorPicker("Configure Color", "color", `#{Utils.OriginalColor:ToHex()}`),
 	}, { Enabled_D = true }),
 
@@ -53,7 +65,7 @@ return UI.Tab("Settings", Utils.SettingsIcon, {
 		UI.Switch("Hide Bees", "hide_bees", false),
 		UI.Switch("Hide Flowers", "hide_flowers", false),
 		UI.Switch("Destroy Balloons", "hide_balloons", false),
-		UI.Switch("Destroy Textures", "hide_textures", false),
+		UI.Switch("Hide Textures", "hide_textures", false),
 		UI.Switch("Destroy Decorations", "hide_decorations", false),
 		UI.Switch("Disable 3D Rendering", "hide_3d_rendering", false),
 		UI.Switch("Hide Other Players", "hide_other_players", false),

@@ -42,4 +42,22 @@ end
 Config.OnChange("autofarm", autofarm)
 autofarm(StateConfig.autofarm)
 
+-- These listeners have to start even when the saved value equals the schema default.
+const Clouds = require("@s/listeners/events/clouds")
+const Flowers = require("@s/listeners/events/flowers")
+const Sprouts = require("@s/listeners/events/sprouts")
+const function sync_clouds()
+	Clouds(StateConfig.clouds == true)
+end
+const function sync_leaves()
+	Flowers(StateConfig.leaves == true)
+end
+Config.OnChange("clouds", sync_clouds)
+Config.OnChange("leaves", sync_leaves)
+Config.OnChange("sprouts_enabled", Sprouts)
+Config.OnChange("sprouts_plant", Sprouts)
+sync_clouds()
+sync_leaves()
+Sprouts()
+
 return true

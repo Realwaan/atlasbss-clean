@@ -17,11 +17,13 @@ const function added(instance: Instance)
 
 	if name == "FireParticles" then
 		AntFire[parent] = true
-	elseif parent:IsA("BasePart") then
+	elseif StateConfig.leaves and parent:IsA("BasePart") then
 		if name == "LeafBurst" then
 			Leaves[parent] = {}
 		elseif name == "Sparkles" then
 			Sparkles[parent] = {}
+		else
+			return
 		end
 
 		Manager.EnabledTasks.leaves = true
@@ -63,8 +65,8 @@ return function(enabled: boolean)
 			Manager.EnabledTasks.leaves = nil
 		end
 
-		--todo add table.clear for other listeners
-		if not StateConfig.leaves and not StateConfig.ant and not StateConfig.quest_ants then
+		if not StateConfig.leaves then
+			table.clear(AntFire)
 			Listeners.Disconnect("flowers1")
 			Listeners.Disconnect("flowers2")
 		end

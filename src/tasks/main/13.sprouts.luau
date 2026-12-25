@@ -40,12 +40,20 @@ const function update_amount_label()
 	end
 end
 
-Config.OnChange("sprouts_amount", function(value)
+const function update_amount(value: Config.ConfigValue?)
 	if type(value) == "number" and value >= 0 and value % 1 == 0 then
 		plant_amount_left = value
-		update_amount_label()
+	else
+		plant_amount_left = 0
 	end
-end)
+	if StateConfig.sprouts_enabled and StateConfig.sprouts_plant and plant_amount_left > 0 then
+		Manager.EnabledTasks.sprouts = true
+	end
+	update_amount_label()
+end
+
+Config.OnChange("sprouts_amount", update_amount)
+update_amount(StateConfig.sprouts_amount)
 
 const function get_sprout_amount()
 	local amount = 0
@@ -118,7 +126,7 @@ const function farm_sprout(instance: Instance, data: Types.Sprout, planted_by_me
 		end
 
 		if
-			StateConfig.sprouts_plant
+			StateConfig.sprouts_enabled and StateConfig.sprouts_plant
 			and StateConfig.field == data.Field
 			and plant_amount_left > 0
 			and (data.Field ~= "Stump Field" or not IsMobReady("StumpSnail"))
@@ -189,6 +197,10 @@ const function plant_sprout(): boolean
 			end
 		end
 
+		if Context.Cancelled or not State.Active or not StateConfig.sprouts_enabled
+			or not StateConfig.sprouts_plant or plant_amount_left <= 0 then
+			return false
+		end
 		plant_amount_left -= 1
 		update_amount_label()
 
@@ -213,12 +225,15 @@ const function plant_sprout(): boolean
 end
 
 Manager.Add("sprouts", function(context)
-	if not next(Sprouts) then
+	if not StateConfig.sprouts_enabled or (not next(Sprouts) and not (StateConfig.sprouts_plant and plant_amount_left > 0)) then
 		Manager.EnabledTasks.sprouts = nil
+		current_sprout = nil
+		current_data = nil
+		Items.SproutCurrentRarity = nil
 		return true
 	end
 
-	if current_sprout and not current_sprout.Parent then
+	if current_sprout and (not current_sprout.Parent or not Sprouts[current_sprout]) then
 		current_sprout = nil
 		current_data = nil
 		Items.SproutCurrentRarity = nil
@@ -248,7 +263,7 @@ Manager.Add("sprouts", function(context)
 				const dz = pos.Z - start_pos.Z
 				const distance = dx * dx + dz * dz
 
-				if not nearest or not nearestd or rarity > nearest.Rarity or distance < nearestd then
+				if not nearest or not nearestd or rarity > nearest.Rarity or (rarity == nearest.Rarity and distance < nearestd) then
 					id = i
 					nearest = data
 					nearestd = distance

@@ -116,10 +116,21 @@ const function try_claim_completed_quests(): boolean
 		end
 
 		task.wait(0.25)
-		pcall(Remotes.Button, "NPCs", false, Player, npc_obj)
+		const interacted, result = pcall(Remotes.Button, "NPCs", false, Player, npc_obj)
+		if not interacted or result == false then return false end
 		task.wait(0.4)
-		if type(Menus.DoDialog) == "function" then
-			pcall(Menus.DoDialog)
+		if Context.Cancelled or not State.Active or type(Menus.DoDialog) ~= "function" then return false end
+		const dialog_ok, completed = pcall(Menus.DoDialog)
+		if not dialog_ok or not completed then return false end
+
+		-- A dialog can close without awarding the quest. Only announce a
+		-- completion after the active quest list confirms it.
+		task.wait(0.4)
+		const refreshed, updated = pcall(Remotes.Cache)
+		if not refreshed or type(updated) ~= "table" or type(updated.Quests) ~= "table"
+			or type(updated.Quests.Active) ~= "table" then return false end
+		for _, remaining in updated.Quests.Active do
+			if remaining.Name == active_q.Name then return false end
 		end
 
 		local title = qdata.Name
@@ -133,7 +144,7 @@ const function try_claim_completed_quests(): boolean
 		end
 
 		if type(Webhook.NotifyQuestDone) == "function" then
-			task.spawn(Webhook.NotifyQuestDone, title, qdata.NPC)
+			task.spawn(Webhook.NotifyQuestDone, qdata.NPC, title)
 		end
 		last_refresh = 0
 		return true

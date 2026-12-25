@@ -28,14 +28,24 @@ const function apply_3d_rendering(value: Config.ConfigValue?)
 	end
 end
 
+local hidden_gui: ScreenGui? = nil
+local was_enabled = false
 const function apply_bss_ui(value: Config.ConfigValue?)
 	if type(value) ~= "boolean" then
 		return
 	end
 	pcall(function()
+		if not value then
+			const previous = hidden_gui
+			hidden_gui = nil
+			if previous then previous.Enabled = was_enabled end
+			return
+		end
 		const gui = Player.PlayerGui:FindFirstChild("ScreenGui")
-		if gui and gui:IsA("ScreenGui") then
-			gui.Enabled = not value
+		if gui and gui:IsA("ScreenGui") and gui ~= hidden_gui then
+			hidden_gui = gui
+			was_enabled = gui.Enabled
+			gui.Enabled = false
 		end
 	end)
 end
@@ -58,37 +68,36 @@ const function set_character_hidden(char: Model?, hidden: boolean)
 			elseif saved_transparencies[desc] ~= nil then
 				desc.LocalTransparencyModifier = saved_transparencies[desc] :: number
 				saved_transparencies[desc] = nil
-			else
-				desc.LocalTransparencyModifier = 0
 			end
 		end
 	end
+end
+
+const function watch_player(p: Player)
+	if p == Player then return end
+	Listeners.Add(`hide_character_{p.UserId}`, p.CharacterAdded:Connect(function(char)
+		if Config.State.hide_other_players then set_character_hidden(char, true) end
+	end))
+	set_character_hidden(p.Character, true)
 end
 
 const function apply_hide_other_players(value: Config.ConfigValue?)
 	if type(value) ~= "boolean" then
 		return
 	end
-	pcall(function()
-		for _, p in Players:GetPlayers() do
-			if p ~= Player then
-				set_character_hidden(p.Character, value)
-			end
-		end
-	end)
 	if value then
-		Listeners.Add("hide_other_players_added", Players.PlayerAdded:Connect(function(p)
-			if p == Player then
-				return
-			end
-			p.CharacterAdded:Connect(function(char)
-				if Config.State.hide_other_players then
-					task.defer(set_character_hidden, char, true)
-				end
-			end)
+		Listeners.Add("hide_other_players_added", Players.PlayerAdded:Connect(watch_player))
+		Listeners.Add("hide_other_players_removed", Players.PlayerRemoving:Connect(function(p)
+			Listeners.Disconnect(`hide_character_{p.UserId}`)
 		end))
+		for _, p in Players:GetPlayers() do watch_player(p) end
 	else
 		Listeners.Disconnect("hide_other_players_added")
+		Listeners.Disconnect("hide_other_players_removed")
+		for _, p in Players:GetPlayers() do
+			Listeners.Disconnect(`hide_character_{p.UserId}`)
+			if p ~= Player then set_character_hidden(p.Character, false) end
+		end
 	end
 end
 
@@ -111,8 +120,6 @@ const function apply_hide_flowers(value: Config.ConfigValue?)
 				elseif saved_flower_transparencies[child] ~= nil then
 					child.LocalTransparencyModifier = saved_flower_transparencies[child] :: number
 					saved_flower_transparencies[child] = nil
-				else
-					child.LocalTransparencyModifier = 0
 				end
 			end
 		end
@@ -147,7 +154,7 @@ const function apply_hide_textures(value: Config.ConfigValue?)
 end
 
 OnChange("enable_websocket", function(value)
-	if type(value) == "boolean" then
+	if State.Console and type(value) == "boolean" then
 		Websocket(value)
 	end
 end)
@@ -178,6 +185,66 @@ OnChange("copy_diagnostics", function()
 	end
 end)
 
+local saved_walkspeed: number? = nil
+
+const function get_target_walkspeed(): number
+	const v = Config.Values["walkspeed_value"]
+	return if type(v) == "number" then math.clamp(v, 16, 200) else 60
+end
+
+const function apply_walkspeed(enabled: Config.ConfigValue?)
+	if enabled == true then
+		const hum = State.Humanoid
+		if hum and saved_walkspeed == nil then
+			saved_walkspeed = hum.WalkSpeed
+		end
+		const target = get_target_walkspeed()
+		if hum and hum.Health > 0 then
+			hum.WalkSpeed = target
+		end
+		Listeners.Add("walkspeed_loop", RunService.Heartbeat:Connect(function()
+			if Config.Values["walkspeed_enabled"] ~= true then
+				return
+			end
+			const h = State.Humanoid
+			if h and h.Health > 0 then
+				const spd = get_target_walkspeed()
+				if math.abs(h.WalkSpeed - spd) > 0.1 then
+					h.WalkSpeed = spd
+				end
+			end
+		end))
+	else
+		Listeners.Disconnect("walkspeed_loop")
+		const hum = State.Humanoid
+		if hum and saved_walkspeed ~= nil then
+			pcall(function()
+				hum.WalkSpeed = saved_walkspeed :: number
+			end)
+		end
+		saved_walkspeed = nil
+	end
+end
+
+OnChange("tween_enabled", function()
+	State.Context.Cancelled = true
+end)
+
+OnChange("tween_speed", function()
+	-- Read dynamically by movement/tween.luau on every Move()
+end)
+
+OnChange("walkspeed_enabled", apply_walkspeed)
+
+OnChange("walkspeed_value", function()
+	if Config.Values["walkspeed_enabled"] == true then
+		const hum = State.Humanoid
+		if hum and hum.Health > 0 then
+			hum.WalkSpeed = get_target_walkspeed()
+		end
+	end
+end)
+
 OnChange("color", apply_color)
 OnChange("hide_3d_rendering", apply_3d_rendering)
 OnChange("hide_bssui", apply_bss_ui)
@@ -194,11 +261,13 @@ return {
 		apply_hide_other_players(s.hide_other_players)
 		apply_hide_flowers(s.hide_flowers)
 		apply_hide_textures(s.hide_textures)
+		apply_walkspeed(Config.Values["walkspeed_enabled"])
 		if s.enable_websocket == true then
 			Websocket(true)
 		end
 	end,
 	RestoreVisuals = function()
+		apply_walkspeed(false)
 		apply_3d_rendering(false)
 		apply_bss_ui(false)
 		apply_hide_other_players(false)

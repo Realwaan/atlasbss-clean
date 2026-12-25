@@ -3,6 +3,7 @@ const Items = require("@s/listeners/state").Items
 
 const State = require("@s/state")
 const Context = State.Context
+const StateConfig = require("@s/core/config").Values
 
 const Services = require("@s/services")
 const RunService = Services.RunService
@@ -13,6 +14,7 @@ const Remotes = require("@s/remotes")
 const Shops = require("@s/movement/shops")
 
 const Pathfind = require("@s/movement/pathfinding").Pathfind
+const TweenTo = require("@s/movement/tween").TweenTo
 const Walk = require("@s/movement/walk")
 const Stopped = Walk.Stopped
 
@@ -45,16 +47,22 @@ const function Move(waypoint: Vector3, name: string?, waypoints: { Types.Waypoin
 
 	const root = State.Root
 	if (root.Position - waypoint).Magnitude > 9 then
-		if not Pathfind(waypoint, name, waypoints) then
-			return false
-		end
+		if StateConfig["tween_enabled"] == true then
+			if not TweenTo(waypoint, StateConfig["tween_speed"]) then
+				return false
+			end
+		else
+			if not Pathfind(waypoint, name, waypoints) then
+				return false
+			end
 
-		WaitWhile(function()
-			return root.AssemblyLinearVelocity.Magnitude > 0.1
-		end, 2)
+			WaitWhile(function()
+				return root.AssemblyLinearVelocity.Magnitude > 0.1
+			end, 2)
 
-		if (root.Position - waypoint).Magnitude > 9 then
-			return false
+			if (root.Position - waypoint).Magnitude > 9 then
+				return false
+			end
 		end
 	end
 	return true
@@ -243,6 +251,7 @@ end
 
 return {
 	Move = Move,
+	TweenTo = TweenTo,
 	GummyLeave = GummyLeave,
 	FarmParticle = FarmParticle,
 }

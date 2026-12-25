@@ -59,7 +59,10 @@ return function(
 	local text = if initial_value == nil then "" else tostring(initial_value)
 
 	const function render_text(editing: boolean)
-		textbox.Text = if editing then text elseif text == "" then placeholder else `{placeholder}: {text}`
+		textbox.Text = if editing then text
+			elseif text == "" then placeholder
+			elseif Config.ExcludedFromExport[id] then `{placeholder}: ••••••••`
+			else `{placeholder}: {text}`
 	end
 
 	-- stylua: ignore start
@@ -69,7 +72,7 @@ return function(
 
 	textbox.FocusLost:Connect(function()
 		const value = if number_mode then tonumber(textbox.Text) else textbox.Text
-		if value then
+		if value and (type(value) ~= "number" or math.abs(value) < math.huge) then
 			text = tostring(value)
 			if on_changed then
 				on_changed(id, value)

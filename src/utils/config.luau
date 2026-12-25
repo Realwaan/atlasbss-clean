@@ -10,6 +10,7 @@ const Defaults = Config.Defaults
 const Sliders = Config.Sliders
 
 const WriteConfig = Config.WriteConfig
+const validate_name = Config.ValidateName
 const DEFAULT = "default"
 
 const function ListConfigs(): { string }
@@ -25,7 +26,7 @@ const function ListConfigs(): { string }
 	const names = {}
 	for _, path in files do
 		const name = path:match("([^/\\]+)%.json$")
-		if name and name:sub(1, 1) ~= "_" then
+		if name and validate_name(name) then
 			table.insert(names, name)
 		end
 	end
@@ -35,24 +36,6 @@ const function ListConfigs(): { string }
 	end
 
 	return names
-end
-
-const function validate_name(name: string): (boolean, string?)
-	if name == "" then
-		return false, "Config name cannot be empty"
-	elseif #name > 64 then
-		return false, "Config name cannot exceed 64 characters"
-	elseif name:sub(1, 1) == "_" then
-		return false, "Config name cannot start with an underscore"
-	elseif name:match("[/\\]") or name:match("%.%.") then
-		return false, "Config name cannot contain slashes or '..'"
-	elseif name:match("[%c]") then
-		return false, "Config name cannot contain control characters"
-	elseif name:match("%.json$") then
-		return false, "Config name cannot end with .json"
-	end
-
-	return true, nil
 end
 
 const function CreateConfig(name: string): (boolean, string?)
@@ -72,7 +55,10 @@ const function CreateConfig(name: string): (boolean, string?)
 end
 
 const function DeleteConfig(name: string): (boolean, string?)
-	if name == State.ActiveConfig then
+	const valid, reason = validate_name(name)
+	if not valid then return false, reason end
+
+	if name:lower() == State.ActiveConfig:lower() then
 		return false, "Cannot delete the active config"
 	end
 
@@ -88,6 +74,9 @@ const function DeleteConfig(name: string): (boolean, string?)
 end
 
 const function read_config(name: string, save: boolean): (string?, string?)
+	const valid, reason = validate_name(name)
+	if not valid then return nil, reason end
+
 	-- stylua: ignore start
 	const path = `atlas/{name}.json`
 	if not isfile(path) then return nil, "Config file not found" end
@@ -118,9 +107,17 @@ const function copy_config(name: string, new_name: string): (boolean, string?)
 end
 
 const function DuplicateConfig(name: string): (boolean, string?)
+	const valid, reason = validate_name(name)
+	if not valid then return false, reason end
+
 	local new_name = `{name}_copy`
-	while isfile(`atlas/{new_name}.json`) do
-		new_name = `{new_name}_copy`
+	local index = 1
+	while true do
+		const allowed, err = validate_name(new_name)
+		if not allowed then return false, err end
+		if not isfile(`atlas/{new_name}.json`) then break end
+		index += 1
+		new_name = `{name}_copy{index}`
 	end
 
 	-- stylua: ignore start
@@ -132,6 +129,9 @@ const function DuplicateConfig(name: string): (boolean, string?)
 end
 
 const function RenameConfig(old_name: string, new_name: string): (boolean, string?)
+	const valid, reason = validate_name(old_name)
+	if not valid then return false, reason end
+
 	-- stylua: ignore start
 	const ok, err = validate_name(new_name)
 	if not ok then return false, err end
@@ -155,6 +155,9 @@ const function RenameConfig(old_name: string, new_name: string): (boolean, strin
 end
 
 const function SaveToConfig(name: string): (boolean, string?)
+	const valid, reason = validate_name(name)
+	if not valid then return false, reason end
+
 	if not isfile(`atlas/{name}.json`) then
 		return false, "Config file not found"
 	end
@@ -171,6 +174,8 @@ const function ImportJSON(json_string: string, loaded_name: string?): (boolean, 
 	-- stylua: ignore end
 
 	if loaded_name then
+		const valid, reason = validate_name(loaded_name)
+		if not valid then return false, reason end
 		State.ActiveConfig = loaded_name
 	end
 
@@ -188,7 +193,11 @@ const function ImportJSON(json_string: string, loaded_name: string?): (boolean, 
 		end
 
 		const old = StateConfig[id]
-		const import: unknown = content[id]
+		local import: unknown = content[id]
+		-- Legacy numeric text boxes were saved both as strings and as numbers.
+		if type(default) == "number" and not Sliders[id] and type(import) == "string" then
+			import = tonumber(import)
+		end
 		local new = default
 
 		if type(import) == "table" and type(default) == "table" then
@@ -201,7 +210,7 @@ const function ImportJSON(json_string: string, loaded_name: string?): (boolean, 
 			end
 
 			new = selected
-		elseif type(import) == "number" and type(default) == "number" and import == import then
+		elseif type(import) == "number" and type(default) == "number" and math.abs(import) < math.huge then
 			const slider = Sliders[id]
 			if slider then
 				const step = if slider.Options then slider.Options.Step else nil
@@ -210,7 +219,7 @@ const function ImportJSON(json_string: string, loaded_name: string?): (boolean, 
 				new = import
 			end
 		elseif type(import) == "string" and type(default) == "string" then
-			if id == "field1" or id == "field2" or id == "field3" then
+			if id == "field" then
 				if FieldNames[import] then
 					new = import
 				end

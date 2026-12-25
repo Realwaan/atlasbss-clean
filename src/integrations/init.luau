@@ -42,21 +42,14 @@ const function HttpRequest(data: { [string]: any }, message: string): (string?, 
 
 	const ok, req = pcall(request_fn, data)
 	if not ok or type(req) ~= "table" then
-		log_error(message, req)
+		-- Request errors can contain the full webhook URL.
+		log_error(message, "HTTP request failed")
 		return nil, nil
 	end
 
-	if not req.Success or (req.StatusCode ~= 200 and req.StatusCode ~= 204) then
+	if req.Success == false or (req.StatusCode ~= 200 and req.StatusCode ~= 204) then
 		log_error(message, req.StatusCode)
-
-		-- print body if not html
-		const content_type: string? = if type(req.Headers) == "table" then req.Headers["Content-Type"] else nil
-
-		if not content_type or not content_type:find("text/html", 1, true) then
-			warn(req.Body or req.StatusMessage)
-		end
-
-		return nil, nil
+		return nil, if req.StatusCode ~= 200 and req.StatusCode ~= 204 then req.StatusCode else nil
 	end
 
 	return req.Body, req.StatusCode

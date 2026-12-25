@@ -3,6 +3,7 @@ const Field = require("@s/movement/field")
 
 return UI.Tab("RBC", "rbxassetid://113324128574355", {
 	UI.Folder("Robo Bear Challenge", {
+		UI.Label("Settings only. Auto RBC is unavailable."),
 		UI.Switch("Auto RBC", "rbc_enabled", false),
 		UI.Dropdown("Preset", "rbc_preset", {
 			"Blue",

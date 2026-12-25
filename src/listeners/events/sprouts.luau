@@ -32,7 +32,7 @@ const rarities_name: { [number]: SproutRarities } = {
 }
 
 const function added(instance: Instance)
-	if instance.Name ~= "Sprout" or not instance:IsA("MeshPart") then
+	if not StateConfig.sprouts_enabled or instance.Name ~= "Sprout" or not instance:IsA("MeshPart") then
 		return
 	end
 
@@ -54,7 +54,6 @@ const function added(instance: Instance)
 		Field = field,
 	}
 
-	--todo add enable task
 	const t1 = State.Task1
 	if Items.SproutLooting or not t1 then
 		return
@@ -78,7 +77,7 @@ const function removed(instance: Instance)
 end
 
 return function()
-	const enabled = StateConfig.sprouts_enabled and StateConfig.sprouts_plant
+	const enabled = StateConfig.sprouts_enabled
 
 	if enabled and not Listeners.Get("sprouts1") then
 		const sprouts = workspace:FindFirstChild("Sprouts")
@@ -86,6 +85,9 @@ return function()
 		if sprouts then
 			Listeners.Add("sprouts1", sprouts.ChildAdded:Connect(added))
 			Listeners.Add("sprouts2", sprouts.ChildRemoved:Connect(removed))
+			for _, instance in sprouts:GetChildren() do
+				added(instance)
+			end
 		end
 	elseif not enabled then
 		table.clear(Sprouts)
@@ -98,9 +100,7 @@ return function()
 	Items.SproutCurrentRarity = nil
 	Items.SproutLooting = nil
 
-	if StateConfig.sprouts_plant then
-		EnabledTasks.sprouts = true
-	end
+	EnabledTasks.sprouts = if enabled and (next(Sprouts) ~= nil or StateConfig.sprouts_plant) then true else nil
 
 	const t1 = State.Task1
 	Manager.Cancel("sprouts", EnabledTasks.sprouts, t1, "Cancelled")

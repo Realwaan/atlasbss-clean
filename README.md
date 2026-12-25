@@ -19,16 +19,18 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/Realwaan/atlasbss-cle
 
 ## Improvements Over Upstream `Chris12089/atlasbss`
 
+See the [production feature audit](FEATURE_AUDIT.md) for current coverage, offline results and remaining gaps.
+
 | Area | Upstream `Chris12089/atlasbss` | `Realwaan/atlasbss-clean` |
 |---|---|---|
 | **Loader & Transparency** | README `HttpGet` loads opaque 2.24 MB Luraph blob (`script.lua`) | Loads readable, reproducible `dist/script.luau` bundled from `src/` + SHA-256 `dist/checksums.txt` |
 | **Secret Isolation** | `Config.Export()` leaks `webhook_url`, `webhook_graph_url`, `dashboard_key` in plaintext JSON & clipboard | Excluded from `Export(false)` & pasted `ImportJSON()`; isolated in local `atlas/_secrets.json` |
 | **Config Path Safety** | `isfile` probed before `validate_name`; `..` / control chars unchecked | Strict `validate_name` runs before any filesystem call (blocks `..`, `/`, `\`, `_`, control chars, >64 chars) |
 | **WebSocket & Webhook Hardening** | Enabled by default over plaintext `ws://`; static `--boundary` multipart injection risk; recursive reconnect | Opt-in (`false` default), plaintext warning, iterative exponential backoff (`5s..60s`), strict Discord HTTPS webhook check, PNG magic + 8 MB cap + randomized GUID boundary |
-| **Webhook Tab & Disconnects** | 12-byte `return true` stub (1/22 wired); `auto_rejoin` & `webhook_disconnect` unwired | **19/22 wired:** Discord embeds (Uptime, Honey/Hr, Balloon Pollen, Nectars, Planters, Items, Drives, Recent Console), test button, `dashboard_copy`, disconnect alert + Auto Rejoin |
-| **Toys, Dispensers & Memory Match** | 12-byte stub (6/96 wired); Memory Match infinite-loop & face-down pair bugs | **46/101 wired:** Auto Toys runner (Wealth Clock, Honeystorm, Sprout Summoner, Meteor Shower, 9 Dispensers, 3 Field Boosters, 7 Beesmas toys, 5 Memory Match boards), Gingerbread/Wind Shrine/Star Amulet/Hive Honey helpers, Memory Match bugs fixed |
+| **Webhook Tab & Disconnects** | 12-byte `return true` stub (1/22 wired); `auto_rejoin` & `webhook_disconnect` unwired | Discord status embeds, destination tests, graph upload toggle, dashboard link, disconnect alert and Auto Rejoin. Dashboard sync is unavailable. |
+| **Toys, Dispensers & Memory Match** | 12-byte stub (6/96 wired); Memory Match infinite-loop & face-down pair bugs | Auto Toys runner, dispensers, boosters, seasonal toys and Memory Match. See the audit for missing controls. |
 | **Combat & Boss Timers** | Empty `--todo` `8.mobs.luau` stub; static `0?` boss labels | Working `avoidmobs` task, live 1s Boss Timers (Commando, Crab, Tunnel Bear, King Beetle, Stump Snail), instant combat task toggles |
-| **Settings & Navigation** | 17/29 wired; `jumplinks.luau` unused; no boot sync | **29/29 (100%) wired:** 66 A* Jump Shortcuts, Window Scale, Custom Background, Mobile Toggle + Start Minimized, reversible Hide 3D / BSS UI / Players / Flowers / Textures |
+| **Settings & Navigation** | 17/29 wired; `jumplinks.luau` unused; no boot sync | Jump shortcuts, window scale, custom background, mobile toggle, start minimized and reversible visibility settings. |
 | **Reliability Bug Fixes** | Dead Discord button (`copy_discord` vs `discord_copy`); duplicate `duped_tokens_open`; sticky `_G.loading`; raw crash on missing executor APIs; death-wait hang; zero-capacity `NaN` | All fixed + verified by automated Luau AST, bytecode, and runtime unit tests |
 
 ## Build & Verify Locally
@@ -40,7 +42,7 @@ No Lune or Darklua installation required — pure Python 3 + Luau CLI:
 python scripts/bundle.py
 
 # Run full AST, bytecode, security unit tests, and bundle-sync checks
-python tests/run_tests.py
+python tests/run_tests.py --controls
 ```
 
 ## License & Attribution

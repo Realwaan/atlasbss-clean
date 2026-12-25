@@ -89,6 +89,7 @@ end
 
 const function Load()
 	table.clear(FieldSearch)
+	table.clear(FieldNames)
 	table.clear(AllFields)
 
 	table.clear(BlueFields)
@@ -103,7 +104,7 @@ const function Load()
 		const req = zone.req
 
 		if bees < req then
-			break
+			continue
 		end
 
 		for _, name in zone.fields do

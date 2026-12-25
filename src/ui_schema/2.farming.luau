@@ -239,7 +239,7 @@ return UI.Tab("Farming", "rbxassetid://10723407389", {
 			UI.Switch("Day Only", "sprouts_plant_day", false, { Indent = true, ShowIf = { Id = "sprouts_plant" } }),
 			UI.Switch("Night Only", "sprouts_plant_night", false, { Indent = true, ShowIf = { Id = "sprouts_plant" } }),
 			UI.Switch("Collect Tokens", "sprouts_collect", true, { Indent = true, ShowIf = { Id = "sprouts_plant" } }),
-			UI.TextBox("Amount To Plant", "sprouts_amount", "1", {
+			UI.TextBox("Amount To Plant", "sprouts_amount", 1, {
 				Number = true,
 				Width = 178,
 				Indent = true,

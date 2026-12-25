@@ -18,7 +18,9 @@ return UI.Tab("Webhook", "rbxassetid://10723426722", {
 		UI.Switch("Send Stickers", "webhook_stickers", false),
 		UI.Switch("Send Beequips", "webhook_beequips", false),
 		UI.Switch("Send Digital Bee Drives", "webhook_drives", true),
-		UI.Switch("Send Dapper Bear Shop", "webhook_dappershop", true),
+		UI.Switch("Send Samovar Time", "webhook_dappershop", true, {
+			Tooltip = "Only Samovar usage is available. Dapper Bear Shop data is unavailable.",
+		}),
 		UI.Switch("Send Disconnect", "webhook_disconnect", false),
 		UI.TextBox("Disconnect Ping ID", "webhook_disconnect_id", ""),
 	}, { Right = true, Enabled_D = true }),
@@ -26,11 +28,12 @@ return UI.Tab("Webhook", "rbxassetid://10723426722", {
 	UI.Folder("Graph Settings", {
 		UI.Switch("Enabled", "webhook_graph", false),
 		UI.TextBox("Webhook URL", "webhook_graph_url", ""),
-		UI.Button("Send Test (Graph)", "webhook_graph_test"),
+		UI.Button("Send Test to Graph URL", "webhook_graph_test"),
 	}),
 
 	UI.Folder("Dashboard", {
-		UI.Switch("Enable Dashboard", "dashboard", false),
+		UI.Label("Dashboard sync is unavailable"),
+		UI.Switch("Enable Dashboard", "dashboard", false, { Tooltip = "Reserved for future dashboard sync" }),
 		UI.TextBox("API Key", "dashboard_key", ""),
 		UI.Button("Copy Link", "dashboard_copy"),
 	}),

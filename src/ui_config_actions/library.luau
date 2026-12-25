@@ -91,7 +91,7 @@ return function(library: Types.UI)
 	OnChange("mobile_toggle", update_mobile_toggle)
 
 	update_title(StateConfig.window_title)
-	update_scale((StateConfig :: any).window_scale)
+	update_scale(StateConfig.window_scale)
 	update_background(StateConfig.window_background)
 	update_mobile_toggle(StateConfig.mobile_toggle)
 	if StateConfig.mobile_toggle and StateConfig.start_minimized then

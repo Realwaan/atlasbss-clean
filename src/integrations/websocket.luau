@@ -98,7 +98,7 @@ const function connect_loop()
 
 		res.OnMessage:Connect(function(message)
 			-- stylua: ignore
-			if not State.Active or closing or type(message) ~= "string" then return end
+			if socket ~= res or not State.Active or closing or not StateConfig.enable_websocket or type(message) ~= "string" then return end
 			const char = string.sub(message, 1, 1)
 
 			if char == "{" then
@@ -112,7 +112,7 @@ const function connect_loop()
 				end
 
 				if content.type == "farm_field" then
-					if type(content.field) == "string" and FieldNames[content.field] and StateConfig.follow_fields_bl[content.field] then
+					if StateConfig.follow ~= "None" and type(content.field) == "string" and FieldNames[content.field] and not StateConfig.follow_fields_bl[content.field] then
 						StateFollow.Following = true
 
 						const t1 = State.Task1
@@ -124,6 +124,7 @@ const function connect_loop()
 					end
 				elseif content.type == "follow_stop" then
 					StateFollow.Following = nil
+					StateFollow.Field = nil
 				elseif content.type == "followed" then
 					if type(content.value) == "boolean" or content.value == nil then
 						StateFollow.Followed = content.value
@@ -140,7 +141,7 @@ const function connect_loop()
 						}))
 					end)
 				end
-			elseif char == "g" then
+			elseif char == "g" and StateConfig.webhook_graph == true then
 				const webhook_url = StateConfig.webhook_graph_url
 				if not IsValidDiscordWebhook(webhook_url) then
 					console.Warn("Skipped graph upload: invalid or unset Discord webhook URL")
@@ -182,9 +183,8 @@ const function connect_loop()
 
 		res.OnClose:Connect(function()
 			closed_flag = true
-			if socket == res then
-				socket = nil
-			end
+			if socket ~= res then return end
+			socket = nil
 
 			StateFollow.Field = nil
 			StateFollow.Following = nil
@@ -218,6 +218,9 @@ end
 const function close()
 	closing = true
 	close_socket()
+	StateFollow.Following = nil
+	StateFollow.Field = nil
+	StateFollow.Followed = nil
 end
 
 return function(enabled: boolean)
