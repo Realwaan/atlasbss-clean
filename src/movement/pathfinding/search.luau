@@ -1,4 +1,13 @@
 const Types = require("@s/types")
+const Kinematics = require("@s/movement/pathfinding/kinematics")
+
+export type SearchOptions = {
+	WalkSpeed: number?,
+	JumpVelocity: number?,
+	Gravity: number?,
+	CannonCosts: { [string]: number }?,
+	JumpLinks: Types.Connections?,
+}
 
 type SearchNode = {
 	Serial: number,
@@ -123,7 +132,8 @@ return function(
 	start: Vector3,
 	destination: Vector3,
 	cannon_links: Types.Connections?,
-	blocked: Types.Blocked?
+	blocked: Types.Blocked?,
+	options: SearchOptions?
 ): Types.Path?
 	const blocked_edges = if blocked then blocked.Edges else nil
 	const blocked_nodes = if blocked then blocked.Nodes else nil
@@ -132,12 +142,22 @@ return function(
 		return nil
 	end
 
+	const time_ws: number? = if options and type(options.WalkSpeed) == "number"
+		then Kinematics.ClampSpeed(options.WalkSpeed)
+		else nil
+	const jump_vel = if options then options.JumpVelocity else nil
+	const gravity = if options then options.Gravity else nil
+	const cannon_costs = if options then options.CannonCosts else nil
+	const jump_links = if options then options.JumpLinks else nil
+
 	const goal = waypoints[goal_serial]
-	const discounted_links = if cannon_links
-			and next(cannon_links)
+	const has_cannons = cannon_links ~= nil and next(cannon_links) ~= nil
+	const discounted_links = if not time_ws
+			and has_cannons
 			and (destination - start).Magnitude >= 300
 		then cannon_links
 		else nil
+	const use_zero_heuristic = if time_ws then has_cannons else discounted_links ~= nil
 
 	const first: SearchNode = {
 		Serial = start_serial,
@@ -169,6 +189,8 @@ return function(
 
 		const position = waypoints[serial]
 		const shortcuts = if discounted_links then discounted_links[serial] else nil
+		const time_cannons = if time_ws and has_cannons and cannon_links then cannon_links[serial] else nil
+		const jump_shortcuts = if time_ws and jump_links then jump_links[serial] else nil
 		local cannon_cost: number?
 
 		for neighbor, label in neighbors do
@@ -183,8 +205,20 @@ return function(
 				continue
 			end
 
-			local edge_cost: number?
-			if shortcuts and shortcuts[neighbor] == label then
+			if jump_shortcuts and jump_shortcuts[neighbor] == label then
+				if not Kinematics.CanClearJumpLink(position, target, time_ws :: number, jump_vel, gravity) then
+					continue
+				end
+			end
+
+			local edge_cost: number
+			if time_ws then
+				const is_cannon = time_cannons ~= nil and time_cannons[neighbor] == label
+				const c_time = if is_cannon
+					then (if cannon_costs and cannon_costs[label] then cannon_costs[label] else 4.5)
+					else nil
+				edge_cost = Kinematics.EdgeTimeCost(position, target, label, time_ws, c_time)
+			elseif shortcuts and shortcuts[neighbor] == label then
 				edge_cost = cannon_cost or (start - position).Magnitude * 0.7
 				cannon_cost = edge_cost
 			else
@@ -204,7 +238,10 @@ return function(
 				known.Label = label
 				move_up(open_set, known)
 			else
-				const heuristic = if discounted_links then 0 else (target - goal).Magnitude
+				const heuristic = if use_zero_heuristic
+					then 0
+					elseif time_ws then (target - goal).Magnitude / time_ws
+					else (target - goal).Magnitude
 
 				const node: SearchNode = {
 					Serial = neighbor,

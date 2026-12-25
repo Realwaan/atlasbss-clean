@@ -1,5 +1,15 @@
 return {
 	{
+		Version = "v1.12.0 (Atlas Clean — WalkSpeed-Dependent A* Pathfinding)",
+		Changes = {
+			"Added pure kinematics module (movement/pathfinding/kinematics.luau) and shared cannon time table (paths/cannon_costs.luau) adapting A* to live Humanoid.WalkSpeed, JumpPower/JumpHeight, and Gravity",
+			"Upgraded A* search (search.luau) to minimum-time routing (walk time vs real Red Cannon/Portal travel times) and ballistic JumpLinks feasibility gating so wide shortcuts are skipped when Haste drops",
+			"Added collinear corridor smoothing (LOS-checked) and bounded mid-route local re-path recovery (up to 2 attempts) in pathfinding/init.luau + smooth Jump1 settle ramp replacing the hardcoded WalkSpeed > 55 cliff",
+			"Upgraded walk.luau WalkTo & MoveTowardFor with WalkSpeed-scaled passthrough arrival radius, overshoot plane detection (eliminating U-turn jitter on straight corridors), dynamic edge timeouts, and speed-normalized stuck-hop recovery",
+			"Scaled custom Jump/MultiJump timeouts, TunnelBearDrop, Night Memory Match moon-step hold duration, KingBeetle settle delay, and FarmParticle stuck detection to live WalkSpeed",
+		},
+	},
+	{
 		Version = "v1.11.0 (Atlas Clean — UX Polish, Probe #13 & Boot-Sim CI)",
 		Changes = {
 			"Wired options.Bee slot validation in library/elements/switch.luau (prevents enabling Hive automation without a valid 5x10 slot)",

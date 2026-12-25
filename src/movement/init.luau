@@ -14,6 +14,7 @@ const Remotes = require("@s/remotes")
 const Shops = require("@s/movement/shops")
 
 const Pathfind = require("@s/movement/pathfinding").Pathfind
+const Kinematics = require("@s/movement/pathfinding/kinematics")
 const TweenTo = require("@s/movement/tween").TweenTo
 const Walk = require("@s/movement/walk")
 const Stopped = Walk.Stopped
@@ -191,8 +192,9 @@ const function FarmParticle<K, V>(
 	const range_sq = range * range
 	const start = os.clock()
 
-	local last, walking = root.Position, nil
-	local stuck = 0
+	local walking = nil
+	local win_dt = 0
+	local win_start_dist: number? = nil
 
 	while true do
 		if Context.Cancelled or Context.Cancelled2 or bucket and id and not bucket[id] then
@@ -219,6 +221,8 @@ const function FarmParticle<K, V>(
 
 				if not (walking and distance > 9) then
 					walking = nil
+					win_dt = 0
+					win_start_dist = nil
 					RunService.Heartbeat:Wait()
 					continue
 				end
@@ -246,14 +250,29 @@ const function FarmParticle<K, V>(
 		humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
 		const dt = RunService.PreRender:Wait()
 
-		if os.clock() - start > 0.2 and (root.Position - last).Magnitude < 0.1 then
-			stuck += dt
-			if stuck > 0.1 then
-				return false
+		const cur_pos = root.Position
+		const cur_target = if moving then target.Position else target
+		const cur_dist = math.sqrt((cur_target.X - cur_pos.X) ^ 2 + (cur_target.Z - cur_pos.Z) ^ 2)
+
+		if os.clock() - start > 0.2 then
+			if win_start_dist == nil then
+				win_start_dist = cur_dist
+				win_dt = 0
+			else
+				win_dt += dt
+				if win_dt >= 0.35 then
+					const ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+					const expected = math.max(1.5, ws * 0.12) * win_dt
+					if (win_start_dist - cur_dist) < expected then
+						return false
+					end
+					win_start_dist = cur_dist
+					win_dt = 0
+				end
 			end
 		else
-			last = root.Position
-			stuck = 0
+			win_start_dist = cur_dist
+			win_dt = 0
 		end
 	end
 end

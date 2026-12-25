@@ -1,16 +1,29 @@
--- Pure graph tests. No character, client, movement task or external service is used.
+-- Pure graph & WalkSpeed-dependent kinematics / WalkTo tests.
+local function make_vec3(x, y, z)
+	local mag = math.sqrt(x * x + y * y + z * z)
+	local unit = if mag > 0 then { X = x / mag, Y = y / mag, Z = z / mag } else { X = 0, Y = 0, Z = 0 }
+	return setmetatable({ X = x, Y = y, Z = z, Magnitude = mag, Unit = unit }, {
+		__add = function(a, b) return make_vec3(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end,
+		__sub = function(a, b) return make_vec3(a.X - b.X, a.Y - b.Y, a.Z - b.Z) end,
+		__mul = function(a, b)
+			if type(a) == "number" then return make_vec3(a * b.X, a * b.Y, a * b.Z) end
+			return make_vec3(a.X * b, a.Y * b, a.Z * b)
+		end,
+		__index = {
+			Dot = function(self, other)
+				return self.X * other.X + self.Y * other.Y + self.Z * other.Z
+			end,
+		},
+	})
+end
+
+local kinematics = load_mod("movement/pathfinding/kinematics", "@s/movement/pathfinding/kinematics")
+local cannon_costs = load_mod("movement/pathfinding/paths/cannon_costs", "@s/movement/pathfinding/paths/cannon_costs")
+local search = load_mod("movement/pathfinding/search", "@s/movement/pathfinding/search")
+local nearest = load_mod("movement/pathfinding/nearest", "@s/movement/pathfinding/nearest")
+
 check("Graph search and nearest-point lookup on synthetic geometry", function()
-	local search = load_mod("movement/pathfinding/search", "@s/movement/pathfinding/search")
-	local nearest = load_mod("movement/pathfinding/nearest", "@s/movement/pathfinding/nearest")
-	local function point(x, z)
-		local v = Vector3.new(x, 0, z)
-		getmetatable(v).__sub = function(a, b)
-			local dx, dz = a.X - b.X, a.Z - b.Z
-			return { X = dx, Y = 0, Z = dz, Magnitude = math.sqrt(dx*dx + dz*dz),
-				Dot = function(_, other) return dx*other.X + dz*other.Z end }
-		end
-		return v
-	end
+	local function point(x, z) return make_vec3(x, 0, z) end
 	local points = { point(0,0), point(5,0), point(0,8), point(10,0), point(15,0) }
 	local links = { { [2] = "direct", [3] = "detour" }, { [4] = "" }, { [4] = "" }, {}, {} }
 	local function route(from, to, blocked)
@@ -30,4 +43,201 @@ check("Graph search and nearest-point lookup on synthetic geometry", function()
 	assert(lookup(point(4, 0), nil, nil, { [2] = true }) == 1)
 	assert(not lookup(point(200, 0), 5))
 	assert(not nearest({})(points[1]))
+end)
+
+check("WalkSpeed-dependent A* routes by minimum time (walk vs cannon) and prunes infeasible JumpLinks", function()
+	-- 1 -> 2 (direct 250-stud walk) vs 1 -> 3 (20-stud walk to Red Cannon) -> 2 (5.5s cannon launch)
+	local pts = {
+		make_vec3(0, 0, 0),    -- 1: start
+		make_vec3(250, 0, 0),  -- 2: goal
+		make_vec3(0, 0, 20),   -- 3: cannon pad
+	}
+	local links = {
+		[1] = { [2] = "", [3] = "" },
+		[2] = {},
+		[3] = { [2] = "Rose Field" },
+	}
+	local cannons = { [3] = { [2] = "Rose Field" } }
+	local costs = { ["Rose Field"] = 4.75 }
+	assert(cannon_costs.Costs["Rose Field"] > 4.0 and cannon_costs.Costs["Pine Tree Forest"] > 6.0)
+
+	-- Slow WalkSpeed (24): direct walk = 10.4s vs cannon = 0.83s + 4.75s = 5.58s -> uses Red Cannon
+	local slow_path = search(pts, links, 1, 2, pts[1], pts[2], cannons, nil, {
+		WalkSpeed = 24,
+		CannonCosts = costs,
+	})
+	assert(slow_path and #slow_path == 3 and slow_path[2].Label == "Rose Field", "Slow WalkSpeed should choose Red Cannon")
+
+	-- Fast WalkSpeed (80): direct walk = 3.125s vs cannon = 0.25s + 4.75s = 5.0s -> walks direct!
+	local fast_path = search(pts, links, 1, 2, pts[1], pts[2], cannons, nil, {
+		WalkSpeed = 80,
+		CannonCosts = costs,
+	})
+	assert(fast_path and #fast_path == 2 and fast_path[1].Label == "", "Fast WalkSpeed should walk direct instead of cannon")
+
+	-- Ballistic JumpLink pruning: wide shortcut 1->3 (dh=32, dy=8) vs ground ramp detour 1->2->3 (~96 studs)
+	local jpts = {
+		make_vec3(0, 0, 0),
+		make_vec3(16, 4, 45),
+		make_vec3(32, 8, 0),
+	}
+	local jlinks = {
+		[1] = { [3] = "Jump1", [2] = "" },
+		[2] = { [3] = "" },
+		[3] = {},
+	}
+	local opt_jumps = { [1] = { [3] = "Jump1" } }
+	assert(not kinematics.CanClearJumpLink(jpts[1], jpts[3], 24, 55, 196.2), "Slow ws should not clear 32-stud uphill Jump1")
+	assert(kinematics.CanClearJumpLink(jpts[1], jpts[3], 70, 70, 196.2), "Fast ws should clear 32-stud Jump1")
+
+	local p_slow_j = search(jpts, jlinks, 1, 3, jpts[1], jpts[3], nil, nil, {
+		WalkSpeed = 24, JumpVelocity = 55, Gravity = 196.2, JumpLinks = opt_jumps,
+	})
+	assert(p_slow_j and #p_slow_j == 3 and p_slow_j[1].Position == jpts[2], "Slow ws must prune infeasible JumpLink and detour")
+
+	local p_fast_j = search(jpts, jlinks, 1, 3, jpts[1], jpts[3], nil, nil, {
+		WalkSpeed = 70, JumpVelocity = 70, Gravity = 196.2, JumpLinks = opt_jumps,
+	})
+	assert(p_fast_j and #p_fast_j == 2 and p_fast_j[1].Label == "Jump1", "Fast ws should take feasible JumpLink")
+end)
+
+check("Kinematics arrival radius, overshoot plane, jump settle ramp, and collinear smoothing", function()
+	-- ArrivalRadius: precision / sharp turn hold base; straight high-speed scales up
+	assert(kinematics.ArrivalRadius(4, 80, 1.0, true) == 4, "Precision must keep base radius")
+	assert(kinematics.ArrivalRadius(4, 80, 0.0, false) == 4, "90-deg corner must keep base radius")
+	assert(kinematics.ArrivalRadius(4, 28, 1.0, false) == 4, "Base speed keeps base radius")
+	assert(kinematics.ArrivalRadius(4, 80, 1.0, false) > 6.5, "Fast straight passthrough must expand radius")
+
+	-- HasOvershot: past target plane within lateral bound triggers, off-axis does not
+	local s, t = make_vec3(0, 0, 0), make_vec3(20, 0, 0)
+	assert(not kinematics.HasOvershot(s, t, make_vec3(18, 0, 0), 6))
+	assert(kinematics.HasOvershot(s, t, make_vec3(21, 0, 1.5), 6))
+	assert(not kinematics.HasOvershot(s, t, make_vec3(21, 0, 10), 6))
+
+	-- JumpSettleDelay smooth ramp
+	assert(kinematics.JumpSettleDelay(40, 40, true) == 0)
+	assert(kinematics.JumpSettleDelay(70, 70, false) == 0)
+	local d60 = kinematics.JumpSettleDelay(60, 60, true)
+	local d85 = kinematics.JumpSettleDelay(85, 85, true)
+	assert(d60 > 0.03 and d85 > d60 and d85 <= 0.12)
+
+	-- SmoothCollinear: collapses 5 straight nodes up to cap, preserves corner & labeled jump
+	local corridor = {
+		{ Position = make_vec3(0, 0, 0), Label = "" },
+		{ Position = make_vec3(13, 0, 0), Label = "" },
+		{ Position = make_vec3(26, 0, 0), Label = "" },
+		{ Position = make_vec3(39, 0, 0), Label = "" },
+		{ Position = make_vec3(52, 0, 0), Label = "" },
+		{ Position = make_vec3(52, 0, 13), Label = "" },
+		{ Position = make_vec3(65, 6, 13), Label = "Jump1" },
+		{ Position = make_vec3(78, 6, 13), Label = "" },
+	}
+	local smoothed = kinematics.SmoothCollinear(corridor, 40)
+	assert(#smoothed < #corridor, "Collinear straight nodes should collapse")
+	local has_corner, has_jump = false, false
+	for _, wp in ipairs(smoothed) do
+		if wp.Position.X == 52 and wp.Position.Z == 0 then has_corner = true end
+		if wp.Label == "Jump1" then has_jump = true end
+	end
+	assert(has_corner and has_jump, "Smoothing must preserve corner and labeled jump nodes")
+	assert(smoothed[#smoothed].Position == corridor[#corridor].Position, "Smoothing must keep destination")
+
+	-- Raycast obstacle callback prevents merging
+	local blocked_smooth = kinematics.SmoothCollinear(corridor, 60, function() return false end)
+	assert(#blocked_smooth == #corridor, "Blocked LOS callback must prevent merging")
+end)
+
+check("WalkTo scales timeout for low WalkSpeed, skips overshot passthroughs, and hops once on wall-slide", function()
+	local saved_vec3 = Vector3
+	local saved_svc = MODS["@s/services"]
+	local saved_hum = MockState.Humanoid
+	local saved_char = MockState.Character
+	local saved_ctx = MockState.Context
+	local saved_enum = Enum
+
+	local saved_cancel = MockState.Context.Cancelled
+	local saved_cancel2 = MockState.Context.Cancelled2
+	MockState.Context.Cancelled = nil
+	MockState.Context.Cancelled2 = nil
+
+	Vector3 = { new = make_vec3 }
+	Enum = { HumanoidStateType = { Freefall = 1, Landed = 2, Running = 3 } }
+
+	local step_fn = nil
+	MODS["@s/services"] = {
+		UserInputService = { JumpRequest = {} },
+		RunService = {
+			Heartbeat = { Wait = function() return 0.05 end },
+			PreRender = { Wait = function() if step_fn then step_fn(0.05) end return 0.05 end },
+		},
+	}
+	local walk_mod = load_mod("movement/walk", "@s/movement/walk_real")
+
+	-- Case 1: Low WalkSpeed (16) walking 128 studs (takes 8.0s > old 6s hardcoded timeout)
+	local pos1 = make_vec3(0, 0, 0)
+	local root1 = { Position = pos1 }
+	local hum1 = {
+		Health = 100, WalkSpeed = 16, Jump = false,
+		GetState = function() return Enum.HumanoidStateType.Running end,
+		Move = function(_, dir)
+			pos1 = make_vec3(pos1.X + dir.X * 16 * 0.05, 0, pos1.Z + dir.Z * 16 * 0.05)
+			root1.Position = pos1
+		end,
+	}
+	MockState.Humanoid = hum1
+	MockState.Character = { FindFirstChild = function() return nil end }
+	step_fn = nil
+	local ok1 = walk_mod.WalkTo(hum1, root1, make_vec3(128, 0, 0), 4)
+	assert(ok1 == true, "Slow WalkSpeed 8s edge should succeed without hitting old 6s cutoff")
+
+	-- Case 2: Wall-slide (moves laterally, zero progress toward target) -> hops once, then exits false cleanly
+	local pos2 = make_vec3(0, 0, 0)
+	local root2 = { Position = pos2 }
+	local jump_count = 0
+	local hum2 = {
+		Health = 100, WalkSpeed = 50, Jump = false,
+		GetState = function() return Enum.HumanoidStateType.Running end,
+		Move = function()
+			-- Simulate sliding laterally along Z wall without reducing X distance to (50,0,0)
+			pos2 = make_vec3(0, 0, pos2.Z + 0.5)
+			root2.Position = pos2
+		end,
+	}
+	MockState.Humanoid = hum2
+	step_fn = function()
+		if hum2.Jump then
+			jump_count += 1
+			hum2.Jump = false
+		end
+	end
+	local ok2 = walk_mod.WalkTo(hum2, root2, make_vec3(50, 0, 0), 4, false, nil, 0)
+	assert(ok2 == false, "Wall-slide with zero forward progress must abort")
+	assert(jump_count == 1, "Wall-slide should attempt exactly 1 unstuck hop, got " .. tostring(jump_count))
+
+	-- Case 3: High WalkSpeed straight passthrough overshoots target plane -> completes immediately without U-turn
+	local pos3 = make_vec3(0, 0, 0)
+	local root3 = { Position = pos3 }
+	local moves3 = 0
+	local hum3 = {
+		Health = 100, WalkSpeed = 90, Jump = false,
+		GetState = function() return Enum.HumanoidStateType.Running end,
+		Move = function()
+			moves3 += 1
+			pos3 = make_vec3(22, 0, 1) -- Jumps past (20, 0, 0) in one large frame step
+			root3.Position = pos3
+		end,
+	}
+	MockState.Humanoid = hum3
+	step_fn = nil
+	local ok3 = walk_mod.WalkTo(hum3, root3, make_vec3(20, 0, 0), 4, false, make_vec3(40, 0, 0), 0, false, false)
+	assert(ok3 == true and moves3 == 1, "Overshot straight passthrough should advance immediately on next check")
+
+	Vector3 = saved_vec3
+	MODS["@s/services"] = saved_svc
+	MockState.Humanoid = saved_hum
+	MockState.Character = saved_char
+	MockState.Context = saved_ctx
+	MockState.Context.Cancelled = saved_cancel
+	MockState.Context.Cancelled2 = saved_cancel2
+	Enum = saved_enum
 end)

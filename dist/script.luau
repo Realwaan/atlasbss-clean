@@ -33,7 +33,7 @@ end
 if _G.dev == nil then _G.dev = false end
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.11.0"
+return "Atlas Clean v1.12.0"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -11761,6 +11761,7 @@ local Remotes = __ATLAS_REQUIRE("@s/remotes")
 local Shops = __ATLAS_REQUIRE("@s/movement/shops")
 
 local Pathfind = __ATLAS_REQUIRE("@s/movement/pathfinding").Pathfind
+local Kinematics = __ATLAS_REQUIRE("@s/movement/pathfinding/kinematics")
 local TweenTo = __ATLAS_REQUIRE("@s/movement/tween").TweenTo
 local Walk = __ATLAS_REQUIRE("@s/movement/walk")
 local Stopped = Walk.Stopped
@@ -11938,8 +11939,9 @@ local function FarmParticle(
 	local range_sq = range * range
 	local start = os.clock()
 
-	local last, walking = root.Position, nil
-	local stuck = 0
+	local walking = nil
+	local win_dt = 0
+	local win_start_dist = nil
 
 	while true do
 		if Context.Cancelled or Context.Cancelled2 or bucket and id and not bucket[id] then
@@ -11966,6 +11968,8 @@ local function FarmParticle(
 
 				if not (walking and distance > 9) then
 					walking = nil
+					win_dt = 0
+					win_start_dist = nil
 					RunService.Heartbeat:Wait()
 					continue
 				end
@@ -11993,14 +11997,29 @@ local function FarmParticle(
 		humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
 		local dt = RunService.PreRender:Wait()
 
-		if os.clock() - start > 0.2 and (root.Position - last).Magnitude < 0.1 then
-			stuck += dt
-			if stuck > 0.1 then
-				return false
+		local cur_pos = root.Position
+		local cur_target = if moving then target.Position else target
+		local cur_dist = math.sqrt((cur_target.X - cur_pos.X) ^ 2 + (cur_target.Z - cur_pos.Z) ^ 2)
+
+		if os.clock() - start > 0.2 then
+			if win_start_dist == nil then
+				win_start_dist = cur_dist
+				win_dt = 0
+			else
+				win_dt += dt
+				if win_dt >= 0.35 then
+					local ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+					local expected = math.max(1.5, ws * 0.12) * win_dt
+					if (win_start_dist - cur_dist) < expected then
+						return false
+					end
+					win_start_dist = cur_dist
+					win_dt = 0
+				end
 			end
 		else
-			last = root.Position
-			stuck = 0
+			win_start_dist = cur_dist
+			win_dt = 0
 		end
 	end
 end
@@ -12242,6 +12261,8 @@ local State = __ATLAS_REQUIRE("@s/state")
 local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 
 local Search = __ATLAS_REQUIRE("@s/movement/pathfinding/search")
+local Kinematics = __ATLAS_REQUIRE("@s/movement/pathfinding/kinematics")
+local CannonCosts = __ATLAS_REQUIRE("@s/movement/pathfinding/paths/cannon_costs")
 local Blocked = __ATLAS_REQUIRE("@s/movement/pathfinding/route_rules")
 local FindNodes = __ATLAS_REQUIRE("@s/movement/pathfinding/find_nodes")
 local RunCustomPath = __ATLAS_REQUIRE("@s/movement/pathfinding/paths")
@@ -12279,6 +12300,51 @@ local JumpLinks = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_data/jumplinks")
 
 local cannon_enabled = false
 local jumps_enabled = false
+local los_params = nil
+
+local MAX_REPATHS = 2
+local LOS_OFFSET = Vector3.new(0, 2.5, 0)
+
+local function get_los_params()
+	if los_params then
+		return los_params
+	end
+	if not workspace or type(workspace.FindFirstChild) ~= "function" then
+		return nil
+	end
+	local filter = {}
+	for _, folder_name in { "Map", "Gates", "Leaderboards" } do
+		local found = workspace:FindFirstChild(folder_name)
+		if found then
+			table.insert(filter, found)
+		end
+	end
+	local decos = workspace:FindFirstChild("Decorations")
+	if decos and type(decos.GetDescendants) == "function" then
+		for _, v in decos:GetDescendants() do
+			if v:IsA("Model") then
+				table.insert(filter, v)
+			end
+		end
+	end
+	local p = RaycastParams.new()
+	p.FilterDescendantsInstances = filter
+	p.FilterType = Enum.RaycastFilterType.Include
+	los_params = p
+	return p
+end
+
+local function can_merge_los(a, b)
+	if not workspace or type(workspace.Raycast) ~= "function" then
+		return true
+	end
+	local p = get_los_params()
+	if not p then
+		return true
+	end
+	local ok, hit = pcall(workspace.Raycast, workspace, a + LOS_OFFSET, b - a, p)
+	return not ok or hit == nil
+end
 
 local function apply_links(links, enabled)
 	for from, edges in links do
@@ -12324,6 +12390,23 @@ local function GetPath(
 	-- stylua: ignore end
 
 	local cannon_links = if cannon and not custom_connections then CannonLinks else nil
+	if not custom_connections then
+		local ok_g, raw_g = pcall(function()
+			return if workspace then (workspace).Gravity else nil
+		end)
+		local ws, jump_vel, gravity = Kinematics.ReadHumanoidKinematics(
+			State.Humanoid,
+			if ok_g then raw_g else nil
+		)
+		local search_opts = {
+			WalkSpeed = ws,
+			JumpVelocity = jump_vel,
+			Gravity = gravity,
+			CannonCosts = if cannon then CannonCosts.Costs else nil,
+			JumpLinks = if jumps_enabled then JumpLinks else nil,
+		}
+		return Search(waypoints, connections, from, to, start, destination, cannon_links, blocked, search_opts)
+	end
 	return Search(waypoints, connections, from, to, start, destination, cannon_links, blocked)
 end
 
@@ -12336,91 +12419,123 @@ local function Pathfind(waypoint, name, waypoints)
 	local humanoid = State.Humanoid
 	local root = State.Root
 
-	-- stylua: ignore start
-	Walk.WaitUntilLanded(character, humanoid)
-	if Stopped(humanoid) then return false end
-	-- stylua: ignore end
-
-	local path = waypoints or GetPath(root.Position, waypoint, StateConfig.cannon)
-	if not path then
-		local notify = State.Notify
-		if notify then
-			notify("No path found", name or "<no name>", { Type = "error" })
-		else
-			warn("No path found:", name or "<no name>")
-		end
-
-		if DistanceSq(root.Position, Player.SpawnPos.Value.Position) > 81 then
-			humanoid.Health = 0
-			local wait_end = os.clock() + 10
-			while State.Active and os.clock() < wait_end and (not State.Humanoid or State.Humanoid.Health <= 0) do
-				task.wait(0.25)
-			end
-		end
-
-		task.wait(1)
-		return false
-	end
-
 	local draw_route = if _G.dev and StateConfig.dev_draw_paths
 		then __ATLAS_NOOP()
 		else nil
 
-	local overlay = if draw_route then draw_route.Draw(root.Position, path) else nil
-	local success = true
+	local max_attempts = if waypoints == nil then MAX_REPATHS else 0
 
-	for i, point in path do
-		if Stopped(humanoid) then
-			success = false
-			break
+	for attempt = 0, max_attempts do
+		-- stylua: ignore start
+		Walk.WaitUntilLanded(character, humanoid)
+		if Stopped(humanoid) then return false end
+		-- stylua: ignore end
+
+		if attempt > 0 and DistanceSq(root.Position, waypoint) <= 25 then
+			return true
 		end
 
-		local label = point.Label
-		local should_jump = label == "Jump" or label == "Jump1"
+		local raw_path = if attempt == 0 and waypoints
+			then waypoints
+			else GetPath(root.Position, waypoint, StateConfig.cannon)
 
-		if label ~= "" and not should_jump then
-			if RunCustomPath(label, point.Position) == false then
+		if not raw_path then
+			if attempt == 0 then
+				local notify = State.Notify
+				if notify then
+					notify("No path found", name or "<no name>", { Type = "error" })
+				else
+					warn("No path found:", name or "<no name>")
+				end
+
+				if DistanceSq(root.Position, Player.SpawnPos.Value.Position) > 81 then
+					humanoid.Health = 0
+					local wait_end = os.clock() + 10
+					while State.Active and os.clock() < wait_end and (not State.Humanoid or State.Humanoid.Health <= 0) do
+						task.wait(0.25)
+					end
+				end
+
+				task.wait(1)
+			end
+			return false
+		end
+
+		local ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+		local path = if waypoints == nil
+			then Kinematics.SmoothCollinear(raw_path, math.clamp(ws * 0.85, 32, 65), can_merge_los)
+			else raw_path
+
+		local overlay = if draw_route then draw_route.Draw(root.Position, path) else nil
+		local success = true
+
+		for i, point in path do
+			if Stopped(humanoid) then
 				success = false
 				break
 			end
-		else
-			local target = point.Position
-			local start_y = root.Position.Y
 
-			if should_jump then
-				if label == "Jump1" and humanoid.WalkSpeed > 55 then
-					task.wait(0.1)
-				end
+			local label = point.Label
+			local should_jump = label == "Jump" or label == "Jump1"
 
-				local distance
-
-				WaitWhile(function()
-					distance = DistanceSq(root.Position, target)
-					return distance > 16 and not Stopped(humanoid) and InAir(character, humanoid)
-				end, 4)
-
-				if Stopped(humanoid) then
+			if label ~= "" and not should_jump then
+				if RunCustomPath(label, point.Position) == false then
 					success = false
 					break
 				end
+			else
+				local target = point.Position
+				local start_y = root.Position.Y
 
-				if distance > 16 or math.abs(start_y - target.Y) > 2 then
-					Jump()
+				if should_jump then
+					local ok_v, vel = pcall(function()
+						return root.AssemblyLinearVelocity
+					end)
+					local horiz_vel = if ok_v and vel then math.sqrt(vel.X * vel.X + vel.Z * vel.Z) else 0
+					local settle = Kinematics.JumpSettleDelay(humanoid.WalkSpeed, horiz_vel, label == "Jump1")
+					if settle > 0 then
+						task.wait(settle)
+					end
+
+					local distance
+
+					WaitWhile(function()
+						distance = DistanceSq(root.Position, target)
+						return distance > 16 and not Stopped(humanoid) and InAir(character, humanoid)
+					end, 4)
+
+					if Stopped(humanoid) then
+						success = false
+						break
+					end
+
+					if distance > 16 or math.abs(start_y - target.Y) > 2 then
+						Jump()
+					end
+				end
+
+				local next_point = path[i + 1]
+				local precision = next_point == nil or next_point.Label ~= "" or should_jump
+				if not WalkTo(humanoid, root, target, 4, false, next_point and next_point.Position, start_y, false, precision) then
+					success = false
+					break
 				end
 			end
+		end
 
-			local next_point = path[i + 1]
-			if not WalkTo(humanoid, root, target, 4, false, next_point and next_point.Position, start_y) then
-				success = false
-				break
-			end
+		if draw_route then
+			draw_route.Clear(overlay)
+		end
+
+		if success then
+			return true
+		end
+		if Stopped(humanoid) or attempt >= max_attempts then
+			return false
 		end
 	end
 
-	if draw_route then
-		draw_route.Clear(overlay)
-	end
-	return success
+	return false
 end
 
 return {
@@ -12503,6 +12618,265 @@ local function FindNodes(
 end
 
 return FindNodes
+end
+
+__ATLAS_MODS["@s/movement/pathfinding/kinematics"] = function()
+local Types = __ATLAS_REQUIRE("@s/types")
+
+local DEFAULT_WALK_SPEED = 28
+local MIN_WALK_SPEED = 16
+local MAX_WALK_SPEED = 120
+local DEFAULT_JUMP_VEL = 70
+local DEFAULT_GRAVITY = 196.2
+
+local JUMP_CLEARANCE_MARGIN = 0.85
+local JUMP_LEDGE_PAD = 3.0
+local JUMP_STEP_PAD = 3.5
+
+local LABEL_OVERHEAD = {
+	Jump = 0.2,
+	Jump1 = 0.25,
+	MultiJump = 0.5,
+	CoconutJump = 0.5,
+	DropWait = 0.6,
+	TunnelBearDrop = 0.5,
+	Night = 0.6,
+	KingBeetle = 0.7,
+}
+
+local function ClampSpeed(ws)
+	if type(ws) ~= "number" or ws ~= ws then
+		return DEFAULT_WALK_SPEED
+	end
+	return math.clamp(ws, MIN_WALK_SPEED, MAX_WALK_SPEED)
+end
+
+local function ReadHumanoidKinematics(humanoid, gravity)
+	local g = if type(gravity) == "number" and gravity > 10 then gravity else DEFAULT_GRAVITY
+	if not humanoid then
+		return DEFAULT_WALK_SPEED, DEFAULT_JUMP_VEL, g
+	end
+
+	local ok_ws, raw_ws = pcall(function()
+		return humanoid.WalkSpeed
+	end)
+	local ws = ClampSpeed(if ok_ws then raw_ws else nil)
+
+	local jump_vel = DEFAULT_JUMP_VEL
+	local ok_use, use_jp = pcall(function()
+		return humanoid.UseJumpPower
+	end)
+	if ok_use and use_jp == false then
+		local ok_jh, jh = pcall(function()
+			return humanoid.JumpHeight
+		end)
+		if ok_jh and type(jh) == "number" and jh > 0 then
+			jump_vel = math.sqrt(2 * g * jh)
+		end
+	else
+		local ok_jp, jp = pcall(function()
+			return humanoid.JumpPower
+		end)
+		if ok_jp and type(jp) == "number" and jp > 0 then
+			jump_vel = jp
+		end
+	end
+
+	return ws, jump_vel, g
+end
+
+local function JumpAirTime(jump_vel, dy, gravity)
+	local vy = if type(jump_vel) == "number" and jump_vel > 0 then jump_vel else DEFAULT_JUMP_VEL
+	local g = if type(gravity) == "number" and gravity > 10 then gravity else DEFAULT_GRAVITY
+	local eff_dy = math.max(dy - JUMP_STEP_PAD, -1000)
+	local disc = vy * vy - 2 * g * eff_dy
+	if disc < 0 then
+		return nil
+	end
+	return (vy + math.sqrt(disc)) / g
+end
+
+local function MaxJumpHorizontal(
+	walk_speed,
+	jump_vel,
+	dy,
+	margin,
+	gravity
+)
+	local t_air = JumpAirTime(jump_vel, dy, gravity)
+	if not t_air then
+		return 0
+	end
+	local ws = ClampSpeed(walk_speed)
+	local eff_margin = if type(margin) == "number" then margin else JUMP_CLEARANCE_MARGIN
+	return ws * t_air * eff_margin + JUMP_LEDGE_PAD
+end
+
+local function CanClearJumpLink(
+	from_pos,
+	to_pos,
+	walk_speed,
+	jump_vel,
+	gravity
+)
+	local dx = to_pos.X - from_pos.X
+	local dz = to_pos.Z - from_pos.Z
+	local dh = math.sqrt(dx * dx + dz * dz)
+	local dy = to_pos.Y - from_pos.Y
+	local max_dh = MaxJumpHorizontal(walk_speed, jump_vel, dy, JUMP_CLEARANCE_MARGIN, gravity)
+	return max_dh > 0 and dh <= max_dh
+end
+
+local function EdgeTimeCost(
+	from_pos,
+	to_pos,
+	label,
+	walk_speed,
+	cannon_time
+)
+	if type(cannon_time) == "number" and cannon_time > 0 then
+		return cannon_time
+	end
+	local ws = ClampSpeed(walk_speed)
+	local dist = (to_pos - from_pos).Magnitude
+	local overhead = LABEL_OVERHEAD[label] or 0
+	return dist / ws + overhead
+end
+
+local function TurnCosine(prev_pos, target, next_target)
+	local ax, az = target.X - prev_pos.X, target.Z - prev_pos.Z
+	local bx, bz = next_target.X - target.X, next_target.Z - target.Z
+	local alen = math.sqrt(ax * ax + az * az)
+	local blen = math.sqrt(bx * bx + bz * bz)
+	if alen < 1e-3 or blen < 1e-3 then
+		return nil
+	end
+	return (ax * bx + az * bz) / (alen * blen)
+end
+
+local function ArrivalRadius(
+	base_radius,
+	walk_speed,
+	turn_cos,
+	precision
+)
+	if precision or turn_cos == nil or turn_cos < 0.35 then
+		return base_radius
+	end
+	local ws = ClampSpeed(walk_speed)
+	local speed_bonus = math.clamp((ws - DEFAULT_WALK_SPEED) * 0.06, 0, 3.5)
+	local straight_factor = math.clamp((turn_cos - 0.35) / 0.65, 0, 1)
+	return base_radius + speed_bonus * straight_factor
+end
+
+local function HasOvershot(start_pos, target, pos, lateral_limit)
+	local sx, sz = target.X - start_pos.X, target.Z - start_pos.Z
+	local seg_len = math.sqrt(sx * sx + sz * sz)
+	if seg_len < 1.0 then
+		return false
+	end
+	local ux, uz = sx / seg_len, sz / seg_len
+	local ox, oz = pos.X - target.X, pos.Z - target.Z
+	local along = ox * ux + oz * uz
+	if along <= 0 then
+		return false
+	end
+	local lateral = math.abs(ox * uz - oz * ux)
+	return lateral <= lateral_limit
+end
+
+local function EdgeTimeout(distance, walk_speed, min_t, max_t)
+	local ws = ClampSpeed(walk_speed)
+	local raw = (math.max(distance, 0) / ws) * 2.2 + 2.5
+	return math.clamp(raw, min_t or 2.5, max_t or 15.0)
+end
+
+local function JumpSettleDelay(walk_speed, horiz_vel, is_jump1)
+	if not is_jump1 then
+		return 0
+	end
+	local speed = math.max(ClampSpeed(walk_speed), math.max(horiz_vel, 0))
+	if speed <= 46 then
+		return 0
+	end
+	local t = math.clamp((speed - 46) / 39, 0, 1)
+	return 0.03 + t * 0.08
+end
+
+local function SmoothCollinear(
+	path,
+	max_segment,
+	can_merge
+)
+	local n = #path
+	if n <= 2 then
+		return path
+	end
+
+	local seg_cap = math.clamp(max_segment or 48, 20, 75)
+	local out = { path[1] }
+	local anchor = path[1].Position
+	local pending = path[2]
+
+	for i = 3, n do
+		local candidate = path[i]
+		local merged = false
+
+		if pending.Label == "" and candidate.Label == "" then
+			local p_pos = pending.Position
+			local c_pos = candidate.Position
+
+			if math.abs(p_pos.Y - anchor.Y) <= 1.5 and math.abs(c_pos.Y - anchor.Y) <= 1.5 then
+				local cx, cz = c_pos.X - anchor.X, c_pos.Z - anchor.Z
+				local chord = math.sqrt(cx * cx + cz * cz)
+
+				if chord <= seg_cap and chord > 1e-3 then
+					local cos_ang = TurnCosine(anchor, p_pos, c_pos)
+					local ux, uz = cx / chord, cz / chord
+					local px, pz = p_pos.X - anchor.X, p_pos.Z - anchor.Z
+					local lateral = math.abs(px * uz - pz * ux)
+
+					if cos_ang and cos_ang >= 0.992 and lateral <= 1.5 then
+						if not can_merge or can_merge(anchor, c_pos) then
+							pending = candidate
+							merged = true
+						end
+					end
+				end
+			end
+		end
+
+		if not merged then
+			out[#out + 1] = pending
+			anchor = pending.Position
+			pending = candidate
+		end
+	end
+
+	out[#out + 1] = pending
+	return out
+end
+
+return {
+	DEFAULT_WALK_SPEED = DEFAULT_WALK_SPEED,
+	MIN_WALK_SPEED = MIN_WALK_SPEED,
+	MAX_WALK_SPEED = MAX_WALK_SPEED,
+	DEFAULT_JUMP_VEL = DEFAULT_JUMP_VEL,
+	DEFAULT_GRAVITY = DEFAULT_GRAVITY,
+
+	ClampSpeed = ClampSpeed,
+	ReadHumanoidKinematics = ReadHumanoidKinematics,
+	JumpAirTime = JumpAirTime,
+	MaxJumpHorizontal = MaxJumpHorizontal,
+	CanClearJumpLink = CanClearJumpLink,
+	EdgeTimeCost = EdgeTimeCost,
+	TurnCosine = TurnCosine,
+	ArrivalRadius = ArrivalRadius,
+	HasOvershot = HasOvershot,
+	EdgeTimeout = EdgeTimeout,
+	JumpSettleDelay = JumpSettleDelay,
+	SmoothCollinear = SmoothCollinear,
+}
 end
 
 __ATLAS_MODS["@s/movement/pathfinding/mesh"] = function()
@@ -21291,8 +21665,8 @@ end
 
 __ATLAS_MODS["@s/movement/pathfinding/paths"] = function()
 local Cannon = __ATLAS_REQUIRE("@s/movement/pathfinding/paths/cannon")
+local CannonCosts = __ATLAS_REQUIRE("@s/movement/pathfinding/paths/cannon_costs")
 local UseToy = __ATLAS_REQUIRE("@s/movement/pathfinding/paths/toys")
-
 
 
 
@@ -21312,37 +21686,8 @@ for _, group in groups do
 	end
 end
 
-local toy_names = {
-	BluePortal = "Blue Portal",
-	RedPortal = "Red Portal",
-	BlueCannon = "Blue Cannon",
-	YellowCannon = "Yellow Cannon",
-	Slingshot = "Slingshot",
-}
-
-local cannon_times = {
-	["20BeeGate"] = { Delay = 0.6, Duration = 5 },
-	["Badge Guild"] = { Delay = 0.95, Duration = 4.7 },
-	["Bamboo Field"] = { Delay = 1.25, Duration = 2 },
-	["Blue Flower Field"] = { Delay = 0.7, Duration = 3.3 },
-	["Blue HQ"] = { Delay = 0.4, Duration = 4.4 },
-	["Brown Bear"] = { Delay = 1.4, Duration = 6 },
-	["Cactus Field"] = { Delay = 0.95, Duration = 2.7 },
-	["Clover Field"] = { Delay = 0.5, Duration = 4 },
-	["Honey Bee"] = { Delay = 1.15, Duration = 6 },
-	["Mountain Top Field"] = { Delay = 2.25, Duration = 0 },
-	["Mythic Meteor Shower"] = { Delay = 0.95, Duration = 6 },
-	["Pine Tree Forest"] = { Delay = 0.925, Duration = 5 },
-	["Pineapple Patch"] = { Delay = 1.85, Duration = 3 },
-	["Polar Bear"] = { Delay = 1.2, Duration = 1.4 },
-	["Pumpkin Patch"] = { Delay = 0.95, Duration = 3.5 },
-	["Rose Field"] = { Delay = 0.55, Duration = 3 },
-	["Spider Field"] = { Delay = 0.9, Duration = 0.3 },
-	["Star Hall"] = { Delay = 0.75, Duration = 4.15 },
-	["Strawberry Field"] = { Delay = 0.7, Duration = 1.8 },
-	["Stump Field"] = { Delay = 1.85, Duration = 5.4 },
-	["Treat Dispenser"] = { Delay = 1.6, Duration = 2.3 },
-}
+local toy_names = CannonCosts.ToyNames
+local cannon_times = CannonCosts.CannonTimes
 
 --- nil   = no handler,
 --- false = handler failed
@@ -21413,6 +21758,62 @@ return function(target, delay, duration)
 
 	return WaitUntilLanded(character, humanoid)
 end
+end
+
+__ATLAS_MODS["@s/movement/pathfinding/paths/cannon_costs"] = function()
+
+
+local CANNON_OVERHEAD = 1.2
+
+local ToyNames = {
+	BluePortal = "Blue Portal",
+	RedPortal = "Red Portal",
+	BlueCannon = "Blue Cannon",
+	YellowCannon = "Yellow Cannon",
+	Slingshot = "Slingshot",
+}
+
+local CannonTimes = {
+	["20BeeGate"] = { Delay = 0.6, Duration = 5 },
+	["Badge Guild"] = { Delay = 0.95, Duration = 4.7 },
+	["Bamboo Field"] = { Delay = 1.25, Duration = 2 },
+	["Blue Flower Field"] = { Delay = 0.7, Duration = 3.3 },
+	["Blue HQ"] = { Delay = 0.4, Duration = 4.4 },
+	["Brown Bear"] = { Delay = 1.4, Duration = 6 },
+	["Cactus Field"] = { Delay = 0.95, Duration = 2.7 },
+	["Clover Field"] = { Delay = 0.5, Duration = 4 },
+	["Honey Bee"] = { Delay = 1.15, Duration = 6 },
+	["Mountain Top Field"] = { Delay = 2.25, Duration = 0 },
+	["Mythic Meteor Shower"] = { Delay = 0.95, Duration = 6 },
+	["Pine Tree Forest"] = { Delay = 0.925, Duration = 5 },
+	["Pineapple Patch"] = { Delay = 1.85, Duration = 3 },
+	["Polar Bear"] = { Delay = 1.2, Duration = 1.4 },
+	["Pumpkin Patch"] = { Delay = 0.95, Duration = 3.5 },
+	["Rose Field"] = { Delay = 0.55, Duration = 3 },
+	["Spider Field"] = { Delay = 0.9, Duration = 0.3 },
+	["Star Hall"] = { Delay = 0.75, Duration = 4.15 },
+	["Strawberry Field"] = { Delay = 0.7, Duration = 1.8 },
+	["Stump Field"] = { Delay = 1.85, Duration = 5.4 },
+	["Treat Dispenser"] = { Delay = 1.6, Duration = 2.3 },
+}
+
+local Costs = {
+	BluePortal = 2.2,
+	RedPortal = 2.2,
+	BlueCannon = 3.0,
+	YellowCannon = 3.0,
+	Slingshot = 3.0,
+}
+
+for label, timing in CannonTimes do
+	Costs[label] = timing.Delay + timing.Duration + CANNON_OVERHEAD
+end
+
+return {
+	ToyNames = ToyNames,
+	CannonTimes = CannonTimes,
+	Costs = Costs,
+}
 end
 
 __ATLAS_MODS["@s/movement/pathfinding/paths/diamond"] = function()
@@ -21497,6 +21898,7 @@ local Stopped = Walk.Stopped
 local MoveTowardFor = Walk.MoveTowardFor
 local Jump = Walk.Jump
 local WaitUntilLanded = Walk.WaitUntilLanded
+local Kinematics = __ATLAS_REQUIRE("@s/movement/pathfinding/kinematics")
 
 local function DropWait(_target)
 	task.wait(0.5)
@@ -21506,7 +21908,9 @@ end
 local function TunnelBearDrop(target)
 	task.wait(0.2)
 	local humanoid, root = State.Humanoid, State.Root
-	return MoveTowardFor(humanoid, root, target, 0.2) and MoveTowardFor(humanoid, root, target + WAIT_OFFSET, 0.2)
+	local ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+	local leg = math.clamp(0.2 * (32 / ws), 0.1, 0.35)
+	return MoveTowardFor(humanoid, root, target, leg) and MoveTowardFor(humanoid, root, target + WAIT_OFFSET, leg)
 end
 
 local function Night(target)
@@ -21517,8 +21921,10 @@ local function Night(target)
 		return false
 	end
 
+	local ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+	local hold = math.clamp(32 / ws, 0.45, 1.35)
 	Jump()
-	return MoveTowardFor(humanoid, root, target, 1) and WaitUntilLanded(character, humanoid)
+	return MoveTowardFor(humanoid, root, target, hold) and WaitUntilLanded(character, humanoid)
 end
 
 return {
@@ -21538,6 +21944,7 @@ local Player = Services.LocalPlayer
 local Movement = __ATLAS_REQUIRE("@s/movement/walk")
 local Stopped = Movement.Stopped
 local Jump = Movement.Jump
+local Kinematics = __ATLAS_REQUIRE("@s/movement/pathfinding/kinematics")
 
 local function Reset(_target)
 	State.Humanoid.Health = 0
@@ -21550,7 +21957,10 @@ end
 local function jump_to(target, coconut)
 	local humanoid, root = State.Humanoid, State.Root
 	local x, y, z = target.X, target.Y, target.Z + (if coconut then 10 else 0)
-	local end_time = os.clock() + 2
+	local start_pos = root.Position
+	local init_dist = math.sqrt((x - start_pos.X) ^ 2 + (z - start_pos.Z) ^ 2)
+	local timeout = Kinematics.EdgeTimeout(init_dist, humanoid.WalkSpeed, 2.0, 5.0)
+	local end_time = os.clock() + timeout
 
 	while not Stopped(humanoid) and os.clock() < end_time do
 		local pos = root.Position
@@ -21559,10 +21969,12 @@ local function jump_to(target, coconut)
 		local dx = x - pos.X
 		local dz = z - pos.Z
 		local distance = dx * dx + dz * dz
+		local ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+		local arrive_r = 4 + math.clamp((ws - 40) * 0.04, 0, 2)
 
 		if
 			coconut and height < 2 and humanoid:GetState() == Enum.HumanoidStateType.Landed
-			or not coconut and distance < 16
+			or not coconut and distance < arrive_r * arrive_r
 		then
 			return true
 		end
@@ -21600,6 +22012,7 @@ local Walk = __ATLAS_REQUIRE("@s/movement/walk")
 local Stopped = Walk.Stopped
 local WalkTo = Walk.WalkTo
 local Jump = Walk.Jump
+local Kinematics = __ATLAS_REQUIRE("@s/movement/pathfinding/kinematics")
 
 local START = Vector3.new(219, 4, 125)
 local FLOWER_START = Vector3.new(227, 4, 120)
@@ -21609,21 +22022,22 @@ return function(target)
 	local humanoid, root = State.Humanoid, State.Root
 	local flower = workspace.Decorations.Misc:FindFirstChild("Blue Flower 5")
 
-	if not WalkTo(humanoid, root, if flower then FLOWER_START else START, 2) then
+	if not WalkTo(humanoid, root, if flower then FLOWER_START else START, 2, false, nil, nil, false, true) then
 		return false
 	end
 
 	-- stylua: ignore start
-	task.wait(0.35)
+	local ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+	task.wait(math.clamp(0.25 + (ws - 30) * 0.003, 0.2, 0.45))
 	if Stopped(humanoid) then return false end
 	Jump()
 	-- stylua: ignore end
 
-	if flower and not WalkTo(humanoid, root, FLOWER_EDGE, 2) then
+	if flower and not WalkTo(humanoid, root, FLOWER_EDGE, 2, false, nil, nil, false, true) then
 		return false
 	end
 
-	return WalkTo(humanoid, root, target, 2)
+	return WalkTo(humanoid, root, target, 2, false, nil, nil, false, true)
 end
 end
 
@@ -21763,6 +22177,15 @@ end
 
 __ATLAS_MODS["@s/movement/pathfinding/search"] = function()
 local Types = __ATLAS_REQUIRE("@s/types")
+local Kinematics = __ATLAS_REQUIRE("@s/movement/pathfinding/kinematics")
+
+
+
+
+
+
+
+
 
 
 
@@ -21887,7 +22310,8 @@ return function(
 	start,
 	destination,
 	cannon_links,
-	blocked
+	blocked,
+	options
 )
 	local blocked_edges = if blocked then blocked.Edges else nil
 	local blocked_nodes = if blocked then blocked.Nodes else nil
@@ -21896,12 +22320,22 @@ return function(
 		return nil
 	end
 
+	local time_ws = if options and type(options.WalkSpeed) == "number"
+		then Kinematics.ClampSpeed(options.WalkSpeed)
+		else nil
+	local jump_vel = if options then options.JumpVelocity else nil
+	local gravity = if options then options.Gravity else nil
+	local cannon_costs = if options then options.CannonCosts else nil
+	local jump_links = if options then options.JumpLinks else nil
+
 	local goal = waypoints[goal_serial]
-	local discounted_links = if cannon_links
-			and next(cannon_links)
+	local has_cannons = cannon_links ~= nil and next(cannon_links) ~= nil
+	local discounted_links = if not time_ws
+			and has_cannons
 			and (destination - start).Magnitude >= 300
 		then cannon_links
 		else nil
+	local use_zero_heuristic = if time_ws then has_cannons else discounted_links ~= nil
 
 	local first = {
 		Serial = start_serial,
@@ -21933,6 +22367,8 @@ return function(
 
 		local position = waypoints[serial]
 		local shortcuts = if discounted_links then discounted_links[serial] else nil
+		local time_cannons = if time_ws and has_cannons and cannon_links then cannon_links[serial] else nil
+		local jump_shortcuts = if time_ws and jump_links then jump_links[serial] else nil
 		local cannon_cost
 
 		for neighbor, label in neighbors do
@@ -21947,8 +22383,20 @@ return function(
 				continue
 			end
 
+			if jump_shortcuts and jump_shortcuts[neighbor] == label then
+				if not Kinematics.CanClearJumpLink(position, target, time_ws, jump_vel, gravity) then
+					continue
+				end
+			end
+
 			local edge_cost
-			if shortcuts and shortcuts[neighbor] == label then
+			if time_ws then
+				local is_cannon = time_cannons ~= nil and time_cannons[neighbor] == label
+				local c_time = if is_cannon
+					then (if cannon_costs and cannon_costs[label] then cannon_costs[label] else 4.5)
+					else nil
+				edge_cost = Kinematics.EdgeTimeCost(position, target, label, time_ws, c_time)
+			elseif shortcuts and shortcuts[neighbor] == label then
 				edge_cost = cannon_cost or (start - position).Magnitude * 0.7
 				cannon_cost = edge_cost
 			else
@@ -21968,7 +22416,10 @@ return function(
 				known.Label = label
 				move_up(open_set, known)
 			else
-				local heuristic = if discounted_links then 0 else (target - goal).Magnitude
+				local heuristic = if use_zero_heuristic
+					then 0
+					elseif time_ws then (target - goal).Magnitude / time_ws
+					else (target - goal).Magnitude
 
 				local node = {
 					Serial = neighbor,
@@ -22158,15 +22609,19 @@ local UserInputService = Services.UserInputService
 local Heartbeat = Services.RunService.Heartbeat
 local PreRender = Services.RunService.PreRender
 
+local Kinematics = __ATLAS_REQUIRE("@s/movement/pathfinding/kinematics")
+
+local STUCK_WINDOW = 0.35
+
 local function InAir(character, humanoid)
 	if humanoid.Jump then
 		return true
 	end
 
-	local state = humanoid:GetState()
+	local state = if type(humanoid.GetState) == "function" then humanoid:GetState() else nil
 	return state == Enum.HumanoidStateType.Freefall
 		or state == Enum.HumanoidStateType.Landed
-		or character:FindFirstChild("Glider") ~= nil
+		or (character ~= nil and character:FindFirstChild("Glider") ~= nil)
 end
 
 local function HorizontalDistanceSquared(from, to)
@@ -22180,13 +22635,17 @@ end
 
 local function Jump()
 	local disabled = {}
-	for _, v in getconnections(UserInputService.JumpRequest) do
-		table.insert(disabled, v)
-		v:Disable()
+	if type(getconnections) == "function" and UserInputService then
+		for _, v in getconnections(UserInputService.JumpRequest) do
+			if v and type(v.Disable) == "function" and type(v.Enable) == "function" then
+				table.insert(disabled, v)
+				v:Disable()
+			end
+		end
 	end
 
 	-- stylua: ignore start
-	State.Humanoid.Jump = true
+	if State.Humanoid then State.Humanoid.Jump = true end
 	for _, v in disabled do v:Enable() end
 end
 
@@ -22204,14 +22663,23 @@ local function WaitUntilLanded(character, humanoid)
 	return false
 end
 
-local function MoveTowardFor(humanoid, root, target, duration)
+local function MoveTowardFor(
+	humanoid,
+	root,
+	target,
+	duration,
+	radius
+)
 	local x, z = target.X, target.Z
+	local base_r = radius or 4
 
 	while not Stopped(humanoid) do
 		local pos = root.Position
 		local dx, dz = x - pos.X, z - pos.Z
+		local ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+		local eff_r = base_r + math.clamp((ws - 40) * 0.05, 0, 2.5)
 
-		if dx * dx + dz * dz < 16 or duration <= 0 then
+		if dx * dx + dz * dz < eff_r * eff_r or duration <= 0 then
 			return true
 		end
 
@@ -22230,21 +22698,35 @@ local function WalkTo(
 	spatial,
 	next_target,
 	route_start_y,
-	farm_path
+	farm_path,
+	precision
 )
-	local limit = radius * radius
 	local bounded = not route_start_y and not farm_path
 	local x, y, z = target.X, target.Y, target.Z
-	local elapsed, stuck = 0, 0
-	local last = root.Position
-	local pos = last
+	local start_pos = root.Position
+	local init_dx, init_dz = x - start_pos.X, z - start_pos.Z
+	local init_dist = math.sqrt(init_dx * init_dx + init_dz * init_dz)
+	local turn_cos = if next_target then Kinematics.TurnCosine(start_pos, target, next_target) else nil
+	local is_precise = precision == true or next_target == nil or spatial == true
+
+	local elapsed = 0
+	local win_dt = 0
+	local win_start_dist = init_dist
+	local hopped = false
+	local min_ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+	local pos = start_pos
 
 	while not Stopped(humanoid) and not (farm_path and Context.Cancelled2) do
 		local dx, dz = x - pos.X, z - pos.Z
 		local dy = if spatial then y - pos.Y else 0
 		local horizontal = dx * dx + dz * dz
+		local ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+		if ws < min_ws then
+			min_ws = ws
+		end
 
-		if horizontal + dy * dy < limit then
+		local eff_r = Kinematics.ArrivalRadius(radius, ws, turn_cos, is_precise)
+		if horizontal + dy * dy < eff_r * eff_r then
 			return true
 		end
 
@@ -22254,7 +22736,14 @@ local function WalkTo(
 			end
 		end
 
-		if (bounded and elapsed >= 6) or stuck > 0.1 or horizontal == 0 then
+		if next_target and not is_precise and turn_cos and turn_cos > 0.1 then
+			if Kinematics.HasOvershot(start_pos, target, pos, eff_r * 1.5) then
+				return true
+			end
+		end
+
+		local max_time = Kinematics.EdgeTimeout(init_dist, min_ws, if bounded then 4.0 else 6.0, 22.0)
+		if (not farm_path and elapsed >= max_time) or horizontal == 0 then
 			break
 		end
 
@@ -22263,14 +22752,31 @@ local function WalkTo(
 		elapsed += dt
 
 		pos = root.Position
-		if elapsed > 0.2 and (pos - last).Magnitude < 0.1 then
-			stuck += dt
-			if not bounded and stuck > 0.1 then
-				break
+		if elapsed > 0.2 then
+			local cur_dist = math.sqrt(HorizontalDistanceSquared(pos, target))
+			win_dt += dt
+			if win_dt >= STUCK_WINDOW then
+				local progress = win_start_dist - cur_dist
+				local expected = math.max(1.5, ws * 0.12) * win_dt
+				if progress < expected then
+					local in_air = InAir(State.Character, humanoid)
+					if not hopped and not farm_path and not in_air then
+						hopped = true
+						Jump()
+						win_dt = 0
+						win_start_dist = cur_dist
+					elseif not in_air or win_dt >= 1.2 then
+						break
+					end
+				else
+					hopped = false
+					win_dt = 0
+					win_start_dist = cur_dist
+				end
 			end
 		else
-			last = pos
-			stuck = 0
+			win_start_dist = math.sqrt(HorizontalDistanceSquared(pos, target))
+			win_dt = 0
 		end
 	end
 
@@ -34040,6 +34546,16 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.12.0 (Atlas Clean — WalkSpeed-Dependent A* Pathfinding)",
+		Changes = {
+			"Added pure kinematics module (movement/pathfinding/kinematics.luau) and shared cannon time table (paths/cannon_costs.luau) adapting A* to live Humanoid.WalkSpeed, JumpPower/JumpHeight, and Gravity",
+			"Upgraded A* search (search.luau) to minimum-time routing (walk time vs real Red Cannon/Portal travel times) and ballistic JumpLinks feasibility gating so wide shortcuts are skipped when Haste drops",
+			"Added collinear corridor smoothing (LOS-checked) and bounded mid-route local re-path recovery (up to 2 attempts) in pathfinding/init.luau + smooth Jump1 settle ramp replacing the hardcoded WalkSpeed > 55 cliff",
+			"Upgraded walk.luau WalkTo & MoveTowardFor with WalkSpeed-scaled passthrough arrival radius, overshoot plane detection (eliminating U-turn jitter on straight corridors), dynamic edge timeouts, and speed-normalized stuck-hop recovery",
+			"Scaled custom Jump/MultiJump timeouts, TunnelBearDrop, Night Memory Match moon-step hold duration, KingBeetle settle delay, and FarmParticle stuck detection to live WalkSpeed",
+		},
+	},
 	{
 		Version = "v1.11.0 (Atlas Clean — UX Polish, Probe #13 & Boot-Sim CI)",
 		Changes = {

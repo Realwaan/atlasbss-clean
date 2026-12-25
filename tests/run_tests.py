@@ -189,7 +189,7 @@ def run_luau_tests(args, root: str, luau_bin: str) -> int:
         "library": ("features/confirm", "show_if", "render_schema", "features/search/init", "features/search/prefabs"),
         "ui_modals/schema": ("smiley", "duped_tokens", "materials", "memory_match", "stickers", "priority_tokens", "bear_priority", "planters_rewards", "amulet", "beequips", "hive", "rbc"),
         "utils/constants": ("duped_tokens", "smiley", "priority_tokens", "bees"),
-        "movement/pathfinding": ("search", "nearest"),
+        "movement/pathfinding": ("kinematics", "search", "nearest"),
         "features": ("materials", "amulets", "wind_shrine", "stickers", "beequips", "hive", "progression", "rbc"),
     }.items():
         for module in modules:
@@ -198,7 +198,7 @@ def run_luau_tests(args, root: str, luau_bin: str) -> int:
     for key in ("utils/autoload", "integrations/websocket", "integrations/dashboard", "ui_config_actions/7.rbc", "ui_config_actions/8.webhook", "ui_config_actions/5.planters", "ui_config_actions/6.toys",
                 "tasks/main/12.rbc", "tasks/main/13.sprouts", "tasks/main/14.puffshrooms", "tasks/main/17.vicious", "tasks/main/19.windy", "tasks/main/21.ant",
                 "tasks/main/24.star_amulet", "tasks/main/26.hive", "tasks/main/27.badges", "tasks/main/28.progression",
-                "core/listeners", "ui_config_actions/9.settings", "movement/field", "movement/tween", "tasks/tabs/2.farming",
+                "core/listeners", "ui_config_actions/9.settings", "movement/field", "movement/tween", "movement/walk", "movement/pathfinding/paths/cannon_costs", "tasks/tabs/2.farming",
                 "listeners/events/clouds", "listeners/events/flowers", "listeners/events/sprouts"):
         pre_files[key] = (Path(src_dir) / (key + ".luau")).read_text(encoding="utf-8")
 

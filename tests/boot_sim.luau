@@ -102,6 +102,7 @@ local function make_inst(cls, name, children, props)
 			then Vector3.new(10, 10, 10)
 			else UDim2.new(0, 100, 0, 20),
 		Position = Vector3.new(0, 5, 0),
+		AssemblyLinearVelocity = Vector3.new(0, 0, 0),
 		CFrame = { Position = Vector3.new(0, 5, 0) },
 	}
 	if props then
@@ -296,7 +297,10 @@ local lp = make_inst("Player", "Tester", {
 	UserId = 1,
 	Character = make_inst("Model", "Char", {
 		make_inst("Part", "HumanoidRootPart"),
-		make_inst("Humanoid", "Humanoid", {}, { Health = 100, WalkSpeed = 28, Died = sig(), StateChanged = sig(), MoveToFinished = sig() }),
+		make_inst("Humanoid", "Humanoid", {}, {
+			Health = 100, WalkSpeed = 28, JumpPower = 50, JumpHeight = 7.2, UseJumpPower = true,
+			Died = sig(), StateChanged = sig(), MoveToFinished = sig(),
+		}),
 	}),
 	CharacterAdded = sig(),
 	Idled = sig(),
@@ -342,7 +346,7 @@ workspace = make_inst("Workspace", "Workspace", {
 	make_inst("Folder", "Balloons", { make_inst("Folder", "FieldBalloons") }),
 	make_inst("Folder", "Happenings", { make_inst("Folder", "Puffshrooms") }),
 	make_inst("NumberValue", "ServerTime", {}, { Value = 1000 }),
-}, { CurrentCamera = make_inst("Camera", "Cam"), GetServerTimeNow = function() return 1000 end })
+}, { CurrentCamera = make_inst("Camera", "Cam"), Gravity = 196.2, GetServerTimeNow = function() return 1000 end })
 
 local services = {
 	ReplicatedStorage = rs,
