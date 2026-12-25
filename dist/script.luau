@@ -33,7 +33,7 @@ end
 if _G.dev == nil then _G.dev = false end
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.5.0"
+return "Atlas Clean v1.6.0"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -840,6 +840,222 @@ return {
 	Get = Get,
 	Cancel = Cancel,
 	CancelAll = CancelAll,
+}
+end
+
+__ATLAS_MODS["@s/features/amulets"] = function()
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local StateConfig = Config.Values
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local Services = __ATLAS_REQUIRE("@s/services")
+local State = __ATLAS_REQUIRE("@s/state")
+local Listeners = __ATLAS_REQUIRE("@s/core/listeners")
+
+
+
+
+
+
+
+
+
+
+
+local KIND_CONFIG = {
+	kb = { EnabledKey = "amulet_kb", OldKey = "amulet_kb_old", GroupName = "King Beetle", MatchPrefix = "King Beetle" },
+	snail = { EnabledKey = "amulet_snail", OldKey = "amulet_snail_old", GroupName = "Shell", MatchPrefix = "Shell" },
+	ant = { EnabledKey = "amulet_ant", OldKey = "amulet_ant_old", GroupName = "Ant", MatchPrefix = "Ant" },
+	star = { EnabledKey = "star_amulet", OldKey = nil, GroupName = "Star", MatchPrefix = "Star" },
+	cog = { EnabledKey = "amulet_cog", OldKey = "amulet_cog_old", GroupName = "Cog", MatchPrefix = "Cog" },
+}
+
+local function detect_kind(amulet_type, group)
+	local hay = (tostring(amulet_type) .. " " .. tostring(group or "")):lower()
+	if hay:find("king beetle", 1, true) then
+		return "kb"
+	elseif hay:find("shell", 1, true) then
+		return "snail"
+	elseif hay:find("ant", 1, true) then
+		return "ant"
+	elseif hay:find("star", 1, true) then
+		return "star"
+	elseif hay:find("cog", 1, true) then
+		return "cog"
+	end
+	return nil
+end
+
+local function is_keep_old(kind)
+	if kind == "kb" then
+		return StateConfig["amulet_kb_old"] == true
+	elseif kind == "snail" then
+		return StateConfig["amulet_snail_old"] == true
+	elseif kind == "ant" then
+		return StateConfig["amulet_ant_old"] == true
+	end
+	return false
+end
+
+local function EvaluateOffer(kind, offer)
+	local meta = KIND_CONFIG[kind]
+	if not meta then
+		return false, "Unknown amulet kind"
+	end
+	if is_keep_old(kind) then
+		return false, "Auto Keep Old enabled"
+	end
+
+	local req_stats = StateConfig[`amulet_cfg_{kind}_stats`]
+	local req_passives = StateConfig[`amulet_cfg_{kind}_passives`]
+	local min_matches = StateConfig[`amulet_cfg_{kind}_min_stats`]
+	local min_needed = if type(min_matches) == "number" then min_matches else 0
+
+	local offer_stats = if type(offer.Stats) == "table" then offer.Stats else {}
+	local offer_passives = if type(offer.Passives) == "table" then offer.Passives else {}
+
+	-- Check required passives (for Star / Supreme Amulets)
+	if type(req_passives) == "table" and next(req_passives) then
+		local wanted_count = 0
+		local matched_passives = 0
+		for pname, wanted in req_passives do
+			if wanted == true then
+				wanted_count += 1
+				for _, actual in offer_passives do
+					if actual == pname then
+						matched_passives += 1
+						break
+					end
+				end
+			end
+		end
+		local need_double = kind == "star" and StateConfig["star_amulet_double"] == true
+		local required_passives = if need_double then math.min(2, wanted_count) else math.min(1, wanted_count)
+		if matched_passives < required_passives then
+			return false, `Passives {matched_passives}/{required_passives}`
+		end
+	end
+
+	-- Check desired stats match count
+	if type(req_stats) == "table" and next(req_stats) then
+		local matched = 0
+		for sname, wanted in req_stats do
+			if wanted == true and offer_stats[sname] ~= nil and offer_stats[sname] > 0 then
+				matched += 1
+			end
+		end
+		if matched < min_needed then
+			return false, `Stats {matched}/{min_needed}`
+		end
+		return true, `Matched {matched} stat(s)`
+	end
+
+	return true, "No filter restrictions"
+end
+
+local function HandleOffer(offer)
+	local kind = detect_kind(offer.Type, offer.Group)
+	if not kind then
+		return false, "Unrecognized amulet type"
+	end
+	local meta = KIND_CONFIG[kind]
+	if StateConfig[meta.EnabledKey] ~= true then
+		return false, `Auto {meta.GroupName} Amulet disabled`
+	end
+
+	local accept, reason = EvaluateOffer(kind, offer)
+	local group = offer.Group or meta.GroupName
+	if accept then
+		pcall(Remotes.Event.ClientAcceptAmulet, group, offer.Type, offer.ModsDescription or "")
+		if State.Console then
+			State.Console.Log(`Accepted {offer.Type}: {reason}`)
+		end
+		if kind == "star" then
+			-- Auto Star Amulet stops immediately on finding a match
+			Config.Set("star_amulet", false)
+			if State.Notify then
+				State.Notify("Star Amulet Found", `Accepted {offer.Type} ({reason})`, { Type = "success" })
+			end
+		end
+		return true, reason
+	else
+		pcall(Remotes.Event.ClientRejectAmulet, group, offer.Type)
+		if State.Console then
+			State.Console.Log(`Rejected {offer.Type}: {reason}`)
+		end
+		return false, reason
+	end
+end
+
+local function get_amulets_module()
+	local rs = Services.ReplicatedStorage
+	local mod = if rs and type(rs.FindFirstChild) == "function" then rs:FindFirstChild("Amulets") else nil
+	if mod then
+		local ok, res = pcall(require, mod)
+		if ok and type(res) == "table" then
+			return res
+		end
+	end
+	return nil
+end
+
+local function StartListener()
+	if Listeners.Get("amulet_prompt") then
+		return
+	end
+	local events = Remotes.Events
+	local sig = if events and events.AmuletPrompt then events.AmuletPrompt.OnClientEvent else nil
+	if not sig then
+		return
+	end
+
+	Listeners.Add(
+		"amulet_prompt",
+		sig:Connect(function(amulet_data)
+			if type(amulet_data) ~= "table" or type(amulet_data.Type) ~= "string" then
+				return
+			end
+			local amod = get_amulets_module()
+			local group = if amod and type(amod.GetGroup) == "function"
+				then amod.GetGroup(amulet_data.Type)
+				else nil
+			local desc = if amod and type(amod.ModsDescription) == "function"
+				then amod.ModsDescription(amulet_data)
+				else ""
+			local stats = {}
+			if type(amulet_data.Mods) == "table" then
+				for _, m in amulet_data.Mods do
+					if type(m) == "table" and type(m[1]) == "string" and type(m[2]) == "number" then
+						stats[m[1]] = m[2]
+					end
+				end
+			end
+			local passives = {}
+			if type(amulet_data.Passives) == "table" then
+				for _, p in amulet_data.Passives do
+					if type(p) == "string" then
+						table.insert(passives, p)
+					end
+				end
+			end
+			task.delay(0.6, function()
+				HandleOffer({
+					Type = amulet_data.Type,
+					Group = group,
+					Stats = stats,
+					Passives = passives,
+					ModsDescription = desc,
+				})
+			end)
+		end)
+	)
+end
+
+return {
+	KindConfig = KIND_CONFIG,
+	DetectKind = detect_kind,
+	EvaluateOffer = EvaluateOffer,
+	HandleOffer = HandleOffer,
+	StartListener = StartListener,
 }
 end
 
@@ -25396,6 +25612,150 @@ end)
 return true
 end
 
+__ATLAS_MODS["@s/tasks/main/17.vicious"] = function()
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
+
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Field = __ATLAS_REQUIRE("@s/movement/field")
+local Move = __ATLAS_REQUIRE("@s/movement").Move
+local WalkTo = __ATLAS_REQUIRE("@s/movement/walk").WalkTo
+
+local VICIOUS_FIELDS = {
+	"Pepper Patch",
+	"Mountain Top Field",
+	"Cactus Field",
+	"Rose Field",
+	"Spider Field",
+	"Clover Field",
+}
+
+local last_kill_utc_day = nil
+
+local function get_utc_day()
+	local d = os.date("!*t")
+	return `{d.year}-{d.yday}`
+end
+
+local function has_done_daily_vicious(cache)
+	if type(cache) == "table" and type(cache.MonsterTimes) == "table" then
+		local t = cache.MonsterTimes["ViciousDaily"] or cache.MonsterTimes["Vicious Bee"]
+		if type(t) == "number" then
+			local now = if workspace and type(workspace.GetServerTimeNow) == "function"
+				then workspace:GetServerTimeNow()
+				else os.time()
+			if (now - t) < 86400 and os.date("!*t", math.floor(t)).yday == os.date("!*t", math.floor(now)).yday then
+				return true
+			end
+		end
+	end
+	return last_kill_utc_day == get_utc_day()
+end
+
+local function should_fight_vicious(info, cache)
+	if StateConfig["vicious"] ~= true then
+		return false
+	end
+	local min_lvl = if type(StateConfig["vicious_min"]) == "number" then StateConfig["vicious_min"] else 1
+	local max_lvl = if type(StateConfig["vicious_max"]) == "number" then StateConfig["vicious_max"] else 12
+	if info.Lvl < min_lvl or info.Lvl > max_lvl then
+		return false
+	end
+	if StateConfig["vicious_gifted"] == true and not info.Gifted then
+		return false
+	end
+	if StateConfig["vicious_daily"] == true and has_done_daily_vicious(cache) then
+		if not (StateConfig["vicious_ignore"] == true and info.Gifted) then
+			return false
+		end
+	end
+	return true
+end
+
+local function find_hidden_spike()
+	local particles = if workspace then workspace:FindFirstChild("Particles") else nil
+	if not particles then
+		return nil, nil
+	end
+	for _, inst in particles:GetChildren() do
+		if inst.Name == "Vicious" and inst:IsA("BasePart") then
+			local fname = Field.Find(inst.Position)
+			if fname then
+				return inst.Position, fname
+			end
+		end
+	end
+	return nil, nil
+end
+
+Manager.Add("vicious", function()
+	if StateConfig["vicious"] ~= true then
+		Manager.EnabledTasks.vicious = nil
+		return true
+	end
+
+	local ok_c, cache = pcall(Remotes.Cache)
+	local info = Items.Vicious
+	if not info or not info.Instance or not info.Instance.Parent then
+		-- Check for hidden night stinger spike if daily not satisfied
+		local spike_pos, spike_field = find_hidden_spike()
+		if spike_pos and spike_field then
+			if State.Console then
+				State.Console.Status(true, `Triggering Vicious Bee spike ({spike_field})`)
+			end
+			Move(spike_pos + Vector3.new(0, 3, 0), `Vicious Spike ({spike_field})`)
+			task.wait(0.8)
+		else
+			Manager.EnabledTasks.vicious = nil
+		end
+		return true
+	end
+
+	if not should_fight_vicious(info, if ok_c then cache else nil) then
+		return true
+	end
+
+	if State.Console then
+		local tag = if info.Gifted then "Gifted Vicious Bee" else "Vicious Bee"
+		State.Console.Status(true, `Fighting {tag} (Lvl {info.Lvl} — {info.Field})`)
+	end
+
+	local zones = if workspace then workspace:FindFirstChild("FlowerZones") else nil
+	local zone = if zones then zones:FindFirstChild(info.Field) else nil
+	if zone and zone:IsA("BasePart") then
+		if not Move(zone.Position + Vector3.new(0, 3, 0), info.Field) then
+			return false
+		end
+	end
+
+	local deadline = os.clock() + 90
+	local angle = 0
+	while os.clock() < deadline and State.Active and not Context.Cancelled do
+		if not Items.Vicious or not info.Instance or not info.Instance.Parent then
+			last_kill_utc_day = get_utc_day()
+			task.wait(1.0)
+			return true
+		end
+		local center = if info.Root and info.Root.Parent then info.Root.Position else State.Root.Position
+		angle += 1.0
+		local target = center + Vector3.new(math.cos(angle) * 18, 0, math.sin(angle) * 18)
+		WalkTo(State.Humanoid, State.Root, target, 4)
+		task.wait(0.25)
+	end
+
+	return true
+end)
+
+return {
+	ViciousFields = VICIOUS_FIELDS,
+	ShouldFightVicious = should_fight_vicious,
+	FindHiddenSpike = find_hidden_spike,
+}
+end
+
 __ATLAS_MODS["@s/tasks/main/18.combat"] = function()
 local Manager = __ATLAS_REQUIRE("@s/core/manager")
 local State = __ATLAS_REQUIRE("@s/state")
@@ -25403,6 +25763,9 @@ local Context = State.Context
 local StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
 
 local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local Services = __ATLAS_REQUIRE("@s/services")
+local Player = Services.LocalPlayer
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 local Field = __ATLAS_REQUIRE("@s/movement/field")
 local Move = __ATLAS_REQUIRE("@s/movement").Move
 local WalkTo = __ATLAS_REQUIRE("@s/movement/walk").WalkTo
@@ -25451,6 +25814,9 @@ local COMBAT_KEYS = {
 	"crab",
 	"snail",
 	"mondo",
+	"snowbear",
+	"roboparty",
+	"roboparty_spawn",
 }
 
 local TUNNEL_START = Vector3.new(507, 5, -45)
@@ -25460,6 +25826,38 @@ local KING_BEETLE_ARENA = Vector3.new(187, 4, 140)
 
 local last_stinger = 0
 local last_oil = 0
+local mondo_was_alive = false
+local mondo_loot_until = 0
+
+local function ensure_baby_love()
+	if StateConfig["baby_love"] ~= true then
+		return true
+	end
+	if Remotes.GetBuffInfo("Baby Love") then
+		return true
+	end
+	local deadline = os.clock() + 18
+	while os.clock() < deadline and State.Active and not Context.Cancelled do
+		if Remotes.GetBuffInfo("Baby Love") then
+			return true
+		end
+		if StateConfig["baby_love_farm"] == true then
+			local fname = State.FieldName
+			local bucket = if fname and Items.Field then Items.Field[fname] else nil
+			local buff_tokens = if bucket then bucket.BuffToken else nil
+			if type(buff_tokens) == "table" then
+				for _, data in buff_tokens do
+					if data.Name == "Baby Love" and data.Pos then
+						WalkTo(State.Humanoid, State.Root, data.Pos, 4)
+						break
+					end
+				end
+			end
+		end
+		task.wait(0.3)
+	end
+	return true
+end
 
 local function any_combat_enabled()
 	for _, k in COMBAT_KEYS do
@@ -25524,6 +25922,7 @@ local function run_tunnel_bear()
 	if State.Console then
 		State.Console.Status(true, "Fighting Tunnel Bear")
 	end
+	ensure_baby_love()
 	if not Move(TUNNEL_START, "Tunnel Bear") then
 		return false
 	end
@@ -25553,6 +25952,7 @@ local function run_king_beetle()
 	if State.Console then
 		State.Console.Status(true, "Fighting King Beetle")
 	end
+	ensure_baby_love()
 	if not Move(KING_BEETLE_ARENA, "King Beetle") then
 		return false
 	end
@@ -25570,6 +25970,7 @@ local function run_coconut_crab()
 	if State.Console then
 		State.Console.Status(true, "Fighting Coconut Crab")
 	end
+	ensure_baby_love()
 	if not Move(zone.Position + Vector3.new(0, 3, 18), "Coconut Crab") then
 		return false
 	end
@@ -25600,6 +26001,25 @@ local function run_mondo_chick()
 			end
 		end
 	end
+	if mondo_alive then
+		mondo_was_alive = true
+	elseif mondo_was_alive then
+		mondo_was_alive = false
+		if StateConfig["mondo_loot"] == true then
+			mondo_loot_until = os.clock() + 14
+		end
+	end
+
+	if not mondo_alive and os.clock() < mondo_loot_until and StateConfig["mondo_loot"] == true then
+		if State.FieldName ~= "Mountain Top Field" then
+			Field.Set("Mountain Top Field", true, true)
+		end
+		if State.Console then
+			State.Console.Status(true, "Collecting Mondo Chick Loot")
+		end
+		return true
+	end
+
 	if not mondo_alive and not (prep and now_t.min == 59) then
 		return false
 	end
@@ -25611,6 +26031,7 @@ local function run_mondo_chick()
 	if State.Console then
 		State.Console.Status(true, "Fighting Mondo Chick")
 	end
+	ensure_baby_love()
 	if not Move(zone.Position + Vector3.new(0, 3, 0), "Mountain Top Field") then
 		return false
 	end
@@ -25618,6 +26039,117 @@ local function run_mondo_chick()
 	maybe_use_combat_buffs("Mondo Chick")
 	task.wait(1)
 	return true
+end
+
+local function run_snowbear()
+	if StateConfig["snowbear"] ~= true or not Remotes.IsBeesmas then
+		return false
+	end
+	local zone = find_field_part("Spider Field")
+	if not zone then
+		return false
+	end
+	local active_bear = nil
+	if type(Items.Snowbear) == "table" then
+		for m in Items.Snowbear do
+			if m and m.Parent then
+				active_bear = m
+				break
+			end
+		end
+	end
+	if not active_bear then
+		local toys = if workspace then workspace:FindFirstChild("Toys") else nil
+		local toy = if toys then toys:FindFirstChild("Snowbear") else nil
+		local platform = if toy then toy:FindFirstChild("Platform") else nil
+		if toy and platform and platform:IsA("BasePart") then
+			local ok_t, text, color, disabled = pcall(Remotes.Button, "Toys", true, Player, toy)
+			if ok_t and color ~= "Red" and disabled ~= true and (type(text) ~= "string" or not text:lower():find("cooldown", 1, true)) then
+				if Move(platform.Position + Vector3.new(0, 3, 0), "Snowbear") then
+					task.wait(0.25)
+					pcall(Remotes.Button, "Toys", false, Player, toy)
+					task.wait(0.8)
+					return true
+				end
+			end
+		end
+		return false
+	end
+
+	if State.Console then
+		State.Console.Status(true, "Fighting Snowbear")
+	end
+	if not Move(zone.Position + Vector3.new(0, 3, 0), "Spider Field (Snowbear)") then
+		return false
+	end
+	maybe_use_combat_buffs("Snowbear")
+	local root = active_bear:FindFirstChild("HumanoidRootPart") or active_bear:FindFirstChildWhichIsA("BasePart")
+	local center = if root and root:IsA("BasePart") then root.Position else zone.Position
+	WalkTo(State.Humanoid, State.Root, center + Vector3.new(16, 0, 0), 4)
+	task.wait(0.35)
+	return true
+end
+
+local PARTY_BUCKETS = {
+	{ Name = "Party Cogmower", Key = "PartyCog" },
+	{ Name = "Party Cogturret", Key = "PartyCogTurret" },
+	{ Name = "Party Mechsquito", Key = "PartyMech" },
+	{ Name = "Party Mega Mechsquito", Key = "PartyMegaMech" },
+}
+
+local function run_robo_party()
+	if StateConfig["roboparty"] ~= true and StateConfig["roboparty_spawn"] ~= true then
+		return false
+	end
+	if not Remotes.IsBeesmas then
+		return false
+	end
+
+	if StateConfig["roboparty_spawn"] == true then
+		local toys = if workspace then workspace:FindFirstChild("Toys") else nil
+		local cake = if toys then toys:FindFirstChild("Robo Party Cake") else nil
+		local platform = if cake then cake:FindFirstChild("Platform") else nil
+		if cake and platform and platform:IsA("BasePart") then
+			local ok_t, text, color, disabled = pcall(Remotes.Button, "Toys", true, Player, cake)
+			if ok_t and color ~= "Red" and disabled ~= true and (type(text) ~= "string" or not text:lower():find("cooldown", 1, true)) then
+				if Move(platform.Position + Vector3.new(0, 3, 0), "Robo Party Cake") then
+					task.wait(0.25)
+					pcall(Remotes.Button, "Toys", false, Player, cake)
+					task.wait(0.8)
+					return true
+				end
+			end
+		end
+	end
+
+	if StateConfig["roboparty"] ~= true then
+		return false
+	end
+	local bl = StateConfig["roboparty_mobs_bl"]
+	for _, spec in PARTY_BUCKETS do
+		if type(bl) == "table" and bl[spec.Name] == true then
+			continue
+		end
+		local bucket = (Items)[spec.Key]
+		if type(bucket) == "table" then
+			for _, ent in bucket do
+				local pos = if type(ent) == "table" and ent.Model and ent.Model.PrimaryPart
+					then ent.Model.PrimaryPart.Position
+					elseif type(ent) == "table" and ent.Position then ent.Position
+					else nil
+				if pos then
+					if State.Console then
+						State.Console.Status(true, `Robo Party: {spec.Name}`)
+					end
+					Move(pos + Vector3.new(0, 3, 0), spec.Name)
+					maybe_use_combat_buffs("Robo Party")
+					task.wait(0.4)
+					return true
+				end
+			end
+		end
+	end
+	return false
 end
 
 local function run_bug_run()
@@ -25658,6 +26190,12 @@ Manager.Add("combat", function()
 	if run_mondo_chick() then
 		return true
 	end
+	if run_snowbear() then
+		return true
+	end
+	if run_robo_party() then
+		return true
+	end
 	if run_tunnel_bear() then
 		return true
 	end
@@ -25692,6 +26230,181 @@ end
 return {
 	BugRunList = BUG_RUN_LIST,
 	AnyCombatEnabled = any_combat_enabled,
+}
+end
+
+__ATLAS_MODS["@s/tasks/main/19.windy"] = function()
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
+
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Field = __ATLAS_REQUIRE("@s/movement/field")
+local Move = __ATLAS_REQUIRE("@s/movement").Move
+local WalkTo = __ATLAS_REQUIRE("@s/movement/walk").WalkTo
+
+local daily_kills = 0
+local daily_day = nil
+local consecutive_defeats = 0
+
+local function sync_day()
+	local d = os.date("!*t")
+	local tag = `{d.year}-{d.yday}`
+	if daily_day ~= tag then
+		daily_day = tag
+		daily_kills = 0
+	end
+end
+
+local function parse_windy_level(name)
+	local m = string.match(name, "%d+")
+	return if m then (tonumber(m) or 1) else 1
+end
+
+local function should_fight_windy(level)
+	if StateConfig["windy"] ~= true then
+		return false
+	end
+	sync_day()
+	local max_kills = if type(StateConfig["windy_max_kills"]) == "number" then StateConfig["windy_max_kills"] else 5
+	if daily_kills >= max_kills then
+		return false
+	end
+	if StateConfig["windy_degrade"] == true and consecutive_defeats >= 3 then
+		return false
+	end
+	local min_lvl = if type(StateConfig["windy_min"]) == "number" then StateConfig["windy_min"] else 1
+	local max_lvl = if type(StateConfig["windy_max"]) == "number" then StateConfig["windy_max"] else 25
+	return level >= min_lvl and level <= max_lvl
+end
+
+local function find_active_windy()
+	for model in Items.WindyMob do
+		if model and model.Parent then
+			local root = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChildWhichIsA("BasePart")
+			if root and root:IsA("BasePart") then
+				local lvl = parse_windy_level(model.Name)
+				return model, root.Position, lvl, Field.Find(root.Position)
+			end
+		end
+	end
+
+	local npcs = if workspace then workspace:FindFirstChild("NPCBees") else nil
+	if npcs then
+		for _, child in npcs:GetChildren() do
+			if string.find(child.Name, "Windy", 1, true) then
+				local pos = if child:IsA("BasePart")
+					then child.Position
+					elseif child:IsA("Model") and child.PrimaryPart then child.PrimaryPart.Position
+					else nil
+				if pos then
+					return child, pos, parse_windy_level(child.Name), Field.Find(pos)
+				end
+			end
+		end
+	end
+	return nil, nil, 0, nil
+end
+
+local function maybe_donate_cloud_vials()
+	if StateConfig["vials_donate"] ~= true or StateConfig["toys_enabled"] ~= true then
+		return false
+	end
+	local ok, cache = pcall(Remotes.Cache)
+	if not ok or type(cache) ~= "table" or type(cache.Eggs) ~= "table" then
+		return false
+	end
+	local vials = cache.Eggs["CloudVial"] or 0
+	local min_vials = if type(StateConfig["vials_min"]) == "number" then StateConfig["vials_min"] else 5
+	if vials < min_vials then
+		return false
+	end
+
+	local last = if type(Remotes.StatTools) == "table" and type(Remotes.StatTools.GetLastCooldownTime) == "function"
+		then Remotes.StatTools.GetLastCooldownTime(cache, "WindShrine")
+		else nil
+	local now = if workspace and type(workspace.GetServerTimeNow) == "function"
+		then workspace:GetServerTimeNow()
+		else os.time()
+	if type(last) == "number" and (now - last) < 3600 then
+		return false
+	end
+
+	local npcs = if workspace then workspace:FindFirstChild("NPCs") else nil
+	local shrine = if npcs then npcs:FindFirstChild("Wind Shrine") else nil
+	local platform = if shrine then shrine:FindFirstChild("Platform") else nil
+	if not platform or not platform:IsA("BasePart") then
+		return false
+	end
+
+	if State.Console then
+		State.Console.Status(true, `Donating {vials} Cloud Vial(s) to Wind Shrine`)
+	end
+	if not Move(platform.Position + Vector3.new(0, 3, 0), "Wind Shrine") then
+		return false
+	end
+	pcall(Remotes.Event.WindShrineDonation, "CloudVial", math.min(vials, 10))
+	pcall(Remotes.Event.WindShrineTrigger)
+	task.wait(0.8)
+	return true
+end
+
+Manager.Add("windy", function()
+	if StateConfig["windy"] ~= true and StateConfig["vials_donate"] ~= true then
+		Manager.EnabledTasks.windy = nil
+		return true
+	end
+
+	if maybe_donate_cloud_vials() then
+		return true
+	end
+
+	local model, pos, lvl, field_name = find_active_windy()
+	if not model or not pos or not should_fight_windy(lvl) then
+		return true
+	end
+
+	if State.Console then
+		State.Console.Status(true, `Fighting Windy Bee (Lvl {lvl}{if field_name then ` — {field_name}` else ""})`)
+	end
+	if not Move(pos + Vector3.new(0, 3, 0), field_name or "Windy Bee") then
+		return false
+	end
+
+	local deadline = os.clock() + 60
+	local angle = 0
+	while os.clock() < deadline and State.Active and not Context.Cancelled do
+		if not model.Parent then
+			sync_day()
+			daily_kills += 1
+			consecutive_defeats += 1
+			task.wait(1.0)
+			return true
+		end
+		local root = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChildWhichIsA("BasePart")
+		local center = if root and root:IsA("BasePart") then root.Position else pos
+		angle += 0.9
+		local target = center + Vector3.new(math.cos(angle) * 16, 0, math.sin(angle) * 16)
+		WalkTo(State.Humanoid, State.Root, target, 4)
+		task.wait(0.25)
+	end
+	return true
+end)
+
+if StateConfig["windy"] == true or StateConfig["vials_donate"] == true then
+	Manager.EnabledTasks.windy = true
+end
+
+return {
+	ShouldFightWindy = should_fight_windy,
+	ParseWindyLevel = parse_windy_level,
+	MaybeDonateCloudVials = maybe_donate_cloud_vials,
+	ResetCounters = function()
+		daily_kills = 0
+		consecutive_defeats = 0
+	end,
 }
 end
 
@@ -26278,6 +26991,147 @@ return {
 	PickFarmQuest = pick_farm_quest,
 	IsBeeRJAllowed = is_bee_rj_allowed,
 	GetBearRank = get_bear_rank,
+}
+end
+
+__ATLAS_MODS["@s/tasks/main/21.ant"] = function()
+local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
+
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local Services = __ATLAS_REQUIRE("@s/services")
+local Player = Services.LocalPlayer
+local Move = __ATLAS_REQUIRE("@s/movement").Move
+local WalkTo = __ATLAS_REQUIRE("@s/movement/walk").WalkTo
+local Quests = __ATLAS_REQUIRE("@s/features/quests")
+
+local ANT_ARENA_CENTER = Vector3.new(96, 33, 495)
+local last_stinger = 0
+local last_starsaw = 0
+
+local function wants_ant_challenge()
+	if StateConfig["ant"] == true then
+		return true
+	end
+	if StateConfig["quest_enabled"] == true and StateConfig["quest_ants"] == true then
+		for _, q in Quests.State.Priority do
+			if q.Type == "Ant" then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function has_ant_pass(cache)
+	return type(cache) == "table" and type(cache.Eggs) == "table" and (cache.Eggs["AntPass"] or 0) > 0
+end
+
+local function maybe_use_ant_combat_buffs()
+	local now = os.clock()
+	if StateConfig["stingers"] == true and (now - last_stinger) >= 28 then
+		local wl = StateConfig["stingers_wl"]
+		if type(wl) ~= "table" or not next(wl) or wl["Ant Challenge"] == true then
+			if not Remotes.GetBuffInfo("Stinger") then
+				last_stinger = now
+				pcall(Remotes.Event.PlayerActivesCommand, { Name = "Stinger" })
+			end
+		end
+	end
+	if StateConfig["starsaw"] == true and (now - last_starsaw) >= 28 then
+		local wl = StateConfig["starsaw_wl"]
+		if type(wl) ~= "table" or not next(wl) or wl["Ant Challenge"] == true then
+			if not Remotes.GetBuffInfo("Star Saw") then
+				last_starsaw = now
+				pcall(Remotes.Event.PlayerActivesCommand, { Name = "Stinger" })
+			end
+		end
+	end
+end
+
+local function try_buy_ant_pass()
+	if StateConfig["ant_buy_pass"] ~= true then
+		return false
+	end
+	local toys = if workspace then workspace:FindFirstChild("Toys") else nil
+	local dispenser = if toys then (toys:FindFirstChild("Ant Pass Dispenser") or toys:FindFirstChild("Free Ant Pass Dispenser")) else nil
+	local platform = if dispenser then dispenser:FindFirstChild("Platform") else nil
+	if platform and platform:IsA("BasePart") then
+		if Move(platform.Position + Vector3.new(0, 3, 0), "Buy Ant Pass") then
+			task.wait(0.25)
+			pcall(Remotes.Button, "Toys", false, Player, dispenser)
+			task.wait(0.5)
+			return true
+		end
+	end
+	local ok = pcall(Remotes.Event.ItemPackageEvent, "Purchase", { Category = "Eggs", Type = "AntPass", Amount = 1 })
+	return ok
+end
+
+Manager.Add("antchallenge", function()
+	if not wants_ant_challenge() then
+		Manager.EnabledTasks.antchallenge = nil
+		return true
+	end
+
+	local ok, cache = pcall(Remotes.Cache)
+	if not ok or type(cache) ~= "table" then
+		return true
+	end
+
+	if not has_ant_pass(cache) then
+		if not try_buy_ant_pass() then
+			return true
+		end
+	end
+
+	local toys = if workspace then workspace:FindFirstChild("Toys") else nil
+	local gate = if toys then toys:FindFirstChild("Ant Challenge") else nil
+	local platform = if gate then gate:FindFirstChild("Platform") else nil
+	if not gate or not platform or not platform:IsA("BasePart") then
+		return true
+	end
+
+	if State.Console then
+		State.Console.Status(true, "Starting Ant Challenge")
+	end
+	if not Move(platform.Position + Vector3.new(0, 3, 0), "Ant Challenge") then
+		return false
+	end
+	if Context.Cancelled or not State.Active then
+		return false
+	end
+
+	task.wait(0.25)
+	pcall(Remotes.Button, "Toys", false, Player, gate)
+	task.wait(1.0)
+
+	local deadline = os.clock() + 135
+	local angle = 0
+	while os.clock() < deadline and State.Active and not Context.Cancelled do
+		if not Remotes.GetBuffInfo("Ant Challenge") and os.clock() > (deadline - 125) then
+			break
+		end
+		maybe_use_ant_combat_buffs()
+		angle += 0.85
+		local target = ANT_ARENA_CENTER + Vector3.new(math.cos(angle) * 26, 0, math.sin(angle) * 14)
+		WalkTo(State.Humanoid, State.Root, target, 4)
+		task.wait(0.2)
+	end
+
+	return true
+end)
+
+if StateConfig["ant"] == true then
+	Manager.EnabledTasks.antchallenge = true
+end
+
+return {
+	WantsAntChallenge = wants_ant_challenge,
+	HasAntPass = has_ant_pass,
+	TryBuyAntPass = try_buy_ant_pass,
 }
 end
 
@@ -27518,8 +28372,11 @@ __ATLAS_REQUIRE("@s/tasks/main/13.sprouts")
 __ATLAS_REQUIRE("@s/tasks/main/14.puffshrooms")
 __ATLAS_REQUIRE("@s/tasks/main/15.passives")
 __ATLAS_REQUIRE("@s/tasks/main/16.guiding")
+__ATLAS_REQUIRE("@s/tasks/main/17.vicious")
 __ATLAS_REQUIRE("@s/tasks/main/18.combat")
+__ATLAS_REQUIRE("@s/tasks/main/19.windy")
 __ATLAS_REQUIRE("@s/tasks/main/20.quests")
+__ATLAS_REQUIRE("@s/tasks/main/21.ant")
 __ATLAS_REQUIRE("@s/tasks/main/22.planters")
 __ATLAS_REQUIRE("@s/tasks/main/25.toys")
 __ATLAS_REQUIRE("@s/tasks/main/27.badges")
@@ -28103,6 +28960,8 @@ local Manager = __ATLAS_REQUIRE("@s/core/manager")
 local EnabledTasks = Manager.EnabledTasks
 local State = __ATLAS_REQUIRE("@s/state")
 local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Amulets = __ATLAS_REQUIRE("@s/features/amulets")
+local RbcMobsToggle = __ATLAS_REQUIRE("@s/listeners/functions/rbc_mobs")
 
 local COMBAT_KEYS = {
 	"ladybug",
@@ -28116,6 +28975,9 @@ local COMBAT_KEYS = {
 	"crab",
 	"snail",
 	"mondo",
+	"snowbear",
+	"roboparty",
+	"roboparty_spawn",
 }
 
 local function sync_combat_task()
@@ -28127,10 +28989,35 @@ local function sync_combat_task()
 		end
 	end
 	Manager.Cancel("combat", any_on, State.Task1, "Cancelled", true)
+	pcall(RbcMobsToggle, StateConfig["hide_bees"] == true or StateConfig["roboparty"] == true or StateConfig["rbc_enabled"] == true)
 end
 
 for _, k in COMBAT_KEYS do
 	OnChange(k, sync_combat_task)
+end
+
+local function sync_windy_task()
+	local active = StateConfig["windy"] == true or StateConfig["vials_donate"] == true
+	Manager.Cancel("windy", active, State.Task1, "Cancelled", true)
+end
+
+OnChange("windy", sync_windy_task)
+OnChange("vials_donate", sync_windy_task)
+
+OnChange("ant", function(value)
+	Manager.Cancel("antchallenge", value == true, State.Task1, "Cancelled", true)
+end)
+
+for _, ak in { "amulet_kb", "amulet_snail", "amulet_ant" } do
+	OnChange(ak, function(value)
+		if value == true then
+			pcall(Amulets.StartListener)
+		end
+	end)
+end
+
+if StateConfig["amulet_kb"] == true or StateConfig["amulet_snail"] == true or StateConfig["amulet_ant"] == true then
+	pcall(Amulets.StartListener)
 end
 
 OnChange("avoid_mobs", function(value)
@@ -28984,6 +29871,18 @@ return function(library)
 	OnChange("planters_rewards_open", function()
 		Modals.PlantersRewards(library)
 	end)
+
+	OnChange("amulet_kb_open", function()
+		Modals.Amulet(library, "kb")
+	end)
+
+	OnChange("amulet_snail_open", function()
+		Modals.Amulet(library, "snail")
+	end)
+
+	OnChange("amulet_ant_open", function()
+		Modals.Amulet(library, "ant")
+	end)
 end
 end
 
@@ -29000,6 +29899,7 @@ return {
 	PriorityTokens = __ATLAS_REQUIRE("@s/ui_modals/priority_tokens"),
 	BearPriority = __ATLAS_REQUIRE("@s/ui_modals/bear_priority"),
 	PlantersRewards = __ATLAS_REQUIRE("@s/ui_modals/planters_rewards"),
+	Amulet = __ATLAS_REQUIRE("@s/ui_modals/amulet"),
 
 	Schemas = {
 		__ATLAS_REQUIRE("@s/ui_modals/schema/duped_tokens"),
@@ -29010,8 +29910,123 @@ return {
 		__ATLAS_REQUIRE("@s/ui_modals/schema/priority_tokens"),
 		__ATLAS_REQUIRE("@s/ui_modals/schema/bear_priority"),
 		__ATLAS_REQUIRE("@s/ui_modals/schema/planters_rewards"),
+		__ATLAS_REQUIRE("@s/ui_modals/schema/amulet"),
 	},
 }
+end
+
+__ATLAS_MODS["@s/ui_modals/amulet"] = function()
+local Types = __ATLAS_REQUIRE("@s/types")
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local Utils = __ATLAS_REQUIRE("@s/library/utils")
+local ShowIf = __ATLAS_REQUIRE("@s/library/show_if")
+local CreateModal = __ATLAS_REQUIRE("@s/library/elements/modal")
+local CreateFolder = __ATLAS_REQUIRE("@s/library/elements/folder")
+local CreateSlider = __ATLAS_REQUIRE("@s/library/elements/slider")
+local CreateSwitch = __ATLAS_REQUIRE("@s/library/elements/switch")
+local AmuletSchema = __ATLAS_REQUIRE("@s/ui_modals/schema/amulet")
+
+local TITLE_MAP = {
+	kb = "King Beetle Amulet Filter",
+	snail = "Shell Amulet Filter",
+	ant = "Ant Amulet Filter",
+	star = "Star Amulet Filter",
+	cog = "Cog Amulet Filter",
+}
+
+local modal_instance
+
+return function(library, kind)
+	if modal_instance then
+		modal_instance:Destroy()
+		modal_instance = nil
+		return
+	end
+
+	local title = TITLE_MAP[kind] or "Amulet Filter"
+	local modal = CreateModal(library.Screen, library.Main, title)
+	modal_instance = modal.Instance
+
+	local box = modal.Box
+	local search = box.TextBox
+	local switches = {}
+	local unsubscribes = {}
+
+	local min_id = `amulet_cfg_{kind}_min_stats`
+	local cur_min = Config.Values[min_id]
+	CreateSlider(box, "Minimum Matched Stats", min_id, 0, 5, if type(cur_min) == "number" then cur_min else 2, function(id, val)
+		Config.Set(id, val)
+	end)
+
+	local target_folder_title = if kind == "kb"
+		then "King Beetle Amulet"
+		elseif kind == "snail" then "Shell Amulet"
+		elseif kind == "ant" then "Ant Amulet"
+		elseif kind == "star" then "Star Amulet"
+		else "Cog Amulet"
+
+	local folder_def = nil
+	for _, f in AmuletSchema.Children do
+		if f.Title == target_folder_title then
+			folder_def = f
+			break
+		end
+	end
+
+	if folder_def and folder_def.Children then
+		local order = 1
+		for _, item in folder_def.Children do
+			if item.Kind == "dropdown" and item.Values then
+				order += 1
+				local sub = CreateFolder(nil, item.Title, box, nil, if order == 2 then { Enabled = true } else nil)
+				sub.Instance.BackgroundColor3 = Utils.ModalTabsBackColor
+				sub.Instance.LayoutOrder = order
+
+				local key = item.ID
+				local saved = Config.Values[key]
+				local updates = {}
+
+				for _, choice in item.Values do
+					local sw_id = `{key}_{choice}`
+					local enabled = type(saved) == "table" and saved[choice] == true
+					local sw = CreateSwitch(sub.Box, choice, sw_id, enabled, function(_id, value)
+						local cur = Config.Values[key]
+						local updated = if type(cur) == "table" then table.clone(cur) else {}
+						updated[choice] = if value then true else nil
+						Config.Set(key, updated)
+					end)
+					updates[choice] = Config.GetUpdateEvent(sw_id)
+					switches[sw] = string.lower(choice) .. " " .. string.lower(item.Title)
+				end
+
+				table.insert(
+					unsubscribes,
+					Config.Subscribe(key, function(value)
+						if type(value) == "table" then
+							for choice, update in updates do
+								update(value[choice] == true)
+							end
+						end
+					end)
+				)
+			end
+		end
+	end
+
+	search:GetPropertyChangedSignal("Text"):Connect(function()
+		local q = string.lower(search.Text)
+		for sw, label in switches do
+			ShowIf.SetVisible(sw, string.find(label, q, 1, true) ~= nil, false)
+		end
+	end)
+
+	modal.Instance.Destroying:Once(function()
+		modal_instance = nil
+		for _, unsub in unsubscribes do
+			unsub()
+		end
+	end)
+end
 end
 
 __ATLAS_MODS["@s/ui_modals/bear_priority"] = function()
@@ -29588,6 +30603,78 @@ return function(library)
 end
 end
 
+__ATLAS_MODS["@s/ui_modals/schema/amulet"] = function()
+local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
+
+local STAT_CHOICES = {
+	"Pollen",
+	"Blue Pollen",
+	"Red Pollen",
+	"White Pollen",
+	"Pollen From Bees",
+	"Critical Chance",
+	"Critical Power",
+	"Instant Conversion",
+	"Convert Rate",
+	"Bee Ability Rate",
+	"Bee Attack",
+	"Bamboo Field Pollen",
+	"Blue Flower Field Pollen",
+	"Cactus Field Pollen",
+	"Clover Field Pollen",
+	"Coconut Field Pollen",
+	"Dandelion Field Pollen",
+	"Mountain Top Field Pollen",
+	"Mushroom Field Pollen",
+	"Pepper Patch Pollen",
+	"Pine Tree Forest Pollen",
+	"Pineapple Patch Pollen",
+	"Pumpkin Patch Pollen",
+	"Rose Field Pollen",
+	"Spider Field Pollen",
+	"Strawberry Field Pollen",
+	"Stump Field Pollen",
+	"Sunflower Field Pollen",
+	"Goo",
+	"Goo Conversion",
+	"Movement Collection",
+}
+
+local STAR_PASSIVES = {
+	"Pop Star",
+	"Scorching Star",
+	"Gummy Star",
+	"Guiding Star",
+	"Star Saw",
+	"Star Shower",
+}
+
+local KINDS = {
+	{ Key = "kb", Title = "King Beetle Amulet" },
+	{ Key = "snail", Title = "Shell Amulet" },
+	{ Key = "ant", Title = "Ant Amulet" },
+	{ Key = "star", Title = "Star Amulet" },
+	{ Key = "cog", Title = "Cog Amulet" },
+}
+
+local folders = {}
+for _, k in KINDS do
+	local children = {
+		UI.Slider("Minimum Matched Stats", `amulet_cfg_{k.Key}_min_stats`, 0, 5, 2),
+		UI.Dropdown("Wanted Stats", `amulet_cfg_{k.Key}_stats`, STAT_CHOICES, {}, { Multiple = true }),
+	}
+	if k.Key == "star" then
+		table.insert(
+			children,
+			UI.Dropdown("Wanted Passives", `amulet_cfg_{k.Key}_passives`, STAR_PASSIVES, {}, { Multiple = true })
+		)
+	end
+	table.insert(folders, UI.Folder(k.Title, children))
+end
+
+return UI.Tab("Amulet Filters", "", folders)
+end
+
 __ATLAS_MODS["@s/ui_modals/schema/bear_priority"] = function()
 local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
 
@@ -29620,6 +30707,14 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.6.0 (Atlas Clean — Milestone B)",
+		Changes = {
+			"Combat 57/57 (100%): added unified Amulet Evaluator & Filter Modal (King Beetle, Shell, Ant — reusable for Star/Cog) calling ClientAcceptAmulet / ClientRejectAmulet",
+			"Added Vicious Bee Hunter (daily/gifted/ignore-daily/level bounds + night spike scan), Windy Bee Hunter (level bounds/degrade cap/max daily kills + Cloud Vial Wind Shrine donor)",
+			"Added Ant Challenge runner (auto Ant Pass buy, Ant Field kiting, Stingers/Star Saw whitelists), Wait/Farm Baby Love pre-boss helper, Mondo Chick loot sweep, Snowbear & Robo Party combat",
+		},
+	},
 	{
 		Version = "v1.5.0 (Atlas Clean — Milestone A)",
 		Changes = {
@@ -30695,7 +31790,6 @@ return UI.Tab("Combat", "rbxassetid://10734975692", {
 	}),
 
 	UI.Folder("Windy Bee", {
-		UI.Label("This is not done yet"),
 		UI.Switch("Auto Kill Windy Bee", "windy", false),
 		UI.Slider("Min Level", "windy_min", 1, 25, 1),
 		UI.Slider("Max Level", "windy_max", 1, 25, 25),

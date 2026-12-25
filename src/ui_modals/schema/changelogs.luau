@@ -1,5 +1,13 @@
 return {
 	{
+		Version = "v1.6.0 (Atlas Clean — Milestone B)",
+		Changes = {
+			"Combat 57/57 (100%): added unified Amulet Evaluator & Filter Modal (King Beetle, Shell, Ant — reusable for Star/Cog) calling ClientAcceptAmulet / ClientRejectAmulet",
+			"Added Vicious Bee Hunter (daily/gifted/ignore-daily/level bounds + night spike scan), Windy Bee Hunter (level bounds/degrade cap/max daily kills + Cloud Vial Wind Shrine donor)",
+			"Added Ant Challenge runner (auto Ant Pass buy, Ant Field kiting, Stingers/Star Saw whitelists), Wait/Farm Baby Love pre-boss helper, Mondo Chick loot sweep, Snowbear & Robo Party combat",
+		},
+	},
+	{
 		Version = "v1.5.0 (Atlas Clean — Milestone A)",
 		Changes = {
 			"Re-connected 5 tree-shaken BSS listener hooks (duped, marks, rbc_mobs, alerts, passives) — Settings 37/37 (100%): Hide Duped Tokens, Hide Marks, Hide Bees",

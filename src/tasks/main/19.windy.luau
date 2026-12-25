@@ -1,0 +1,172 @@
+const Manager = require("@s/core/manager")
+const State = require("@s/state")
+const Context = State.Context
+const StateConfig = require("@s/core/config").Values
+
+const Remotes = require("@s/remotes")
+const Items = require("@s/listeners/state").Items
+const Field = require("@s/movement/field")
+const Move = require("@s/movement").Move
+const WalkTo = require("@s/movement/walk").WalkTo
+
+local daily_kills = 0
+local daily_day: string? = nil
+local consecutive_defeats = 0
+
+const function sync_day()
+	const d = os.date("!*t") :: { year: number, yday: number }
+	const tag = `{d.year}-{d.yday}`
+	if daily_day ~= tag then
+		daily_day = tag
+		daily_kills = 0
+	end
+end
+
+const function parse_windy_level(name: string): number
+	const m = string.match(name, "%d+")
+	return if m then (tonumber(m) or 1) else 1
+end
+
+const function should_fight_windy(level: number): boolean
+	if StateConfig["windy"] ~= true then
+		return false
+	end
+	sync_day()
+	const max_kills = if type(StateConfig["windy_max_kills"]) == "number" then StateConfig["windy_max_kills"] else 5
+	if daily_kills >= max_kills then
+		return false
+	end
+	if StateConfig["windy_degrade"] == true and consecutive_defeats >= 3 then
+		return false
+	end
+	const min_lvl = if type(StateConfig["windy_min"]) == "number" then StateConfig["windy_min"] else 1
+	const max_lvl = if type(StateConfig["windy_max"]) == "number" then StateConfig["windy_max"] else 25
+	return level >= min_lvl and level <= max_lvl
+end
+
+const function find_active_windy(): (Instance?, Vector3?, number, string?)
+	for model in Items.WindyMob do
+		if model and model.Parent then
+			const root = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChildWhichIsA("BasePart")
+			if root and root:IsA("BasePart") then
+				const lvl = parse_windy_level(model.Name)
+				return model, root.Position, lvl, Field.Find(root.Position)
+			end
+		end
+	end
+
+	const npcs = if workspace then workspace:FindFirstChild("NPCBees") else nil
+	if npcs then
+		for _, child in npcs:GetChildren() do
+			if string.find(child.Name, "Windy", 1, true) then
+				const pos = if child:IsA("BasePart")
+					then child.Position
+					elseif child:IsA("Model") and child.PrimaryPart then child.PrimaryPart.Position
+					else nil
+				if pos then
+					return child, pos, parse_windy_level(child.Name), Field.Find(pos)
+				end
+			end
+		end
+	end
+	return nil, nil, 0, nil
+end
+
+const function maybe_donate_cloud_vials(): boolean
+	if StateConfig["vials_donate"] ~= true or StateConfig["toys_enabled"] ~= true then
+		return false
+	end
+	const ok, cache = pcall(Remotes.Cache)
+	if not ok or type(cache) ~= "table" or type(cache.Eggs) ~= "table" then
+		return false
+	end
+	const vials = cache.Eggs["CloudVial"] or 0
+	const min_vials = if type(StateConfig["vials_min"]) == "number" then StateConfig["vials_min"] else 5
+	if vials < min_vials then
+		return false
+	end
+
+	const last = if type(Remotes.StatTools) == "table" and type(Remotes.StatTools.GetLastCooldownTime) == "function"
+		then Remotes.StatTools.GetLastCooldownTime(cache, "WindShrine")
+		else nil
+	const now = if workspace and type(workspace.GetServerTimeNow) == "function"
+		then workspace:GetServerTimeNow()
+		else os.time()
+	if type(last) == "number" and (now - last) < 3600 then
+		return false
+	end
+
+	const npcs = if workspace then workspace:FindFirstChild("NPCs") else nil
+	const shrine = if npcs then npcs:FindFirstChild("Wind Shrine") else nil
+	const platform = if shrine then shrine:FindFirstChild("Platform") else nil
+	if not platform or not platform:IsA("BasePart") then
+		return false
+	end
+
+	if State.Console then
+		State.Console.Status(true, `Donating {vials} Cloud Vial(s) to Wind Shrine`)
+	end
+	if not Move(platform.Position + Vector3.new(0, 3, 0), "Wind Shrine") then
+		return false
+	end
+	pcall(Remotes.Event.WindShrineDonation, "CloudVial", math.min(vials, 10))
+	pcall(Remotes.Event.WindShrineTrigger)
+	task.wait(0.8)
+	return true
+end
+
+Manager.Add("windy", function()
+	if StateConfig["windy"] ~= true and StateConfig["vials_donate"] ~= true then
+		Manager.EnabledTasks.windy = nil
+		return true
+	end
+
+	if maybe_donate_cloud_vials() then
+		return true
+	end
+
+	const model, pos, lvl, field_name = find_active_windy()
+	if not model or not pos or not should_fight_windy(lvl) then
+		return true
+	end
+
+	if State.Console then
+		State.Console.Status(true, `Fighting Windy Bee (Lvl {lvl}{if field_name then ` — {field_name}` else ""})`)
+	end
+	if not Move(pos + Vector3.new(0, 3, 0), field_name or "Windy Bee") then
+		return false
+	end
+
+	const deadline = os.clock() + 60
+	local angle = 0
+	while os.clock() < deadline and State.Active and not Context.Cancelled do
+		if not model.Parent then
+			sync_day()
+			daily_kills += 1
+			consecutive_defeats += 1
+			task.wait(1.0)
+			return true
+		end
+		const root = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChildWhichIsA("BasePart")
+		const center = if root and root:IsA("BasePart") then root.Position else pos
+		angle += 0.9
+		const target = center + Vector3.new(math.cos(angle) * 16, 0, math.sin(angle) * 16)
+		WalkTo(State.Humanoid, State.Root, target, 4)
+		task.wait(0.25)
+	end
+	return true
+end)
+
+if StateConfig["windy"] == true or StateConfig["vials_donate"] == true then
+	Manager.EnabledTasks.windy = true
+end
+
+return {
+	ShouldFightWindy = should_fight_windy,
+	ParseWindyLevel = parse_windy_level,
+	MaybeDonateCloudVials = maybe_donate_cloud_vials,
+	ResetCounters = function()
+		daily_kills = 0
+		consecutive_defeats = 0
+	end,
+}

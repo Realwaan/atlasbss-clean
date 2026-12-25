@@ -146,4 +146,16 @@ return function(library: Types.UI)
 	OnChange("planters_rewards_open", function()
 		Modals.PlantersRewards(library)
 	end)
+
+	OnChange("amulet_kb_open", function()
+		Modals.Amulet(library, "kb")
+	end)
+
+	OnChange("amulet_snail_open", function()
+		Modals.Amulet(library, "snail")
+	end)
+
+	OnChange("amulet_ant_open", function()
+		Modals.Amulet(library, "ant")
+	end)
 end

@@ -10,6 +10,7 @@ return {
 	PriorityTokens = require("@s/ui_modals/priority_tokens"),
 	BearPriority = require("@s/ui_modals/bear_priority"),
 	PlantersRewards = require("@s/ui_modals/planters_rewards"),
+	Amulet = require("@s/ui_modals/amulet"),
 
 	Schemas = {
 		require("@s/ui_modals/schema/duped_tokens"),
@@ -20,5 +21,6 @@ return {
 		require("@s/ui_modals/schema/priority_tokens"),
 		require("@s/ui_modals/schema/bear_priority"),
 		require("@s/ui_modals/schema/planters_rewards"),
+		require("@s/ui_modals/schema/amulet"),
 	},
 }

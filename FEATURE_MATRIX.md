@@ -9,17 +9,17 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Home | 6 | 6 | 0 | 6 | 0 |
 | Farming | 91 | 91 | 0 | 90 | 1 |
-| Combat | 57 | 27 | 30 | 57 | 0 |
+| Combat | 57 | 57 | 0 | 57 | 0 |
 | Quests | 48 | 48 | 0 | 48 | 0 |
 | Planters | 129 | 129 | 0 | 129 | 0 |
 | Toys | 99 | 41 | 58 | 97 | 2 |
-| RBC | 52 | 0 | 52 | 52 | 0 |
+| RBC | 52 | 1 | 51 | 52 | 0 |
 | Webhook | 22 | 20 | 2 | 22 | 0 |
 | Settings | 37 | 37 | 0 | 37 | 0 |
 | Config | 15 | 15 | 0 | 15 | 0 |
-| **Production** | **556** | **414** | **142** | **553** | **3** |
+| **Production** | **556** | **445** | **111** | **553** | **3** |
 
-**74.5%** of named production controls have matching references. The table excludes 117 modal settings and 2 gear buttons listed separately below.
+**80.0%** of named production controls have matching references. The table excludes 128 modal settings and 2 gear buttons listed separately below.
 
 - **Input** checks the switch, slider, text or color input callback. **Selection** exercises a dropdown option.
 - **Dispatch** runs a test callback for the button. **Update** refreshes a label with a test string.
@@ -138,21 +138,21 @@ A code reference may be partial. A missing match needs review for indirect or ab
 
 | Control | ID | Kind | Offline check | Code reference |
 | --- | --- | --- | --- | --- |
-| Auto Ant Amulet | `amulet_ant` | switch | Input | No match |
-| Auto Keep Old | `amulet_ant_old` | switch | Input | No match |
-| Configure Amulet | `amulet_ant_open` | button | Dispatch | No match |
-| Auto King Beetle Amulet | `amulet_kb` | switch | Input | No match |
-| Auto Keep Old | `amulet_kb_old` | switch | Input | No match |
-| Configure Amulet | `amulet_kb_open` | button | Dispatch | No match |
-| Auto Shell Amulet | `amulet_snail` | switch | Input | No match |
-| Auto Keep Old | `amulet_snail_old` | switch | Input | No match |
-| Configure Amulet | `amulet_snail_open` | button | Dispatch | No match |
-| Auto Ant Challenge | `ant` | switch | Input | No match |
-| Auto Buy Ant Pass | `ant_buy_pass` | switch | Input | No match |
+| Auto Ant Amulet | `amulet_ant` | switch | Input | Found |
+| Auto Keep Old | `amulet_ant_old` | switch | Input | Found |
+| Configure Amulet | `amulet_ant_open` | button | Dispatch | Found |
+| Auto King Beetle Amulet | `amulet_kb` | switch | Input | Found |
+| Auto Keep Old | `amulet_kb_old` | switch | Input | Found |
+| Configure Amulet | `amulet_kb_open` | button | Dispatch | Found |
+| Auto Shell Amulet | `amulet_snail` | switch | Input | Found |
+| Auto Keep Old | `amulet_snail_old` | switch | Input | Found |
+| Configure Amulet | `amulet_snail_open` | button | Dispatch | Found |
+| Auto Ant Challenge | `ant` | switch | Input | Found |
+| Auto Buy Ant Pass | `ant_buy_pass` | switch | Input | Found |
 | Auto Kill Aphid | `aphid` | switch | Input | Found |
 | Auto Avoid Mobs | `avoid_mobs` | switch | Input | Found |
-| Wait For Baby Love | `baby_love` | switch | Input | No match |
-| Farm Baby Love | `baby_love_farm` | switch | Input | No match |
+| Wait For Baby Love | `baby_love` | switch | Input | Found |
+| Farm Baby Love | `baby_love_farm` | switch | Input | Found |
 | Auto Kill Rhino Beetle | `beetle` | switch | Input | Found |
 | Commando Chick: ? | `boss_commando` | label | Update | Found |
 | Coconut Crab: ? | `boss_crab` | label | Update | Found |
@@ -165,36 +165,36 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Auto Kill Ladybug | `ladybug` | switch | Input | Found |
 | Auto Kill Mantis | `mantis` | switch | Input | Found |
 | Auto Kill Mondo Chick | `mondo` | switch | Input | Found |
-| Collect Mondo Chick Loot | `mondo_loot` | switch | Input | No match |
+| Collect Mondo Chick Loot | `mondo_loot` | switch | Input | Found |
 | Prepare To Kill Mondo Chick | `mondo_prep` | switch | Input | Found |
 | Time Before Spawning (seconds) | `mondo_prep_time` | slider | Input | Found |
 | Time To Kill Mondo Chick At (minutes) | `mondo_time` | slider | Input | Found |
-| Auto Robo Party | `roboparty` | switch | Input | No match |
-| Mobs To Kill | `roboparty_mobs_bl` | dropdown | Selection | No match |
-| Auto Spawn Robo Party | `roboparty_spawn` | switch | Input | No match |
+| Auto Robo Party | `roboparty` | switch | Input | Found |
+| Mobs To Kill | `roboparty_mobs_bl` | dropdown | Selection | Found |
+| Auto Spawn Robo Party | `roboparty_spawn` | switch | Input | Found |
 | Auto Kill Scorpion | `scorpion` | switch | Input | Found |
 | Train Stump Snail | `snail` | switch | Input | Found |
-| Auto Snowbear | `snowbear` | switch | Input | No match |
+| Auto Snowbear | `snowbear` | switch | Input | Found |
 | Auto Kill Spider | `spider` | switch | Input | Found |
 | Auto Star Saw | `starsaw` | switch | Input | Found |
 | Star Saw Whitelist | `starsaw_wl` | dropdown | Selection | Found |
 | Auto Stingers | `stingers` | switch | Input | Found |
 | Stingers Whitelist | `stingers_wl` | dropdown | Selection | Found |
 | Auto Kill Tunnel Bear | `tunnel_bear` | switch | Input | Found |
-| Auto Donate Cloud Vials | `vials_donate` | switch | Input | No match |
-| Min Amount To Donate | `vials_min` | slider | Input | No match |
+| Auto Donate Cloud Vials | `vials_donate` | switch | Input | Found |
+| Min Amount To Donate | `vials_min` | slider | Input | Found |
 | Auto Kill Vicious Bee | `vicious` | switch | Input | Found |
-| Daily Reward Only | `vicious_daily` | switch | Input | No match |
-| Gifted Vicious Only | `vicious_gifted` | switch | Input | No match |
-| Ignore Daily If Gifted | `vicious_ignore` | switch | Input | No match |
-| Max Level | `vicious_max` | slider | Input | No match |
-| Min Level | `vicious_min` | slider | Input | No match |
+| Daily Reward Only | `vicious_daily` | switch | Input | Found |
+| Gifted Vicious Only | `vicious_gifted` | switch | Input | Found |
+| Ignore Daily If Gifted | `vicious_ignore` | switch | Input | Found |
+| Max Level | `vicious_max` | slider | Input | Found |
+| Min Level | `vicious_min` | slider | Input | Found |
 | Auto Kill Werewolf | `werewolf` | switch | Input | Found |
-| Auto Kill Windy Bee | `windy` | switch | Input | No match |
-| Stop Farming Degraded Loot | `windy_degrade` | switch | Input | No match |
-| Max Level | `windy_max` | slider | Input | No match |
-| Max Daily Kills | `windy_max_kills` | slider | Input | No match |
-| Min Level | `windy_min` | slider | Input | No match |
+| Auto Kill Windy Bee | `windy` | switch | Input | Found |
+| Stop Farming Degraded Loot | `windy_degrade` | switch | Input | Found |
+| Max Level | `windy_max` | slider | Input | Found |
+| Max Daily Kills | `windy_max_kills` | slider | Input | Found |
+| Min Level | `windy_min` | slider | Input | Found |
 
 ## Quests
 
@@ -510,7 +510,7 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Buy Cog Upgrades | `rbc_cog_upgrades` | switch | Input | No match |
 | Disable RBC When Reached Round | `rbc_disable_at_round` | switch | Input | No match |
 | Minimum Round | `rbc_disable_at_round_min` | slider | Input | No match |
-| Auto RBC | `rbc_enabled` | switch | Input | No match |
+| Auto RBC | `rbc_enabled` | switch | Input | Found |
 | Kill Gold Cogmowers | `rbc_gold_cog` | switch | Input | No match |
 | Maximum Round (Gold Cog) | `rbc_gold_cog_max` | slider | Input | No match |
 | Goo Method | `rbc_goo_method` | dropdown | Selection | No match |
@@ -637,6 +637,17 @@ A code reference may be partial. A missing match needs review for indirect or ab
 
 | Control | ID | Kind | Offline check | Code reference |
 | --- | --- | --- | --- | --- |
+| Minimum Matched Stats | `amulet_cfg_ant_min_stats` | slider | Input | Outside scan |
+| Wanted Stats | `amulet_cfg_ant_stats` | dropdown | State only | Outside scan |
+| Minimum Matched Stats | `amulet_cfg_cog_min_stats` | slider | Input | Outside scan |
+| Wanted Stats | `amulet_cfg_cog_stats` | dropdown | State only | Outside scan |
+| Minimum Matched Stats | `amulet_cfg_kb_min_stats` | slider | Input | Outside scan |
+| Wanted Stats | `amulet_cfg_kb_stats` | dropdown | State only | Outside scan |
+| Minimum Matched Stats | `amulet_cfg_snail_min_stats` | slider | Input | Outside scan |
+| Wanted Stats | `amulet_cfg_snail_stats` | dropdown | State only | Outside scan |
+| Minimum Matched Stats | `amulet_cfg_star_min_stats` | slider | Input | Outside scan |
+| Wanted Passives | `amulet_cfg_star_passives` | dropdown | State only | Outside scan |
+| Wanted Stats | `amulet_cfg_star_stats` | dropdown | State only | Outside scan |
 | Discard Stickers | `discard_stickers` | dropdown | State only | Outside scan |
 | Allowed Duped Tokens | `duped_tokens_wl` | dropdown | State only | Outside scan |
 | Blue Extract | `materials_blueextract` | switch | Input | Outside scan |

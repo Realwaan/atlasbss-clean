@@ -183,16 +183,16 @@ def run_luau_tests(args, root: str, luau_bin: str) -> int:
     for folder, modules in {
         "library/elements": ("switch", "slider", "textbox", "label", "button", "dropdown", "colorpicker", "tab"),
         "library": ("features/confirm", "show_if", "render_schema", "features/search/init", "features/search/prefabs"),
-        "ui_modals/schema": ("smiley", "duped_tokens", "materials", "memory_match", "stickers", "priority_tokens", "bear_priority", "planters_rewards"),
+        "ui_modals/schema": ("smiley", "duped_tokens", "materials", "memory_match", "stickers", "priority_tokens", "bear_priority", "planters_rewards", "amulet"),
         "utils/constants": ("duped_tokens", "smiley", "priority_tokens"),
         "movement/pathfinding": ("search", "nearest"),
-        "features": ("materials",),
+        "features": ("materials", "amulets"),
     }.items():
         for module in modules:
             key = f"{folder}/{module}"
             pre_files[key] = (Path(src_dir) / (key + ".luau")).read_text(encoding="utf-8")
     for key in ("utils/autoload", "integrations/websocket", "ui_config_actions/8.webhook", "ui_config_actions/5.planters",
-                "tasks/main/13.sprouts", "tasks/main/14.puffshrooms", "tasks/main/27.badges",
+                "tasks/main/13.sprouts", "tasks/main/14.puffshrooms", "tasks/main/17.vicious", "tasks/main/19.windy", "tasks/main/21.ant", "tasks/main/27.badges",
                 "core/listeners", "ui_config_actions/9.settings", "movement/field", "movement/tween", "tasks/tabs/2.farming",
                 "listeners/events/clouds", "listeners/events/flowers", "listeners/events/sprouts"):
         pre_files[key] = (Path(src_dir) / (key + ".luau")).read_text(encoding="utf-8")
@@ -440,6 +440,14 @@ local MODS = {
         MasterRoomShop = Vector3.new(-487, 70, 1),
     },
     ["@s/features/equipment"] = { Equip = function() return true end },
+    ["@s/listeners/state"] = {
+        Items = {
+            Sprout = {}, Field = {}, Snowbear = {}, WindyMob = {},
+            PartyCog = {}, PartyCogTurret = {}, PartyMech = {}, PartyMegaMech = {},
+            GoldCog = {}, Cog = {}, CogTurret = {}, Mech = {}, MegaMech = {},
+        },
+        List = {},
+    },
     ["@s/listeners/functions/duped"] = function() end,
     ["@s/listeners/functions/marks"] = function() end,
     ["@s/listeners/functions/rbc_mobs"] = function() end,

@@ -213,7 +213,7 @@ local function audit_ui()
 	load("utils/constants/priority_tokens")
 	load("features/materials")
 	local modals = {}
-	for _, name in {"smiley", "duped_tokens", "materials", "memory_match", "stickers", "priority_tokens", "bear_priority", "planters_rewards"} do
+	for _, name in {"smiley", "duped_tokens", "materials", "memory_match", "stickers", "priority_tokens", "bear_priority", "planters_rewards", "amulet"} do
 		table.insert(modals, load("ui_modals/schema/" .. name))
 	end
 	cfg.GenerateDefaults(modals)
