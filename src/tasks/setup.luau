@@ -3,12 +3,14 @@
 -- tabs
 require("@s/tasks/tabs/1.home")
 require("@s/tasks/tabs/2.farming")
+require("@s/tasks/tabs/3.combat")
 require("@s/tasks/tabs/10.config")
 
 -- main
 require("@s/tasks/main/2.menus")
 require("@s/tasks/main/13.sprouts")
 require("@s/tasks/main/15.passives")
+require("@s/tasks/main/25.toys")
 require("@s/tasks/main/30.follow")
 require("@s/tasks/main/39.setfield")
 

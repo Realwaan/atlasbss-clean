@@ -45,11 +45,11 @@ return UI.Tab("Combat", "rbxassetid://10734975692", {
 	}, { Enabled = true }),
 
 	UI.Folder("Boss Timers", {
-		UI.Label("Commando Chick: 0?"),
-		UI.Label("Coconut Crab: 0?"),
-		UI.Label("Tunnel Bear: 0?"),
-		UI.Label("King Beetle: 0?"),
-		UI.Label("Stump Snail: 0?"),
+		UI.Label("Commando Chick: ?", "boss_commando"),
+		UI.Label("Coconut Crab: ?", "boss_crab"),
+		UI.Label("Tunnel Bear: ?", "boss_tunnel"),
+		UI.Label("King Beetle: ?", "boss_kingbeetle"),
+		UI.Label("Stump Snail: ?", "boss_snail"),
 	}, { Right = true, Enabled_D = true }),
 
 	UI.Folder("Bosses", {

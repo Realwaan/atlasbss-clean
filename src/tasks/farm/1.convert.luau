@@ -23,6 +23,9 @@ local lastfull: number?
 const function get_bag_percentage(): number
 	const pollen = Player.CoreStats.Pollen.Value
 	const capacity = Player.CoreStats.Capacity.Value
+	if capacity <= 0 then
+		return 0
+	end
 	const percentage = pollen / capacity * 100
 
 	if StateConfig.convert_wait then
@@ -39,8 +42,13 @@ const function get_bag_percentage(): number
 end
 
 const function reset()
-	State.Humanoid.Health = 0
-	Player.CharacterAdded:Wait()
+	if State.Humanoid then
+		State.Humanoid.Health = 0
+	end
+	const wait_end = os.clock() + 10
+	while State.Active and os.clock() < wait_end and (not State.Humanoid or State.Humanoid.Health <= 0) do
+		task.wait(0.25)
+	end
 	task.wait(1)
 end
 

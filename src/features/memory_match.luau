@@ -60,11 +60,14 @@ const function get_matches(active_game: MemoryMatchGame): { Types.MemoryMatchSlo
 
 				if slot1.Tile.Flipped then
 					table.insert(matches, slot1)
-				elseif slot2.Tile.Flipped then
+				end
+				if slot2.Tile.Flipped then
 					table.insert(matches, slot2)
 				end
 
-				return matches
+				if #matches > 0 then
+					return matches
+				end
 			end
 		end
 	end
@@ -129,12 +132,28 @@ return function(): boolean
 		else
 			const matched = active_game.MatchedTiles
 			const revealed = active_game.RevealedTiles
-			local index = math.random(num_tiles)
+			const candidates = {}
 
-			while matched[index] or revealed[index] do
-				index = math.random(num_tiles)
+			for idx = 1, num_tiles do
+				if not matched[idx] and not revealed[idx] then
+					table.insert(candidates, idx)
+				end
 			end
 
+			if #candidates == 0 then
+				for idx = 1, num_tiles do
+					const s = slots[idx]
+					if not matched[idx] and s and s.Tile.Flipped then
+						table.insert(candidates, idx)
+					end
+				end
+			end
+
+			if #candidates == 0 then
+				break
+			end
+
+			const index = candidates[math.random(#candidates)]
 			const slot = slots[index]
 			const button = slot.Tile.Button
 

@@ -1,5 +1,17 @@
 return {
 	{
+		Version = "v1.3.2 (Atlas Clean)",
+		Changes = {
+			"Settings tab 100% wired (29/29): added Jump Shortcuts (66 A* jumplinks), Hide Flowers, Hide Textures, and Custom Window Background",
+			"Implemented Auto Avoid Mobs (replaced empty --todo stub in tasks/farm/avoid/8.mobs.luau)",
+			"Added live Boss Timers in Combat tab (Commando Chick, Coconut Crab, Tunnel Bear, King Beetle, Stump Snail) + instant combat toggles",
+			"Implemented Auto Toys runner (Wealth Clock, Honeystorm, Sprout Summoner, Meteor Shower, 9 Dispensers, 3 Field Boosters, 7 Beesmas toys, 5 Memory Match boards) + Gingerbread/Wind Shrine/Star Amulet/Hive Honey helpers",
+			"Enriched Discord Webhooks with Balloon Pollen, Nectars, Planters, Items, Digital Bee Drives, Recent Console logs, and Quest Done notifications",
+			"Fixed Memory Match bugs (infinite hang when all tiles revealed/blacklisted, and face-down pair double-click bug)",
+			"Fixed convert NaN bag percentage on zero capacity, non-blocking respawn waits, and removed 0-byte dead stubs & rbc_mobs.luau.luau typo",
+		},
+	},
+	{
 		Version = "v1.3.1 (Atlas Clean)",
 		Changes = {
 			"100% open-source auditable build — zero Luraph binary blobs",
@@ -7,7 +19,7 @@ return {
 			"Hardened WebSocket relay: opt-in default, iterative backoff reconnect, strict Discord HTTPS webhook validation, PNG header + randomized GUID multipart boundary",
 			"Wired Discord Webhook tab (periodic status embeds, test button, dashboard link copy) and disconnect alert + Auto Rejoin",
 			"Wired UI QoL controls: Window Scale, Mobile Toggle + Start Minimized, Hide 3D Rendering, Hide BSS UI, Hide Other Players (all auto-restored on close)",
-			"Fixed dead Copy Discord button, duplicate duped_tokens_open binding, sticky _G.loading guard, unsafe executor probe crashes, and death-loop hangs",
+			"Fixed dead Copy Discord button, duplicate duped_tokens_open binding, sticky _G.loading guard, unsafe executor probe crashes, and death-wait hang",
 		},
 	},
 	{

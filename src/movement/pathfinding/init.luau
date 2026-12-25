@@ -33,12 +33,17 @@ const Connections = require("@s/movement/pathfinding/mesh_data/connections") :: 
 const EdgeRules = require("@s/movement/pathfinding/mesh_data/edge_rules") :: Types.EdgeRules
 const NodeRules = require("@s/movement/pathfinding/mesh_data/node_rules") :: Types.NodeRules
 const CannonLinks = require("@s/movement/pathfinding/mesh_data/cannonlinks") :: Connections
+const JumpLinks = require("@s/movement/pathfinding/mesh_data/jumplinks") :: Connections
 
 local cannon_enabled = false
+local jumps_enabled = false
 
 const function apply_links(links: Connections, enabled: boolean)
 	for from, edges in links do
 		const neighbors = Connections[from]
+		if not neighbors then
+			continue
+		end
 
 		for to, label in edges do
 			neighbors[to] = if enabled then label else nil
@@ -58,6 +63,12 @@ const function GetPath(
 		if cannon_enabled ~= use_cannon then
 			cannon_enabled = use_cannon
 			apply_links(CannonLinks, use_cannon)
+		end
+
+		const use_jumps = StateConfig.jump_shortcuts == true
+		if jumps_enabled ~= use_jumps then
+			jumps_enabled = use_jumps
+			apply_links(JumpLinks, use_jumps)
 		end
 	end
 
@@ -86,12 +97,19 @@ const function Pathfind(waypoint: Vector3, name: string?, waypoints: Path?): boo
 
 	const path = waypoints or GetPath(root.Position, waypoint, StateConfig.cannon)
 	if not path then
-		const notify = assert(State.Notify)
-		notify("No path found", name or "<no name>", { Type = "error" })
+		const notify = State.Notify
+		if notify then
+			notify("No path found", name or "<no name>", { Type = "error" })
+		else
+			warn("No path found:", name or "<no name>")
+		end
 
 		if DistanceSq(root.Position, Player.SpawnPos.Value.Position) > 81 then
 			humanoid.Health = 0
-			Player.CharacterAdded:Wait()
+			const wait_end = os.clock() + 10
+			while State.Active and os.clock() < wait_end and (not State.Humanoid or State.Humanoid.Health <= 0) do
+				task.wait(0.25)
+			end
 		end
 
 		task.wait(1)

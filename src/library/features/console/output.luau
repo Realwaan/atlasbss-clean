@@ -83,16 +83,23 @@ return function(box: ScrollingFrame, layout: UIListLayout)
 		end
 	end
 
+	const function get_recent_lines(limit: number?): { string }
+		const max_n = if type(limit) == "number" and limit > 0 then math.floor(limit) else #log_queue
+		const start_i = math.max(1, #log_queue - max_n + 1)
+		const out = {}
+
+		for i = start_i, #log_queue do
+			local text = string.gsub(log_queue[i].Text, '<font color="[^"]+">', "")
+			text = string.gsub(text, "</font>", "")
+			table.insert(out, text)
+		end
+
+		return out
+	end
+
 	const function copy()
 		const notify = assert(State.Notify)
-		const lines = table.create(#log_queue)
-
-		for i, label in log_queue do
-			local text = string.gsub(label.Text, '<font color="#00ff00">', "")
-			text = string.gsub(text, '<font color="#ffff00">', "")
-			text = string.gsub(text, "</font>", "")
-			lines[i] = text
-		end
+		const lines = get_recent_lines()
 
 		if #lines == 0 then
 			notify("Console", "There is nothing to copy", { Type = "warning" })
@@ -214,6 +221,7 @@ return function(box: ScrollingFrame, layout: UIListLayout)
 	return {
 		Clear = clear,
 		Copy = copy,
+		GetRecentLines = get_recent_lines,
 		Log = function(...) print("Info", INFO_COLOR, ...) end,
 		Warn = function(...) print("Warn", WARN_COLOR, ...) end,
 		Error = function(...) print("Error", ERROR_COLOR, ...) end,

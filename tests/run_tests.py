@@ -81,7 +81,10 @@ def main() -> int:
         "core/config": open(os.path.join(src_dir, "core", "config.luau"), encoding="utf-8").read(),
         "utils/config": open(os.path.join(src_dir, "utils", "config.luau"), encoding="utf-8").read(),
         "integrations/init": open(os.path.join(src_dir, "integrations", "init.luau"), encoding="utf-8").read(),
+        "integrations/webhook": open(os.path.join(src_dir, "integrations", "webhook.luau"), encoding="utf-8").read(),
         "checks/executor_support": open(os.path.join(src_dir, "checks", "executor_support.luau"), encoding="utf-8").read(),
+        "features/memory_match": open(os.path.join(src_dir, "features", "memory_match.luau"), encoding="utf-8").read(),
+        "utils/format": open(os.path.join(src_dir, "utils", "format.luau"), encoding="utf-8").read(),
         "dist/script": open(os.path.join(dist_dir, "script.luau"), encoding="utf-8").read(),
         "dist/dev": open(os.path.join(dist_dir, "dev.luau"), encoding="utf-8").read(),
         "dist/loader": open(os.path.join(dist_dir, "loader.luau"), encoding="utf-8").read(),
@@ -148,16 +151,46 @@ local MockHttp = {
 }
 local MockState = {
     Active = true, ActiveConfig = "default", SelectedConfig = "default",
+    Context = {},
     Notify = function() end,
-    Console = { Log = function() end, Warn = function() end, Error = function() end },
+    Console = {
+        Log = function() end, Warn = function() end, Error = function() end, Status = function() end,
+        GetRecentLines = function() return { "[12:00:00] [Info] Farming Pine Tree" } end,
+    },
 }
+local mock_mm_game = nil
+local function mock_mm_manager()
+    local _unused = 1
+    return mock_mm_game
+end
 local MODS = {
     ["@s/types"] = {},
     ["@s/state"] = MockState,
-    ["@s/services"] = { HttpService = MockHttp, LocalPlayer = { Name = "Tester", UserId = 1 }, StarterGui = { SetCore = function() end } },
+    ["@s/core/tasks"] = { Add = function() end, Cancel = function() end, Get = function() return nil end },
+    ["@s/services"] = {
+        HttpService = MockHttp,
+        LocalPlayer = { Name = "Tester", UserId = 1, CoreStats = { Honey = { Value = 5000 } } },
+        StarterGui = { SetCore = function() end },
+        ReplicatedStorage = { Gui = { MemoryMatchGui = { MemoryMatchGuiTile = {} } } },
+        WaitWhile = function() return true end,
+    },
     ["@s/movement/field"] = { FieldNames = { ["Pine Tree"] = true } },
     ["@s/utils/autoload"] = { Redirect = function() return true, nil end },
-    ["@s/remotes"] = { Cache = function() return nil end, LocalPlanters = function() end },
+    ["@s/remotes/secure_call"] = function(fn, _, ...) return fn(...) end,
+    ["@s/remotes"] = {
+        Cache = function()
+            return {
+                BalloonPollen = 125000,
+                Eggs = { Ticket = 42, Stinger = 15, RedDrive = 2, BlueDrive = 3 },
+            }
+        end,
+        GetBuffInfo = function(name)
+            if name == "Comforting Nectar" then return 100, 85 end
+            return nil, nil
+        end,
+        LocalPlanters = function() end,
+        MemoryMatchManager = mock_mm_manager,
+    },
     ["@s/tasks/main/2.menus"] = { Dialog = { ButtonOverlay = { MouseButton1Click = {} } } },
 }
 function require(name)
@@ -175,7 +208,10 @@ end
 local Config = load_mod("core/config", "@s/core/config")
 local Utils = load_mod("utils/config", "@s/utils/config")
 local Integrations = load_mod("integrations/init", "@s/integrations")
+load_mod("utils/format", "@s/utils/format")
+local Webhook = load_mod("integrations/webhook", "@s/integrations/webhook")
 local ExecSupport = load_mod("checks/executor_support", "@s/checks/executor_support")
+local MemoryMatch = load_mod("features/memory_match", "@s/features/memory_match")
 
 Config.GenerateDefaults({
     {
@@ -188,6 +224,12 @@ Config.GenerateDefaults({
                     { Kind = "textbox", ID = "webhook_disconnect_id", Default = "" },
                     { Kind = "dropdown", ID = "discard_stickers", Default = {} },
                     { Kind = "switch", ID = "autofarm", Default = false },
+                    { Kind = "switch", ID = "webhook_balloon", Default = true },
+                    { Kind = "switch", ID = "webhook_nectars", Default = true },
+                    { Kind = "switch", ID = "webhook_items", Default = true },
+                    { Kind = "switch", ID = "webhook_drives", Default = true },
+                    { Kind = "switch", ID = "webhook_console", Default = true },
+                    { Kind = "dropdown", ID = "memorymatch_bl_Basic", Default = {} },
                 }
             }
         }
@@ -233,7 +275,66 @@ local sup = ExecSupport()
 warn = old_warn
 assert(sup == false, "ExecSupport should return false cleanly on missing executor APIs")
 
-print("PASS_UNITS: all 7 security and reliability unit tests passed")
+-- Webhook status fields populate Balloon Pollen, Nectars, Items, Drives, and Console
+local wf = Webhook.BuildStatusFields(600, 1200000)
+local wnames = {}
+for _, f in ipairs(wf) do wnames[f.name] = f.value end
+assert(wnames["Balloon Pollen"] ~= nil, "Missing Balloon Pollen field")
+assert(wnames["Nectars"] and wnames["Nectars"]:find("Comforting", 1, true), "Missing Nectars field")
+assert(wnames["Items"] and wnames["Items"]:find("Tickets", 1, true), "Missing Items field")
+assert(wnames["Digital Bee Drives"] and wnames["Digital Bee Drives"]:find("Red: 2", 1, true), "Missing Drives field")
+assert(wnames["Console"] and wnames["Console"]:find("Farming Pine Tree", 1, true), "Missing Console field")
+
+-- MemoryMatch: verify no infinite loop when all tiles are revealed & blacklisted (terminates cleanly!)
+local old_debug = debug
+debug = setmetatable({
+    getupvalue = function(fn, idx)
+        if fn == mock_mm_manager and idx == 2 then
+            return mock_mm_game
+        end
+        return nil
+    end,
+}, { __index = old_debug })
+local clicks = 0
+function getconnections()
+    return { { Function = function() clicks += 1; if mock_mm_game then mock_mm_game.Chances -= 1 end end } }
+end
+local function make_slot(flipped)
+    return {
+        Tile = {
+            Flipped = flipped,
+            Button = { IsA = function(_, cls) return cls == "ImageButton" end, Activated = {} },
+        }
+    }
+end
+-- Test 8a: matching face-down pair clicks BOTH tiles in one pass
+mock_mm_game = {
+    GameType = { Name = "Basic" },
+    Chances = 2,
+    NumTiles = 2,
+    MatchedTiles = {},
+    RevealedTiles = { [1] = "Ticket", [2] = "Ticket" },
+    Grid = { InputActive = true, Alive = true, SlotArray = { make_slot(true), make_slot(true) } },
+}
+local mm_ok1 = MemoryMatch()
+assert(mm_ok1 == true and clicks == 2, "MemoryMatch did not click both face-down matching tiles! clicks=" .. tostring(clicks))
+
+-- Test 8b: all tiles revealed and blacklisted must NOT infinite-loop
+Config.Values["memorymatch_bl_Basic"] = { Ticket = true }
+clicks = 0
+mock_mm_game = {
+    GameType = { Name = "Basic" },
+    Chances = 2,
+    NumTiles = 2,
+    MatchedTiles = {},
+    RevealedTiles = { [1] = "Ticket", [2] = "Ticket" },
+    Grid = { InputActive = true, Alive = true, SlotArray = { make_slot(false), make_slot(false) } },
+}
+local mm_ok2 = MemoryMatch()
+debug = old_debug
+assert(mm_ok2 == true, "MemoryMatch failed to exit cleanly when all tiles revealed/blacklisted")
+
+print("PASS_UNITS: all 10 security, reliability, webhook, and memory-match unit tests passed")
 '''
     )
 

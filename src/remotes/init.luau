@@ -80,20 +80,30 @@ const function IsPlayerFrozen(): boolean
 	return CameraTools.PlayerFrozen
 end
 
-const function IsMobReady(mob: string): boolean
-	const cooldown = SecureCall(
+const function GetMobCooldown(mob: string): number?
+	const ok, cooldown = pcall(
+		SecureCall,
 		ClientMonsterTools.GetSpawnerCooldown,
 		ReplicatedStorage.ClientScripts.Listeners.MonsterListener,
 		mob
 	)
 
-	if not cooldown then
-		return false
+	if not ok or type(cooldown) ~= "number" then
+		return nil
 	end
 
 	const last = Cache().MonsterTimes[mob]
-	const now = workspace:GetServerTimeNow()
-	return type(last) ~= "number" or now - last > cooldown
+	if type(last) ~= "number" then
+		return 0
+	end
+
+	const remaining = cooldown - (workspace:GetServerTimeNow() - last)
+	return if remaining > 0 then remaining else 0
+end
+
+const function IsMobReady(mob: string): boolean
+	const remaining = GetMobCooldown(mob)
+	return remaining ~= nil and remaining <= 0
 end
 
 const function QuestProgress(
@@ -136,6 +146,7 @@ return {
 	GetBuffTile = GetBuffTile,
 
 	IsPlayerFrozen = IsPlayerFrozen,
+	GetMobCooldown = GetMobCooldown,
 	IsMobReady = IsMobReady,
 
 	--for rbc mobs

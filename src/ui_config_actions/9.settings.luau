@@ -39,6 +39,8 @@ const function apply_bss_ui(value: Config.ConfigValue?)
 end
 
 const saved_transparencies: { [BasePart]: number? } = setmetatable({}, { __mode = "k" }) :: any
+const saved_flower_transparencies: { [BasePart]: number? } = setmetatable({}, { __mode = "k" }) :: any
+const saved_decal_transparencies: { [Instance]: number? } = setmetatable({}, { __mode = "k" }) :: any
 
 const function set_character_hidden(char: Model?, hidden: boolean)
 	if not char then
@@ -88,6 +90,60 @@ const function apply_hide_other_players(value: Config.ConfigValue?)
 	end
 end
 
+const function apply_hide_flowers(value: Config.ConfigValue?)
+	if type(value) ~= "boolean" then
+		return
+	end
+	pcall(function()
+		const flowers = workspace:FindFirstChild("Flowers")
+		if not flowers then
+			return
+		end
+		for _, child in flowers:GetChildren() do
+			if child:IsA("BasePart") then
+				if value then
+					if saved_flower_transparencies[child] == nil then
+						saved_flower_transparencies[child] = child.LocalTransparencyModifier
+					end
+					child.LocalTransparencyModifier = 1
+				elseif saved_flower_transparencies[child] ~= nil then
+					child.LocalTransparencyModifier = saved_flower_transparencies[child] :: number
+					saved_flower_transparencies[child] = nil
+				else
+					child.LocalTransparencyModifier = 0
+				end
+			end
+		end
+	end)
+end
+
+const function apply_hide_textures(value: Config.ConfigValue?)
+	if type(value) ~= "boolean" then
+		return
+	end
+	pcall(function()
+		for _, folder_name in { "Map", "FieldDecos" } do
+			const folder = workspace:FindFirstChild(folder_name)
+			if not folder then
+				continue
+			end
+			for _, desc in folder:GetDescendants() do
+				if desc:IsA("Decal") or desc:IsA("Texture") then
+					if value then
+						if saved_decal_transparencies[desc] == nil then
+							saved_decal_transparencies[desc] = desc.Transparency
+						end
+						desc.Transparency = 1
+					elseif saved_decal_transparencies[desc] ~= nil then
+						desc.Transparency = saved_decal_transparencies[desc] :: number
+						saved_decal_transparencies[desc] = nil
+					end
+				end
+			end
+		end
+	end)
+end
+
 OnChange("enable_websocket", function(value)
 	if type(value) == "boolean" then
 		Websocket(value)
@@ -98,6 +154,8 @@ OnChange("color", apply_color)
 OnChange("hide_3d_rendering", apply_3d_rendering)
 OnChange("hide_bssui", apply_bss_ui)
 OnChange("hide_other_players", apply_hide_other_players)
+OnChange("hide_flowers", apply_hide_flowers)
+OnChange("hide_textures", apply_hide_textures)
 
 return {
 	ApplyInitial = function()
@@ -106,6 +164,8 @@ return {
 		apply_3d_rendering(s.hide_3d_rendering)
 		apply_bss_ui(s.hide_bssui)
 		apply_hide_other_players(s.hide_other_players)
+		apply_hide_flowers(s.hide_flowers)
+		apply_hide_textures(s.hide_textures)
 		if s.enable_websocket == true then
 			Websocket(true)
 		end
@@ -114,5 +174,7 @@ return {
 		apply_3d_rendering(false)
 		apply_bss_ui(false)
 		apply_hide_other_players(false)
+		apply_hide_flowers(false)
+		apply_hide_textures(false)
 	end,
 }

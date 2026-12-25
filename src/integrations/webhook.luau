@@ -2,6 +2,7 @@ const Config = require("@s/core/config")
 const StateConfig = Config.State
 const Tasks = require("@s/core/tasks")
 const State = require("@s/state")
+const Remotes = require("@s/remotes")
 
 const Integrations = require("@s/integrations")
 const HttpRequest = Integrations.Req
@@ -19,6 +20,38 @@ const FormatTime = Format.FormatTime
 const session_start = os.clock()
 local honey_start: number? = nil
 
+const NECTAR_NAMES = {
+	"Comforting Nectar",
+	"Motivating Nectar",
+	"Satisfying Nectar",
+	"Refreshing Nectar",
+	"Invigorating Nectar",
+}
+
+const TRACKED_ITEMS = {
+	{ Key = "Ticket", Label = "Tickets" },
+	{ Key = "Stinger", Label = "Stingers" },
+	{ Key = "Gumdrops", Label = "Gumdrops" },
+	{ Key = "Glue", Label = "Glue" },
+	{ Key = "Oil", Label = "Oil" },
+	{ Key = "Enzymes", Label = "Enzymes" },
+	{ Key = "TropicalDrink", Label = "Tropical Drinks" },
+	{ Key = "MicroConverter", Label = "Micro-Converters" },
+}
+
+const TRACKED_DRIVES = {
+	{ Key = "RedDrive", Label = "Red" },
+	{ Key = "BlueDrive", Label = "Blue" },
+	{ Key = "WhiteDrive", Label = "White" },
+	{ Key = "GlitchedDrive", Label = "Glitched" },
+}
+
+export type EmbedField = {
+	name: string,
+	value: string,
+	inline: boolean?,
+}
+
 const function get_honey(): number
 	const ok, value = pcall(function()
 		return Player.CoreStats.Honey.Value
@@ -26,7 +59,109 @@ const function get_honey(): number
 	return if ok and type(value) == "number" then value else 0
 end
 
-const function SendEmbed(title: string, description: string, fields: { { name: string, value: string, inline: boolean? } }?, color: number?): (boolean, string?)
+const function safe_cache(): any
+	const ok, cache = pcall(Remotes.Cache)
+	return if ok and type(cache) == "table" then cache else nil
+end
+
+const function build_status_fields(elapsed: number, gained: number): { EmbedField }
+	const per_hour = gained / math.max(elapsed, 1) * 3600
+	const fields: { EmbedField } = {
+		{ name = "Uptime", value = FormatTime(elapsed), inline = true },
+		{ name = "Session Honey", value = FormatNum(gained), inline = true },
+		{ name = "Honey / Hour", value = FormatNum(per_hour), inline = true },
+		{ name = "Active Config", value = State.ActiveConfig, inline = true },
+	}
+
+	const cache = safe_cache()
+
+	if StateConfig.webhook_balloon and cache then
+		const balloon = cache.BalloonPollen
+		if type(balloon) == "number" then
+			table.insert(fields, { name = "Balloon Pollen", value = FormatNum(balloon), inline = true })
+		end
+	end
+
+	if StateConfig.webhook_nectars then
+		const lines = {}
+		const now = os.time()
+		for _, nectar in NECTAR_NAMES do
+			const ok, timer_start, combo = pcall(Remotes.GetBuffInfo, nectar)
+			if ok and timer_start ~= nil then
+				const short_name = nectar:gsub(" Nectar", "")
+				const pct = if type(combo) == "number" then `{math.floor(combo)}%` else "Active"
+				table.insert(lines, `{short_name}: {pct}`)
+			end
+		end
+		if #lines > 0 then
+			table.insert(fields, { name = "Nectars", value = table.concat(lines, " | "), inline = false })
+		end
+	end
+
+	if StateConfig.webhook_planters and type(debug) == "table" and type(debug.getupvalue) == "function" then
+		const ok, planters = pcall(debug.getupvalue, Remotes.LocalPlanters, 1)
+		if ok and type(planters) == "table" then
+			const lines = {}
+			for _, p in planters do
+				if type(p) == "table" and p.Type then
+					const pct = if type(p.GrowthPercent) == "number"
+						then `{math.floor(p.GrowthPercent * 100)}%`
+						else "?"
+					table.insert(lines, `{tostring(p.Type)} ({pct})`)
+				end
+			end
+			if #lines > 0 then
+				table.insert(fields, { name = "Planters", value = table.concat(lines, ", "), inline = false })
+			end
+		end
+	end
+
+	if StateConfig.webhook_items and cache and type(cache.Eggs) == "table" then
+		const parts = {}
+		for _, item in TRACKED_ITEMS do
+			const count = cache.Eggs[item.Key]
+			if type(count) == "number" and count > 0 then
+				table.insert(parts, `{item.Label}: {FormatNum(count)}`)
+			end
+		end
+		if #parts > 0 then
+			table.insert(fields, { name = "Items", value = table.concat(parts, " | "), inline = false })
+		end
+	end
+
+	if StateConfig.webhook_drives and cache and type(cache.Eggs) == "table" then
+		const parts = {}
+		for _, drive in TRACKED_DRIVES do
+			const count = cache.Eggs[drive.Key]
+			if type(count) == "number" then
+				table.insert(parts, `{drive.Label}: {count}`)
+			end
+		end
+		if #parts > 0 then
+			table.insert(fields, { name = "Digital Bee Drives", value = table.concat(parts, " | "), inline = false })
+		end
+	end
+
+	if StateConfig.webhook_console and State.Console and State.Console.GetRecentLines then
+		const ok, lines = pcall(State.Console.GetRecentLines, 8)
+		if ok and type(lines) == "table" and #lines > 0 then
+			local text = table.concat(lines, "\n")
+			if #text > 950 then
+				text = text:sub(#text - 949)
+			end
+			table.insert(fields, { name = "Console", value = "```\n" .. text .. "\n```", inline = false })
+		end
+	end
+
+	return fields
+end
+
+const function SendEmbed(
+	title: string,
+	description: string,
+	fields: { EmbedField }?,
+	color: number?
+): (boolean, string?)
 	const url = StateConfig.webhook_url
 	if not IsValidDiscordWebhook(url) then
 		return false, "Invalid or unset Discord webhook URL (must start with https://discord.com/api/webhooks/)"
@@ -39,12 +174,12 @@ const function SendEmbed(title: string, description: string, fields: { { name: s
 		color = color or 0x294A7A,
 		fields = fields,
 		footer = {
-			text = `Atlas BSS - {exec_name}`,
+			text = `Atlas Clean - {exec_name}`,
 		},
 	}
 
 	const payload = HttpService:JSONEncode({
-		username = "Atlas BSS",
+		username = "Atlas Clean",
 		avatar_url = GetUrl("icon.png"),
 		embeds = { embed },
 	})
@@ -71,20 +206,24 @@ const function SendStatus(): (boolean, string?)
 
 	const elapsed = math.max(os.clock() - session_start, 1)
 	const gained = current_honey - (honey_start :: number)
-	const per_hour = gained / elapsed * 3600
+	const fields = build_status_fields(elapsed, gained)
 
-	const fields = {
-		{ name = "Uptime", value = FormatTime(elapsed), inline = true },
-		{ name = "Session Honey", value = FormatNum(gained), inline = true },
-		{ name = "Honey / Hour", value = FormatNum(per_hour), inline = true },
-		{ name = "Active Config", value = State.ActiveConfig, inline = true },
-	}
-
-	return SendEmbed("Atlas BSS Status Update", `Player: {if StateConfig.anonymous then "[Anonymous]" else Player.Name}`, fields)
+	return SendEmbed(
+		"Atlas Clean Status Update",
+		`Player: {if StateConfig.anonymous then "[Anonymous]" else Player.Name}`,
+		fields
+	)
 end
 
 const function SendTest(): (boolean, string?)
-	return SendEmbed("Atlas BSS Webhook Test", "Webhook configuration is valid and reachable.", nil, 0x1E8E68)
+	return SendEmbed("Atlas Clean Webhook Test", "Webhook configuration is valid and reachable.", nil, 0x1E8E68)
+end
+
+const function NotifyQuestDone(npc_name: string, quest_name: string)
+	if not StateConfig.webhook or not StateConfig.webhook_quest_done then
+		return
+	end
+	task.spawn(SendEmbed, "Quest Completed", `{npc_name}: {quest_name}`, nil, 0x2E7D32)
 end
 
 const function SetEnabled(enabled: boolean)
@@ -110,8 +249,10 @@ const function SetEnabled(enabled: boolean)
 end
 
 return {
+	BuildStatusFields = build_status_fields,
 	SendEmbed = SendEmbed,
 	SendStatus = SendStatus,
 	SendTest = SendTest,
+	NotifyQuestDone = NotifyQuestDone,
 	SetEnabled = SetEnabled,
 }

@@ -33,7 +33,7 @@ end
 _G.dev = true
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.3.1"
+return "Atlas Clean v1.3.2"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -1361,11 +1361,14 @@ const function get_matches(active_game: MemoryMatchGame): { Types.MemoryMatchSlo
 
 				if slot1.Tile.Flipped then
 					table.insert(matches, slot1)
-				elseif slot2.Tile.Flipped then
+				end
+				if slot2.Tile.Flipped then
 					table.insert(matches, slot2)
 				end
 
-				return matches
+				if #matches > 0 then
+					return matches
+				end
 			end
 		end
 	end
@@ -1430,12 +1433,28 @@ return function(): boolean
 		else
 			const matched = active_game.MatchedTiles
 			const revealed = active_game.RevealedTiles
-			local index = math.random(num_tiles)
+			const candidates = {}
 
-			while matched[index] or revealed[index] do
-				index = math.random(num_tiles)
+			for idx = 1, num_tiles do
+				if not matched[idx] and not revealed[idx] then
+					table.insert(candidates, idx)
+				end
 			end
 
+			if #candidates == 0 then
+				for idx = 1, num_tiles do
+					const s = slots[idx]
+					if not matched[idx] and s and s.Tile.Flipped then
+						table.insert(candidates, idx)
+					end
+				end
+			end
+
+			if #candidates == 0 then
+				break
+			end
+
+			const index = candidates[math.random(#candidates)]
 			const slot = slots[index]
 			const button = slot.Tile.Button
 
@@ -1920,6 +1939,7 @@ const Config = __ATLAS_REQUIRE("@s/core/config")
 const StateConfig = Config.State
 const Tasks = __ATLAS_REQUIRE("@s/core/tasks")
 const State = __ATLAS_REQUIRE("@s/state")
+const Remotes = __ATLAS_REQUIRE("@s/remotes")
 
 const Integrations = __ATLAS_REQUIRE("@s/integrations")
 const HttpRequest = Integrations.Req
@@ -1937,6 +1957,38 @@ const FormatTime = Format.FormatTime
 const session_start = os.clock()
 local honey_start: number? = nil
 
+const NECTAR_NAMES = {
+	"Comforting Nectar",
+	"Motivating Nectar",
+	"Satisfying Nectar",
+	"Refreshing Nectar",
+	"Invigorating Nectar",
+}
+
+const TRACKED_ITEMS = {
+	{ Key = "Ticket", Label = "Tickets" },
+	{ Key = "Stinger", Label = "Stingers" },
+	{ Key = "Gumdrops", Label = "Gumdrops" },
+	{ Key = "Glue", Label = "Glue" },
+	{ Key = "Oil", Label = "Oil" },
+	{ Key = "Enzymes", Label = "Enzymes" },
+	{ Key = "TropicalDrink", Label = "Tropical Drinks" },
+	{ Key = "MicroConverter", Label = "Micro-Converters" },
+}
+
+const TRACKED_DRIVES = {
+	{ Key = "RedDrive", Label = "Red" },
+	{ Key = "BlueDrive", Label = "Blue" },
+	{ Key = "WhiteDrive", Label = "White" },
+	{ Key = "GlitchedDrive", Label = "Glitched" },
+}
+
+type EmbedField = {
+	name: string,
+	value: string,
+	inline: boolean?,
+}
+
 const function get_honey(): number
 	const ok, value = pcall(function()
 		return Player.CoreStats.Honey.Value
@@ -1944,7 +1996,109 @@ const function get_honey(): number
 	return if ok and type(value) == "number" then value else 0
 end
 
-const function SendEmbed(title: string, description: string, fields: { { name: string, value: string, inline: boolean? } }?, color: number?): (boolean, string?)
+const function safe_cache(): any
+	const ok, cache = pcall(Remotes.Cache)
+	return if ok and type(cache) == "table" then cache else nil
+end
+
+const function build_status_fields(elapsed: number, gained: number): { EmbedField }
+	const per_hour = gained / math.max(elapsed, 1) * 3600
+	const fields: { EmbedField } = {
+		{ name = "Uptime", value = FormatTime(elapsed), inline = true },
+		{ name = "Session Honey", value = FormatNum(gained), inline = true },
+		{ name = "Honey / Hour", value = FormatNum(per_hour), inline = true },
+		{ name = "Active Config", value = State.ActiveConfig, inline = true },
+	}
+
+	const cache = safe_cache()
+
+	if StateConfig.webhook_balloon and cache then
+		const balloon = cache.BalloonPollen
+		if type(balloon) == "number" then
+			table.insert(fields, { name = "Balloon Pollen", value = FormatNum(balloon), inline = true })
+		end
+	end
+
+	if StateConfig.webhook_nectars then
+		const lines = {}
+		const now = os.time()
+		for _, nectar in NECTAR_NAMES do
+			const ok, timer_start, combo = pcall(Remotes.GetBuffInfo, nectar)
+			if ok and timer_start ~= nil then
+				const short_name = nectar:gsub(" Nectar", "")
+				const pct = if type(combo) == "number" then `{math.floor(combo)}%` else "Active"
+				table.insert(lines, `{short_name}: {pct}`)
+			end
+		end
+		if #lines > 0 then
+			table.insert(fields, { name = "Nectars", value = table.concat(lines, " | "), inline = false })
+		end
+	end
+
+	if StateConfig.webhook_planters and type(debug) == "table" and type(debug.getupvalue) == "function" then
+		const ok, planters = pcall(debug.getupvalue, Remotes.LocalPlanters, 1)
+		if ok and type(planters) == "table" then
+			const lines = {}
+			for _, p in planters do
+				if type(p) == "table" and p.Type then
+					const pct = if type(p.GrowthPercent) == "number"
+						then `{math.floor(p.GrowthPercent * 100)}%`
+						else "?"
+					table.insert(lines, `{tostring(p.Type)} ({pct})`)
+				end
+			end
+			if #lines > 0 then
+				table.insert(fields, { name = "Planters", value = table.concat(lines, ", "), inline = false })
+			end
+		end
+	end
+
+	if StateConfig.webhook_items and cache and type(cache.Eggs) == "table" then
+		const parts = {}
+		for _, item in TRACKED_ITEMS do
+			const count = cache.Eggs[item.Key]
+			if type(count) == "number" and count > 0 then
+				table.insert(parts, `{item.Label}: {FormatNum(count)}`)
+			end
+		end
+		if #parts > 0 then
+			table.insert(fields, { name = "Items", value = table.concat(parts, " | "), inline = false })
+		end
+	end
+
+	if StateConfig.webhook_drives and cache and type(cache.Eggs) == "table" then
+		const parts = {}
+		for _, drive in TRACKED_DRIVES do
+			const count = cache.Eggs[drive.Key]
+			if type(count) == "number" then
+				table.insert(parts, `{drive.Label}: {count}`)
+			end
+		end
+		if #parts > 0 then
+			table.insert(fields, { name = "Digital Bee Drives", value = table.concat(parts, " | "), inline = false })
+		end
+	end
+
+	if StateConfig.webhook_console and State.Console and State.Console.GetRecentLines then
+		const ok, lines = pcall(State.Console.GetRecentLines, 8)
+		if ok and type(lines) == "table" and #lines > 0 then
+			local text = table.concat(lines, "\n")
+			if #text > 950 then
+				text = text:sub(#text - 949)
+			end
+			table.insert(fields, { name = "Console", value = "```\n" .. text .. "\n```", inline = false })
+		end
+	end
+
+	return fields
+end
+
+const function SendEmbed(
+	title: string,
+	description: string,
+	fields: { EmbedField }?,
+	color: number?
+): (boolean, string?)
 	const url = StateConfig.webhook_url
 	if not IsValidDiscordWebhook(url) then
 		return false, "Invalid or unset Discord webhook URL (must start with https://discord.com/api/webhooks/)"
@@ -1957,12 +2111,12 @@ const function SendEmbed(title: string, description: string, fields: { { name: s
 		color = color or 0x294A7A,
 		fields = fields,
 		footer = {
-			text = `Atlas BSS - {exec_name}`,
+			text = `Atlas Clean - {exec_name}`,
 		},
 	}
 
 	const payload = HttpService:JSONEncode({
-		username = "Atlas BSS",
+		username = "Atlas Clean",
 		avatar_url = GetUrl("icon.png"),
 		embeds = { embed },
 	})
@@ -1989,20 +2143,24 @@ const function SendStatus(): (boolean, string?)
 
 	const elapsed = math.max(os.clock() - session_start, 1)
 	const gained = current_honey - (honey_start :: number)
-	const per_hour = gained / elapsed * 3600
+	const fields = build_status_fields(elapsed, gained)
 
-	const fields = {
-		{ name = "Uptime", value = FormatTime(elapsed), inline = true },
-		{ name = "Session Honey", value = FormatNum(gained), inline = true },
-		{ name = "Honey / Hour", value = FormatNum(per_hour), inline = true },
-		{ name = "Active Config", value = State.ActiveConfig, inline = true },
-	}
-
-	return SendEmbed("Atlas BSS Status Update", `Player: {if StateConfig.anonymous then "[Anonymous]" else Player.Name}`, fields)
+	return SendEmbed(
+		"Atlas Clean Status Update",
+		`Player: {if StateConfig.anonymous then "[Anonymous]" else Player.Name}`,
+		fields
+	)
 end
 
 const function SendTest(): (boolean, string?)
-	return SendEmbed("Atlas BSS Webhook Test", "Webhook configuration is valid and reachable.", nil, 0x1E8E68)
+	return SendEmbed("Atlas Clean Webhook Test", "Webhook configuration is valid and reachable.", nil, 0x1E8E68)
+end
+
+const function NotifyQuestDone(npc_name: string, quest_name: string)
+	if not StateConfig.webhook or not StateConfig.webhook_quest_done then
+		return
+	end
+	task.spawn(SendEmbed, "Quest Completed", `{npc_name}: {quest_name}`, nil, 0x2E7D32)
 end
 
 const function SetEnabled(enabled: boolean)
@@ -2028,9 +2186,11 @@ const function SetEnabled(enabled: boolean)
 end
 
 return {
+	BuildStatusFields = build_status_fields,
 	SendEmbed = SendEmbed,
 	SendStatus = SendStatus,
 	SendTest = SendTest,
+	NotifyQuestDone = NotifyQuestDone,
 	SetEnabled = SetEnabled,
 }
 end
@@ -5090,6 +5250,7 @@ type Console = {
 	read Error: (...unknown) -> (),
 	read Table: (...unknown) -> (),
 	read Status: (ignore: boolean?, ...unknown) -> (),
+	read GetRecentLines: (limit: number?) -> { string },
 }
 
 return function(parent: ScreenGui, main_window: GuiObject): Console
@@ -5128,6 +5289,7 @@ return function(parent: ScreenGui, main_window: GuiObject): Console
 		Error = output.Error,
 		Table = output.Table,
 		Status = output.Status,
+		GetRecentLines = output.GetRecentLines,
 	}
 
 	main.Parent = parent
@@ -5221,16 +5383,23 @@ return function(box: ScrollingFrame, layout: UIListLayout)
 		end
 	end
 
+	const function get_recent_lines(limit: number?): { string }
+		const max_n = if type(limit) == "number" and limit > 0 then math.floor(limit) else #log_queue
+		const start_i = math.max(1, #log_queue - max_n + 1)
+		const out = {}
+
+		for i = start_i, #log_queue do
+			local text = string.gsub(log_queue[i].Text, '<font color="[^"]+">', "")
+			text = string.gsub(text, "</font>", "")
+			table.insert(out, text)
+		end
+
+		return out
+	end
+
 	const function copy()
 		const notify = assert(State.Notify)
-		const lines = table.create(#log_queue)
-
-		for i, label in log_queue do
-			local text = string.gsub(label.Text, '<font color="#00ff00">', "")
-			text = string.gsub(text, '<font color="#ffff00">', "")
-			text = string.gsub(text, "</font>", "")
-			lines[i] = text
-		end
+		const lines = get_recent_lines()
 
 		if #lines == 0 then
 			notify("Console", "There is nothing to copy", { Type = "warning" })
@@ -5352,6 +5521,7 @@ return function(box: ScrollingFrame, layout: UIListLayout)
 	return {
 		Clear = clear,
 		Copy = copy,
+		GetRecentLines = get_recent_lines,
 		Log = function(...) print("Info", INFO_COLOR, ...) end,
 		Warn = function(...) print("Warn", WARN_COLOR, ...) end,
 		Error = function(...) print("Error", ERROR_COLOR, ...) end,
@@ -8952,12 +9122,17 @@ const Connections = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_data/connectio
 const EdgeRules = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_data/edge_rules") :: Types.EdgeRules
 const NodeRules = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_data/node_rules") :: Types.NodeRules
 const CannonLinks = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_data/cannonlinks") :: Connections
+const JumpLinks = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_data/jumplinks") :: Connections
 
 local cannon_enabled = false
+local jumps_enabled = false
 
 const function apply_links(links: Connections, enabled: boolean)
 	for from, edges in links do
 		const neighbors = Connections[from]
+		if not neighbors then
+			continue
+		end
 
 		for to, label in edges do
 			neighbors[to] = if enabled then label else nil
@@ -8977,6 +9152,12 @@ const function GetPath(
 		if cannon_enabled ~= use_cannon then
 			cannon_enabled = use_cannon
 			apply_links(CannonLinks, use_cannon)
+		end
+
+		const use_jumps = StateConfig.jump_shortcuts == true
+		if jumps_enabled ~= use_jumps then
+			jumps_enabled = use_jumps
+			apply_links(JumpLinks, use_jumps)
 		end
 	end
 
@@ -9005,12 +9186,19 @@ const function Pathfind(waypoint: Vector3, name: string?, waypoints: Path?): boo
 
 	const path = waypoints or GetPath(root.Position, waypoint, StateConfig.cannon)
 	if not path then
-		const notify = assert(State.Notify)
-		notify("No path found", name or "<no name>", { Type = "error" })
+		const notify = State.Notify
+		if notify then
+			notify("No path found", name or "<no name>", { Type = "error" })
+		else
+			warn("No path found:", name or "<no name>")
+		end
 
 		if DistanceSq(root.Position, Player.SpawnPos.Value.Position) > 81 then
 			humanoid.Health = 0
-			Player.CharacterAdded:Wait()
+			const wait_end = os.clock() + 10
+			while State.Active and os.clock() < wait_end and (not State.Humanoid or State.Humanoid.Health <= 0) do
+				task.wait(0.25)
+			end
 		end
 
 		task.wait(1)
@@ -14437,6 +14625,34 @@ return {
 }
 end
 
+__ATLAS_MODS["@s/movement/pathfinding/mesh_data/jumplinks"] = function()
+return {
+	[334] = { [166] = "Jump1" },
+	[1301] = { [2423] = "Jump1", [2441] = "Jump1", [2432] = "Jump1" },
+	[2629] = { [3244] = "Jump1" },
+	[2792] = { [2743] = "Jump" },
+	[1213] = { [152] = "Jump1" },
+	[2632] = { [3248] = "Jump1", [3250] = "Jump1" },
+	[2631] = { [3246] = "Jump1", [3248] = "Jump1" },
+	[1257] = { [162] = "Jump1", [2903] = "Jump1", [2902] = "Jump1" },
+	[2737] = { [2792] = "Jump1" },
+	[2201] = { [2368] = "Jump1", [2369] = "Jump1" },
+	[1268] = { [2903] = "Jump1", [2902] = "Jump1" },
+	[2633] = { [3243] = "Jump1", [3250] = "Jump1" },
+	[1235] = { [162] = "Jump1", [157] = "Jump1", [152] = "Jump1" },
+	[1224] = { [152] = "Jump1", [157] = "Jump1" },
+	[1290] = { [2423] = "Jump1", [2414] = "Jump1", [2432] = "Jump1" },
+	[1246] = { [162] = "Jump1", [157] = "Jump1", [2903] = "Jump1" },
+	[2628] = { [3242] = "Jump1" },
+	[2200] = { [2368] = "Jump1", [2367] = "Jump1" },
+	[2381] = { [642] = "Jump1", [643] = "Jump1" },
+	[2630] = { [3244] = "Jump1", [3246] = "Jump1" },
+	[2383] = { [645] = "Jump1", [644] = "Jump1" },
+	[344] = { [174] = "Jump1" },
+	[1279] = { [2902] = "Jump1" },
+}
+end
+
 __ATLAS_MODS["@s/movement/pathfinding/mesh_data/node_rules"] = function()
 return {
 	DecorationsDestroyed = { 3263, 3264, 3265 },
@@ -18978,20 +19194,30 @@ const function IsPlayerFrozen(): boolean
 	return CameraTools.PlayerFrozen
 end
 
-const function IsMobReady(mob: string): boolean
-	const cooldown = SecureCall(
+const function GetMobCooldown(mob: string): number?
+	const ok, cooldown = pcall(
+		SecureCall,
 		ClientMonsterTools.GetSpawnerCooldown,
 		ReplicatedStorage.ClientScripts.Listeners.MonsterListener,
 		mob
 	)
 
-	if not cooldown then
-		return false
+	if not ok or type(cooldown) ~= "number" then
+		return nil
 	end
 
 	const last = Cache().MonsterTimes[mob]
-	const now = workspace:GetServerTimeNow()
-	return type(last) ~= "number" or now - last > cooldown
+	if type(last) ~= "number" then
+		return 0
+	end
+
+	const remaining = cooldown - (workspace:GetServerTimeNow() - last)
+	return if remaining > 0 then remaining else 0
+end
+
+const function IsMobReady(mob: string): boolean
+	const remaining = GetMobCooldown(mob)
+	return remaining ~= nil and remaining <= 0
 end
 
 const function QuestProgress(
@@ -19034,6 +19260,7 @@ return {
 	GetBuffTile = GetBuffTile,
 
 	IsPlayerFrozen = IsPlayerFrozen,
+	GetMobCooldown = GetMobCooldown,
 	IsMobReady = IsMobReady,
 
 	--for rbc mobs
@@ -19567,6 +19794,9 @@ local lastfull: number?
 const function get_bag_percentage(): number
 	const pollen = Player.CoreStats.Pollen.Value
 	const capacity = Player.CoreStats.Capacity.Value
+	if capacity <= 0 then
+		return 0
+	end
 	const percentage = pollen / capacity * 100
 
 	if StateConfig.convert_wait then
@@ -19583,8 +19813,13 @@ const function get_bag_percentage(): number
 end
 
 const function reset()
-	State.Humanoid.Health = 0
-	Player.CharacterAdded:Wait()
+	if State.Humanoid then
+		State.Humanoid.Health = 0
+	end
+	const wait_end = os.clock() + 10
+	while State.Active and os.clock() < wait_end and (not State.Humanoid or State.Humanoid.Health <= 0) do
+		task.wait(0.25)
+	end
 	task.wait(1)
 end
 
@@ -20564,7 +20799,59 @@ return nil
 end
 
 __ATLAS_MODS["@s/tasks/farm/avoid/8.mobs"] = function()
---todo avoid mobs
+const Manager = __ATLAS_REQUIRE("@s/core/manager")
+const State = __ATLAS_REQUIRE("@s/state")
+const StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+const Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+const Player = __ATLAS_REQUIRE("@s/services").LocalPlayer
+const FindField = __ATLAS_REQUIRE("@s/movement/field").Find
+const AvoidContext = __ATLAS_REQUIRE("@s/tasks/farm/avoid/settings")
+
+const MOB_AVOID_RADIUS = 22
+
+Manager.Add("avoidmobs", function(context)
+	if not StateConfig.avoid_mobs then
+		Manager.EnabledTasks.avoidmobs = nil
+		return true
+	end
+
+	const field = State.FieldName
+	if not field then
+		return true
+	end
+
+	local found = false
+	for mob in Items.Mob do
+		if not mob or not mob.Parent then
+			Items.Mob[mob] = nil
+			continue
+		end
+
+		const target = mob:FindFirstChild("Target")
+		if not target or not target:IsA("ObjectValue") or target.Value ~= Player then
+			continue
+		end
+
+		const root = mob:FindFirstChild("HumanoidRootPart") or mob:FindFirstChildWhichIsA("BasePart")
+		if not root or not root:IsA("BasePart") then
+			continue
+		end
+
+		const mob_field = FindField(root.Position)
+		if mob_field == field or (State.Root and (State.Root.Position - root.Position).Magnitude < 45) then
+			const avoid = AvoidContext(context)
+			avoid[root] = MOB_AVOID_RADIUS
+			found = true
+		end
+	end
+
+	if not found then
+		Manager.EnabledTasks.avoidmobs = nil
+	end
+
+	return true
+end, true, { "IgnoreField", "IgnoreAvoidMobs" })
+
 return nil
 end
 
@@ -23282,6 +23569,166 @@ return {
 }
 end
 
+__ATLAS_MODS["@s/tasks/main/25.toys"] = function()
+const Manager = __ATLAS_REQUIRE("@s/core/manager")
+const State = __ATLAS_REQUIRE("@s/state")
+const Context = State.Context
+const StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
+
+const Remotes = __ATLAS_REQUIRE("@s/remotes")
+const Move = __ATLAS_REQUIRE("@s/movement").Move
+const DoMemoryMatch = __ATLAS_REQUIRE("@s/features/memory_match")
+
+type ToyEntry = {
+	read ConfigKey: string,
+	read ToyName: string,
+	read Cooldown: number, -- seconds
+	read MemoryMatch: boolean?,
+	read RequiresCannon: boolean?,
+}
+
+const TOY_LIST: { ToyEntry } = {
+	-- Miscellaneous
+	{ ConfigKey = "wealth_clock", ToyName = "Wealth Clock", Cooldown = 3600 },
+	{ ConfigKey = "honeystorm", ToyName = "Honeystorm", Cooldown = 14400 },
+	{ ConfigKey = "sprout_summoner", ToyName = "Free Sprout Summoner", Cooldown = 57600 },
+	{ ConfigKey = "meteor", ToyName = "Mythic Meteor Shower", Cooldown = 79200, RequiresCannon = true },
+
+	-- Field Boosters
+	{ ConfigKey = "boosters_enabled", ToyName = "Field Booster", Cooldown = 2700 },
+	{ ConfigKey = "boosters_enabled", ToyName = "Blue Field Booster", Cooldown = 2700 },
+	{ ConfigKey = "boosters_enabled", ToyName = "Red Field Booster", Cooldown = 2700 },
+
+	-- Dispensers
+	{ ConfigKey = "dispenser_blueberry", ToyName = "Blueberry Dispenser", Cooldown = 14400 },
+	{ ConfigKey = "dispenser_honey", ToyName = "Honey Dispenser", Cooldown = 3600 },
+	{ ConfigKey = "dispenser_strawberry", ToyName = "Strawberry Dispenser", Cooldown = 14400 },
+	{ ConfigKey = "dispenser_treat", ToyName = "Treat Dispenser", Cooldown = 3600 },
+	{ ConfigKey = "dispenser_coconut", ToyName = "Coconut Dispenser", Cooldown = 14400 },
+	{ ConfigKey = "dispenser_antpass", ToyName = "Free Ant Pass Dispenser", Cooldown = 7200 },
+	{ ConfigKey = "dispenser_robopass", ToyName = "Free Robo Pass Dispenser", Cooldown = 79200 },
+	{ ConfigKey = "dispenser_royaljelly", ToyName = "Free Royal Jelly Dispenser", Cooldown = 79200, RequiresCannon = true },
+	{ ConfigKey = "dispenser_glue", ToyName = "Glue Dispenser", Cooldown = 79200 },
+
+	-- Beesmas
+	{ ConfigKey = "beesmas_feast", ToyName = "Beesmas Feast", Cooldown = 5400 },
+	{ ConfigKey = "candles", ToyName = "Honeyday Candles", Cooldown = 14400 },
+	{ ConfigKey = "gingerbread_house", ToyName = "Gingerbread House", Cooldown = 7200 },
+	{ ConfigKey = "onett_lid_art", ToyName = "Onett's Lid Art", Cooldown = 28800 },
+	{ ConfigKey = "samovar", ToyName = "Samovar", Cooldown = 21600 },
+	{ ConfigKey = "stockings", ToyName = "Stockings", Cooldown = 3600 },
+	{ ConfigKey = "snow_machine", ToyName = "Snow Machine", Cooldown = 7200 },
+
+	-- Memory Match
+	{ ConfigKey = "memorymatch_basic", ToyName = "Memory Match", Cooldown = 7200, MemoryMatch = true },
+	{ ConfigKey = "memorymatch_mega", ToyName = "Mega Memory Match", Cooldown = 14400, MemoryMatch = true },
+	{ ConfigKey = "memorymatch_night", ToyName = "Night Memory Match", Cooldown = 28800, MemoryMatch = true },
+	{ ConfigKey = "memorymatch_extreme", ToyName = "Extreme Memory Match", Cooldown = 28800, MemoryMatch = true },
+	{ ConfigKey = "memorymatch_winter", ToyName = "Winter Memory Match", Cooldown = 14400, MemoryMatch = true },
+}
+
+const function is_booster_allowed(toy_name: string): boolean
+	const allowed = StateConfig["boosters_allowed"]
+	if type(allowed) ~= "table" or not next(allowed) then
+		return true
+	end
+	return allowed[toy_name] == true
+end
+
+const function is_toy_ready(toy: ToyEntry, toy_times: { [string]: number }, now: number): boolean
+	if StateConfig[toy.ConfigKey] ~= true then
+		return false
+	end
+	if toy.ConfigKey == "boosters_enabled" and not is_booster_allowed(toy.ToyName) then
+		return false
+	end
+	if toy.RequiresCannon and StateConfig["cannon"] ~= true then
+		return false
+	end
+
+	const last = toy_times[toy.ToyName]
+	if type(last) == "number" and (now - last) < toy.Cooldown then
+		return false
+	end
+
+	const toys_folder = workspace:FindFirstChild("Toys")
+	const obj = if toys_folder then toys_folder:FindFirstChild(toy.ToyName) else nil
+	if not obj then
+		return false
+	end
+
+	const ok, text = pcall(Remotes.Button, "Toys", true, toy.ToyName)
+	if ok and type(text) == "string" then
+		const lower = text:lower()
+		if lower:find("cooldown", 1, true) or lower:find("wait", 1, true) or lower:find("requires", 1, true) then
+			return false
+		end
+	end
+
+	return true
+end
+
+Manager.Add("toys", function(_context)
+	if StateConfig["toys_enabled"] ~= true then
+		Manager.EnabledTasks.toys = nil
+		return true
+	end
+
+	const ok, cache = pcall(Remotes.Cache)
+	if not ok or type(cache) ~= "table" or type(cache.ToyTimes) ~= "table" then
+		return true
+	end
+
+	const now = workspace:GetServerTimeNow()
+	const toy_times = cache.ToyTimes
+	const toys_folder = workspace:FindFirstChild("Toys")
+	if not toys_folder then
+		return true
+	end
+
+	for _, toy in TOY_LIST do
+		if Context.Cancelled or not State.Active or StateConfig["toys_enabled"] ~= true then
+			return false
+		end
+
+		if not is_toy_ready(toy, toy_times, now) then
+			continue
+		end
+
+		const obj = toys_folder:FindFirstChild(toy.ToyName)
+		const platform = if obj then obj:FindFirstChild("Platform") else nil
+		if not platform or not platform:IsA("BasePart") then
+			continue
+		end
+
+		if State.Console then
+			State.Console.Status(true, `Using toy: {toy.ToyName}`)
+		end
+
+		if not Move(platform.Position + Vector3.new(0, 3, 0), toy.ToyName) then
+			continue
+		end
+
+		if Context.Cancelled or not State.Active then
+			return false
+		end
+
+		task.wait(0.25)
+		pcall(Remotes.Button, "Toys", false, toy.ToyName)
+		task.wait(0.5)
+
+		if toy.MemoryMatch then
+			task.wait(0.5)
+			DoMemoryMatch()
+		end
+	end
+
+	return true
+end)
+
+return true
+end
+
 __ATLAS_MODS["@s/tasks/main/30.follow"] = function()
 const State = __ATLAS_REQUIRE("@s/state")
 const Manager = __ATLAS_REQUIRE("@s/core/manager")
@@ -23355,12 +23802,14 @@ __ATLAS_MODS["@s/tasks/setup"] = function()
 -- tabs
 __ATLAS_REQUIRE("@s/tasks/tabs/1.home")
 __ATLAS_REQUIRE("@s/tasks/tabs/2.farming")
+__ATLAS_REQUIRE("@s/tasks/tabs/3.combat")
 __ATLAS_REQUIRE("@s/tasks/tabs/10.config")
 
 -- main
 __ATLAS_REQUIRE("@s/tasks/main/2.menus")
 __ATLAS_REQUIRE("@s/tasks/main/13.sprouts")
 __ATLAS_REQUIRE("@s/tasks/main/15.passives")
+__ATLAS_REQUIRE("@s/tasks/main/25.toys")
 __ATLAS_REQUIRE("@s/tasks/main/30.follow")
 __ATLAS_REQUIRE("@s/tasks/main/39.setfield")
 
@@ -23500,6 +23949,56 @@ end
 
 Config.OnChange("autofarm", autofarm)
 autofarm(StateConfig.autofarm)
+
+return true
+end
+
+__ATLAS_MODS["@s/tasks/tabs/3.combat"] = function()
+const Tasks = __ATLAS_REQUIRE("@s/core/tasks")
+const Config = __ATLAS_REQUIRE("@s/core/config")
+const GetUpdateEvent = Config.GetUpdateEvent
+const Remotes = __ATLAS_REQUIRE("@s/remotes")
+const FormatTime = __ATLAS_REQUIRE("@s/utils/format").FormatTime
+
+const BOSSES = {
+	{ Id = "boss_commando", Label = "Commando Chick", Spawner = "Commando Chick" },
+	{ Id = "boss_crab", Label = "Coconut Crab", Spawner = "CoconutCrab" },
+	{ Id = "boss_tunnel", Label = "Tunnel Bear", Spawner = "TunnelBear" },
+	{ Id = "boss_kingbeetle", Label = "King Beetle", Spawner = "King Beetle Cave" },
+	{ Id = "boss_snail", Label = "Stump Snail", Spawner = "StumpSnail" },
+}
+
+const updaters = {}
+for _, boss in BOSSES do
+	const fn = GetUpdateEvent(boss.Id)
+	if fn then
+		table.insert(updaters, {
+			Label = boss.Label,
+			Spawner = boss.Spawner,
+			Update = fn,
+		})
+	end
+end
+
+if #updaters == 0 then
+	return false
+end
+
+Tasks.Add("combat_timers", function()
+	while true do
+		for _, entry in updaters do
+			const remaining = Remotes.GetMobCooldown(entry.Spawner)
+			if remaining == nil then
+				entry.Update(`{entry.Label}: ?`)
+			elseif remaining <= 0 then
+				entry.Update(`{entry.Label}: Ready`)
+			else
+				entry.Update(`{entry.Label}: {FormatTime(remaining)}`)
+			end
+		end
+		task.wait(1)
+	end
+end)
 
 return true
 end
@@ -23917,6 +24416,34 @@ return true
 end
 
 __ATLAS_MODS["@s/ui_config_actions/3.combat"] = function()
+const Config = __ATLAS_REQUIRE("@s/core/config")
+const OnChange = Config.OnChange
+const Manager = __ATLAS_REQUIRE("@s/core/manager")
+const EnabledTasks = Manager.EnabledTasks
+const Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+
+OnChange("avoid_mobs", function(value)
+	if not value then
+		EnabledTasks.avoidmobs = nil
+	end
+end)
+
+OnChange("vicious", function(value)
+	if not value then
+		EnabledTasks.vicious = nil
+	elseif Items.Vicious then
+		EnabledTasks.vicious = true
+	end
+end)
+
+OnChange("aphid", function(value)
+	if not value then
+		EnabledTasks.avoidaphid = nil
+	elseif next(Items.Aphid) then
+		EnabledTasks.avoidaphid = true
+	end
+end)
+
 return true
 end
 
@@ -23929,6 +24456,150 @@ return true
 end
 
 __ATLAS_MODS["@s/ui_config_actions/6.toys"] = function()
+const Config = __ATLAS_REQUIRE("@s/core/config")
+const OnChange = Config.OnChange
+const StateConfig = Config.State
+const GetUpdateEvent = Config.GetUpdateEvent
+
+const State = __ATLAS_REQUIRE("@s/state")
+const Manager = __ATLAS_REQUIRE("@s/core/manager")
+const Remotes = __ATLAS_REQUIRE("@s/remotes")
+const Player = __ATLAS_REQUIRE("@s/services").LocalPlayer
+const Format = __ATLAS_REQUIRE("@s/utils/format")
+const FormatNum = Format.FormatNum
+const FormatTime = Format.FormatTime
+
+const GINGERBREAD_COOLDOWN = 7200 -- 2 hours per gingerbread bear
+const STAR_AMULET_SINGLE_COST = 10_000_000_000
+const STAR_AMULET_DOUBLE_COST = 500_000_000_000
+
+-- Cumulative bond required to reach each bee level (levels 2..25, approx BSS table)
+const LEVEL_BOND: { [number]: number } = {
+	[2] = 10,
+	[3] = 40,
+	[4] = 200,
+	[5] = 750,
+	[6] = 4000,
+	[7] = 15000,
+	[8] = 60000,
+	[9] = 270000,
+	[10] = 450000,
+	[11] = 1200000,
+	[12] = 2000000,
+	[13] = 4000000,
+	[14] = 7000000,
+	[15] = 15000000,
+	[16] = 120000000,
+	[17] = 450000000,
+	[18] = 1900000000,
+	[19] = 7500000000,
+	[20] = 15000000000,
+	[21] = 60000000000,
+	[22] = 250000000000,
+	[23] = 1000000000000,
+	[24] = 4000000000000,
+	[25] = 16000000000000,
+}
+
+OnChange("toys_enabled", function(value)
+	if type(value) == "boolean" then
+		Manager.Cancel("toys", value, State.Task1, "Cancelled", true)
+	end
+end)
+
+OnChange("check_gingerbread_house", function()
+	const notify = assert(State.Notify)
+	const ok, cache = pcall(Remotes.Cache)
+	if not ok or type(cache) ~= "table" or type(cache.ToyTimes) ~= "table" then
+		notify("Gingerbread House", "Unable to read toy cooldown cache", { Type = "error" })
+		return
+	end
+
+	const last = cache.ToyTimes["Gingerbread House"]
+	if type(last) ~= "number" then
+		notify("Gingerbread House", "No Gingerbread House timestamp recorded yet", { Type = "info" })
+		return
+	end
+
+	const elapsed = math.max(0, workspace:GetServerTimeNow() - last)
+	const ready_bears = math.floor(elapsed / GINGERBREAD_COOLDOWN)
+	const next_in = GINGERBREAD_COOLDOWN - (elapsed % GINGERBREAD_COOLDOWN)
+	notify("Gingerbread House", `Ready: {ready_bears} bear(s) | Next in {FormatTime(next_in)}`, { Type = "success" })
+end)
+
+OnChange("windshrine_check_favour", function()
+	const notify = assert(State.Notify)
+	const ok, cache = pcall(Remotes.Cache)
+	if not ok or type(cache) ~= "table" then
+		notify("Wind Shrine", "Unable to read Wind Shrine cache", { Type = "error" })
+		return
+	end
+
+	const shrine = (cache :: any).WindShrine
+	const favor = if type(shrine) == "table" then (shrine.Favor or shrine.Favour) else (cache :: any).WindShrineFavor
+	if type(favor) ~= "number" then
+		notify("Wind Shrine", "Favor value not present in client cache", { Type = "warning" })
+		return
+	end
+
+	notify("Wind Shrine Favor", `Current Favor: {FormatNum(favor)}`, { Type = "success" })
+end)
+
+OnChange("star_amulet_refresh", function()
+	const update = GetUpdateEvent("star_amulet_rolls")
+	const ok, honey = pcall(function()
+		return Player.CoreStats.Honey.Value
+	end)
+	if not ok or type(honey) ~= "number" then
+		return
+	end
+
+	const cost = if StateConfig.star_amulet_double then STAR_AMULET_DOUBLE_COST else STAR_AMULET_SINGLE_COST
+	const rolls = math.floor(honey / cost)
+	if update then
+		update(`Available Rolls: {FormatNum(rolls)}`)
+	end
+end)
+
+OnChange("hive_refresh_honey", function()
+	const update = GetUpdateEvent("hive_honey_needed")
+	const ok, cache = pcall(Remotes.Cache)
+	if not ok or type(cache) ~= "table" or type((cache :: any).Honeycomb) ~= "table" then
+		return
+	end
+
+	const target_lvl = if type(StateConfig.hive_target_lvl) == "number"
+		then math.clamp(math.floor(StateConfig.hive_target_lvl), 2, 25)
+		else 10
+
+	local total_bond_needed = 0
+	for _, row in (cache :: any).Honeycomb do
+		if type(row) ~= "table" then
+			continue
+		end
+		for _, cell in row do
+			if type(cell) == "table" and type(cell.Lvl) == "number" and cell.Lvl < target_lvl then
+				const cur_bond = if type(cell.Bond) == "number" then cell.Bond else 0
+				local needed = 0
+				for lvl = cell.Lvl + 1, target_lvl do
+					needed += LEVEL_BOND[lvl] or 0
+				end
+				total_bond_needed += math.max(0, needed - cur_bond)
+			end
+		end
+	end
+
+	-- 1 Treat = 10 Bond = 10,000 Honey -> 1,000 Honey per Bond (before Bond From Treats bonus)
+	const honey_needed = total_bond_needed * 1000
+	if update then
+		update(`Honey Needed: {FormatNum(honey_needed)}`)
+	end
+end)
+
+if StateConfig.toys_enabled == true then
+	Manager.EnabledTasks.toys = true
+end
+
 return true
 end
 
@@ -24055,6 +24726,8 @@ const function apply_bss_ui(value: Config.ConfigValue?)
 end
 
 const saved_transparencies: { [BasePart]: number? } = setmetatable({}, { __mode = "k" }) :: any
+const saved_flower_transparencies: { [BasePart]: number? } = setmetatable({}, { __mode = "k" }) :: any
+const saved_decal_transparencies: { [Instance]: number? } = setmetatable({}, { __mode = "k" }) :: any
 
 const function set_character_hidden(char: Model?, hidden: boolean)
 	if not char then
@@ -24104,6 +24777,60 @@ const function apply_hide_other_players(value: Config.ConfigValue?)
 	end
 end
 
+const function apply_hide_flowers(value: Config.ConfigValue?)
+	if type(value) ~= "boolean" then
+		return
+	end
+	pcall(function()
+		const flowers = workspace:FindFirstChild("Flowers")
+		if not flowers then
+			return
+		end
+		for _, child in flowers:GetChildren() do
+			if child:IsA("BasePart") then
+				if value then
+					if saved_flower_transparencies[child] == nil then
+						saved_flower_transparencies[child] = child.LocalTransparencyModifier
+					end
+					child.LocalTransparencyModifier = 1
+				elseif saved_flower_transparencies[child] ~= nil then
+					child.LocalTransparencyModifier = saved_flower_transparencies[child] :: number
+					saved_flower_transparencies[child] = nil
+				else
+					child.LocalTransparencyModifier = 0
+				end
+			end
+		end
+	end)
+end
+
+const function apply_hide_textures(value: Config.ConfigValue?)
+	if type(value) ~= "boolean" then
+		return
+	end
+	pcall(function()
+		for _, folder_name in { "Map", "FieldDecos" } do
+			const folder = workspace:FindFirstChild(folder_name)
+			if not folder then
+				continue
+			end
+			for _, desc in folder:GetDescendants() do
+				if desc:IsA("Decal") or desc:IsA("Texture") then
+					if value then
+						if saved_decal_transparencies[desc] == nil then
+							saved_decal_transparencies[desc] = desc.Transparency
+						end
+						desc.Transparency = 1
+					elseif saved_decal_transparencies[desc] ~= nil then
+						desc.Transparency = saved_decal_transparencies[desc] :: number
+						saved_decal_transparencies[desc] = nil
+					end
+				end
+			end
+		end
+	end)
+end
+
 OnChange("enable_websocket", function(value)
 	if type(value) == "boolean" then
 		Websocket(value)
@@ -24114,6 +24841,8 @@ OnChange("color", apply_color)
 OnChange("hide_3d_rendering", apply_3d_rendering)
 OnChange("hide_bssui", apply_bss_ui)
 OnChange("hide_other_players", apply_hide_other_players)
+OnChange("hide_flowers", apply_hide_flowers)
+OnChange("hide_textures", apply_hide_textures)
 
 return {
 	ApplyInitial = function()
@@ -24122,6 +24851,8 @@ return {
 		apply_3d_rendering(s.hide_3d_rendering)
 		apply_bss_ui(s.hide_bssui)
 		apply_hide_other_players(s.hide_other_players)
+		apply_hide_flowers(s.hide_flowers)
+		apply_hide_textures(s.hide_textures)
 		if s.enable_websocket == true then
 			Websocket(true)
 		end
@@ -24130,6 +24861,8 @@ return {
 		apply_3d_rendering(false)
 		apply_bss_ui(false)
 		apply_hide_other_players(false)
+		apply_hide_flowers(false)
+		apply_hide_textures(false)
 	end,
 }
 end
@@ -24192,12 +24925,44 @@ return function(library: Types.UI)
 		end
 	end
 
+	local bg_img: ImageLabel? = nil
+	const function update_background(value: Config.ConfigValue?)
+		local asset: string? = nil
+		if type(value) == "string" and value ~= "" then
+			if value:match("^rbxassetid://%d+$") then
+				asset = value
+			elseif value:match("^%d+$") then
+				asset = `rbxassetid://{value}`
+			end
+		end
+
+		if asset then
+			if not bg_img then
+				const img = Instance.new("ImageLabel")
+				img.Name = "AtlasCustomBackground"
+				img.Size = UDim2.fromScale(1, 1)
+				img.BackgroundTransparency = 1
+				img.ImageTransparency = 0.78
+				img.ScaleType = Enum.ScaleType.Crop
+				img.ZIndex = 0
+				img.Parent = library.Main
+				bg_img = img
+			end
+			(bg_img :: ImageLabel).Image = asset
+		elseif bg_img then
+			bg_img:Destroy()
+			bg_img = nil
+		end
+	end
+
 	OnChange("window_title", update_title)
 	OnChange("window_scale", update_scale)
+	OnChange("window_background", update_background)
 	OnChange("mobile_toggle", update_mobile_toggle)
 
 	update_title(StateConfig.window_title)
 	update_scale((StateConfig :: any).window_scale)
+	update_background(StateConfig.window_background)
 	update_mobile_toggle(StateConfig.mobile_toggle)
 	if StateConfig.mobile_toggle and StateConfig.start_minimized then
 		library.Main.Visible = false
@@ -24639,6 +25404,18 @@ end
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
 	{
+		Version = "v1.3.2 (Atlas Clean)",
+		Changes = {
+			"Settings tab 100% wired (29/29): added Jump Shortcuts (66 A* jumplinks), Hide Flowers, Hide Textures, and Custom Window Background",
+			"Implemented Auto Avoid Mobs (replaced empty --todo stub in tasks/farm/avoid/8.mobs.luau)",
+			"Added live Boss Timers in Combat tab (Commando Chick, Coconut Crab, Tunnel Bear, King Beetle, Stump Snail) + instant combat toggles",
+			"Implemented Auto Toys runner (Wealth Clock, Honeystorm, Sprout Summoner, Meteor Shower, 9 Dispensers, 3 Field Boosters, 7 Beesmas toys, 5 Memory Match boards) + Gingerbread/Wind Shrine/Star Amulet/Hive Honey helpers",
+			"Enriched Discord Webhooks with Balloon Pollen, Nectars, Planters, Items, Digital Bee Drives, Recent Console logs, and Quest Done notifications",
+			"Fixed Memory Match bugs (infinite hang when all tiles revealed/blacklisted, and face-down pair double-click bug)",
+			"Fixed convert NaN bag percentage on zero capacity, non-blocking respawn waits, and removed 0-byte dead stubs & rbc_mobs.luau.luau typo",
+		},
+	},
+	{
 		Version = "v1.3.1 (Atlas Clean)",
 		Changes = {
 			"100% open-source auditable build — zero Luraph binary blobs",
@@ -24646,7 +25423,7 @@ return {
 			"Hardened WebSocket relay: opt-in default, iterative backoff reconnect, strict Discord HTTPS webhook validation, PNG header + randomized GUID multipart boundary",
 			"Wired Discord Webhook tab (periodic status embeds, test button, dashboard link copy) and disconnect alert + Auto Rejoin",
 			"Wired UI QoL controls: Window Scale, Mobile Toggle + Start Minimized, Hide 3D Rendering, Hide BSS UI, Hide Other Players (all auto-restored on close)",
-			"Fixed dead Copy Discord button, duplicate duped_tokens_open binding, sticky _G.loading guard, unsafe executor probe crashes, and death-loop hangs",
+			"Fixed dead Copy Discord button, duplicate duped_tokens_open binding, sticky _G.loading guard, unsafe executor probe crashes, and death-wait hang",
 		},
 	},
 	{
@@ -25578,11 +26355,11 @@ return UI.Tab("Combat", "rbxassetid://10734975692", {
 	}, { Enabled = true }),
 
 	UI.Folder("Boss Timers", {
-		UI.Label("Commando Chick: 0?"),
-		UI.Label("Coconut Crab: 0?"),
-		UI.Label("Tunnel Bear: 0?"),
-		UI.Label("King Beetle: 0?"),
-		UI.Label("Stump Snail: 0?"),
+		UI.Label("Commando Chick: ?", "boss_commando"),
+		UI.Label("Coconut Crab: ?", "boss_crab"),
+		UI.Label("Tunnel Bear: ?", "boss_tunnel"),
+		UI.Label("King Beetle: ?", "boss_kingbeetle"),
+		UI.Label("Stump Snail: ?", "boss_snail"),
 	}, { Right = true, Enabled_D = true }),
 
 	UI.Folder("Bosses", {

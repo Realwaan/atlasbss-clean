@@ -55,12 +55,44 @@ return function(library: Types.UI)
 		end
 	end
 
+	local bg_img: ImageLabel? = nil
+	const function update_background(value: Config.ConfigValue?)
+		local asset: string? = nil
+		if type(value) == "string" and value ~= "" then
+			if value:match("^rbxassetid://%d+$") then
+				asset = value
+			elseif value:match("^%d+$") then
+				asset = `rbxassetid://{value}`
+			end
+		end
+
+		if asset then
+			if not bg_img then
+				const img = Instance.new("ImageLabel")
+				img.Name = "AtlasCustomBackground"
+				img.Size = UDim2.fromScale(1, 1)
+				img.BackgroundTransparency = 1
+				img.ImageTransparency = 0.78
+				img.ScaleType = Enum.ScaleType.Crop
+				img.ZIndex = 0
+				img.Parent = library.Main
+				bg_img = img
+			end
+			(bg_img :: ImageLabel).Image = asset
+		elseif bg_img then
+			bg_img:Destroy()
+			bg_img = nil
+		end
+	end
+
 	OnChange("window_title", update_title)
 	OnChange("window_scale", update_scale)
+	OnChange("window_background", update_background)
 	OnChange("mobile_toggle", update_mobile_toggle)
 
 	update_title(StateConfig.window_title)
 	update_scale((StateConfig :: any).window_scale)
+	update_background(StateConfig.window_background)
 	update_mobile_toggle(StateConfig.mobile_toggle)
 	if StateConfig.mobile_toggle and StateConfig.start_minimized then
 		library.Main.Visible = false

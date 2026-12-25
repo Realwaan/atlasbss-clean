@@ -13,6 +13,7 @@ export type Console = {
 	read Error: (...unknown) -> (),
 	read Table: (...unknown) -> (),
 	read Status: (ignore: boolean?, ...unknown) -> (),
+	read GetRecentLines: (limit: number?) -> { string },
 }
 
 return function(parent: ScreenGui, main_window: GuiObject): Console
@@ -51,6 +52,7 @@ return function(parent: ScreenGui, main_window: GuiObject): Console
 		Error = output.Error,
 		Table = output.Table,
 		Status = output.Status,
+		GetRecentLines = output.GetRecentLines,
 	}
 
 	main.Parent = parent
