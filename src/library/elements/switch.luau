@@ -87,6 +87,18 @@ return function(
 		text_btn.Position = UDim2.fromOffset(22, 0)
 	end
 
+	const label_hit = Instance.new("TextButton")
+	label_hit.Name = "LabelHit"
+	label_hit.AutoButtonColor = false
+	label_hit.BackgroundTransparency = 1
+	label_hit.BorderSizePixel = 0
+	label_hit.Text = ""
+	const hit_x = if indent then 45 else 23
+	const hit_right = if settings_action and tooltip then 44 elseif settings_action or tooltip then 22 else 0
+	label_hit.Position = UDim2.fromOffset(hit_x, 0)
+	label_hit.Size = UDim2.new(1, -hit_x - hit_right, 1, 0)
+	label_hit.Parent = instance
+
 	if tooltip then
 		const indicator = Instance.new("ImageButton")
 		indicator.AutoButtonColor = false
@@ -168,9 +180,16 @@ return function(
 				message = "No bee selected"
 			end ]]
 		elseif options.Group then
+			const ok, data = pcall(Cache)
+			if not ok or type(data) ~= "table" or type(data.Groups) ~= "table" then
+				if State.Notify then
+					State.Notify(title, "Group membership unavailable. Try again later.", { Type = "warning" })
+				end
+				return false
+			end
 			local joined
 
-			for _, group in Cache().Groups do
+			for _, group in data.Groups do
 				if group == GROUP_ID then
 					joined = true
 					break
@@ -204,12 +223,15 @@ return function(
 		end
 	end
 
-	text_btn.Activated:Connect(function()
+	const function toggle()
 		const value = not enabled
 		if not confirm or confirm(value) then
 			set_value(value, true)
 		end
-	end)
+	end
+
+	text_btn.Activated:Connect(toggle)
+	label_hit.Activated:Connect(toggle)
 
 	Config.BindUpdate(instance, id, function(new_value)
 		if type(new_value) == "boolean" then

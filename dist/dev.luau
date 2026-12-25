@@ -33,7 +33,7 @@ end
 _G.dev = true
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.4.1"
+return "Atlas Clean v1.4.2"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -238,6 +238,7 @@ local EXCLUDED_FROM_EXPORT = {
 }
 
 local SECRETS_PATH = "atlas/_secrets.json"
+local secrets_load_failed = false
 
 local function values_equal(a, b)
 	if a == b then
@@ -337,10 +338,14 @@ local function Export(include_excluded)
 		end
 	end
 
-	return HttpService:JSONEncode(config)
+	-- Empty Luau tables may encode as arrays. Config imports expect objects.
+	return if next(config) == nil then "{}" else HttpService:JSONEncode(config)
 end
 
 local function SaveSecrets()
+	if secrets_load_failed then
+		return false, "Private settings could not be loaded. Repair the file and reload before saving."
+	end
 	local secrets = {}
 	for id in EXCLUDED_FROM_EXPORT do
 		local default = Defaults[id]
@@ -360,24 +365,26 @@ local function SaveSecrets()
 end
 
 local function LoadSecrets()
-	if not isfile(SECRETS_PATH) then
-		return true, nil
+	local ok, decoded = pcall(function()
+		if not isfile(SECRETS_PATH) then return {} end
+		local raw = readfile(SECRETS_PATH)
+		if not raw:match("^%s*{") and not raw:match("^%s*%[%s*%]%s*$") then return nil end
+		return HttpService:JSONDecode(raw)
+	end)
+	secrets_load_failed = not ok or type(decoded) ~= "table"
+	if not secrets_load_failed then
+		for id in EXCLUDED_FROM_EXPORT do
+			if Defaults[id] ~= nil and decoded[id] ~= nil and type(Defaults[id]) ~= type(decoded[id]) then
+				secrets_load_failed = true
+				break
+			end
+		end
 	end
-
-	local ok, raw = pcall(readfile, SECRETS_PATH)
-	if not ok then
-		return false, `Failed to read secrets file: {raw}`
-	end
-
-	local ok2, decoded = pcall(HttpService.JSONDecode, HttpService, raw)
-	if not ok2 or type(decoded) ~= "table" then
-		return false, `Failed to decode secrets JSON: {decoded}`
-	end
-
+	-- Clear stale credentials even if loading failed. Never log raw JSON or decoder errors.
 	for id in EXCLUDED_FROM_EXPORT do
 		local default = Defaults[id]
-		local value = decoded[id]
-		if default ~= nil and value ~= nil and type(value) == type(default) then
+		if default ~= nil then
+			local value = if not secrets_load_failed and decoded[id] ~= nil then decoded[id] else default
 			StateConfig[id] = value
 			local events_map = Events[id]
 			if events_map and events_map.Update then
@@ -385,7 +392,7 @@ local function LoadSecrets()
 			end
 		end
 	end
-
+	if secrets_load_failed then return false, "Failed to load private settings. The original file was preserved." end
 	return true, nil
 end
 
@@ -440,8 +447,11 @@ local function SaveConfig(now, force)
 
 		local ok, err = WriteConfig(State.ActiveConfig)
 		if not ok then return false, err end
-		local ok_s, err_s = SaveSecrets()
-		if not ok_s then return false, err_s end
+		-- Keep ordinary profiles usable while a damaged private file is protected.
+		if not secrets_load_failed then
+			local ok_s, err_s = SaveSecrets()
+			if not ok_s then return false, err_s end
+		end
 		changed = false
 	else
 		changed = true
@@ -489,6 +499,14 @@ end
 --- `silent = true` skips calling the action and automatic save but still updates the UI.
 local function Set(id, value, silent)
 	local old = StateConfig[id]
+	if secrets_load_failed and EXCLUDED_FROM_EXPORT[id] then
+		local events = Events[id]
+		if events and events.Update and old ~= nil then events.Update(old) end
+		if State.Notify then
+			State.Notify("Private settings unavailable", "Repair the private settings file and reload the profile before editing.", { Type = "error" })
+		end
+		return false
+	end
 	if values_equal(old, value) then
 		return false
 	end
@@ -502,8 +520,11 @@ local function Set(id, value, silent)
 		if update then update(value) end
 		-- stylua: ignore end
 
-		for _, listener in events_map.Listeners do
-			listener(value)
+		-- A listener can remove itself or open a replacement widget during an update.
+		if #events_map.Listeners > 0 then
+			for _, listener in table.clone(events_map.Listeners) do
+				listener(value)
+			end
 		end
 	end
 
@@ -538,7 +559,9 @@ local function BindUpdate(instance, id, update)
 	events.Update = update
 
 	instance.Destroying:Once(function()
-		events.Update = nil
+		if events.Update == update then
+			events.Update = nil
+		end
 	end)
 end
 
@@ -3249,7 +3272,7 @@ return function(
 		end)
 	end)
 
-	Config.GetEvents(id).Update = function(new_value)
+	Config.BindUpdate(instance, id, function(new_value)
 		if type(new_value) == "string" then
 			local ok, parsed_color = pcall(Color3.fromHex, new_value)
 
@@ -3262,7 +3285,7 @@ return function(
 				end
 			end
 		end
-	end
+	end)
 
 	return instance
 end
@@ -3803,19 +3826,28 @@ return function(
 		if #choices > 0 then
 			apply_filter()
 			set_open(true)
+		else
+			local notify = __ATLAS_REQUIRE("@s/state").Notify
+			if notify then notify(title, "No choices are available.", { Type = "warning" }) end
 		end
 	end)
 
 	local events_map = Config.GetEvents(id)
 
-	events_map.Update = function(new_value)
+	Config.BindUpdate(instance, id, function(new_value)
 		if not clear then
 			set_value(new_value)
 		end
-	end
-	events_map.DropdownClose = function()
+	end)
+	local function close()
 		set_open(false)
 	end
+	events_map.DropdownClose = close
+	instance.Destroying:Once(function()
+		if events_map.DropdownClose == close then
+			events_map.DropdownClose = nil
+		end
+	end)
 
 	instance.Parent = parent
 	return instance
@@ -4114,11 +4146,11 @@ return function(parent, text, id, options)
 	label.Text = text
 
 	if id then
-		Config.GetEvents(id).Update = function(new_text)
+		Config.BindUpdate(label, id, function(new_text)
 			if type(new_text) == "string" then
 				label.Text = new_text
 			end
-		end
+		end)
 	end
 
 	local frame = label
@@ -4570,6 +4602,18 @@ return function(
 		text_btn.Position = UDim2.fromOffset(22, 0)
 	end
 
+	local label_hit = Instance.new("TextButton")
+	label_hit.Name = "LabelHit"
+	label_hit.AutoButtonColor = false
+	label_hit.BackgroundTransparency = 1
+	label_hit.BorderSizePixel = 0
+	label_hit.Text = ""
+	local hit_x = if indent then 45 else 23
+	local hit_right = if settings_action and tooltip then 44 elseif settings_action or tooltip then 22 else 0
+	label_hit.Position = UDim2.fromOffset(hit_x, 0)
+	label_hit.Size = UDim2.new(1, -hit_x - hit_right, 1, 0)
+	label_hit.Parent = instance
+
 	if tooltip then
 		local indicator = Instance.new("ImageButton")
 		indicator.AutoButtonColor = false
@@ -4651,9 +4695,16 @@ return function(
 				message = "No bee selected"
 			end ]]
 		elseif options.Group then
+			local ok, data = pcall(Cache)
+			if not ok or type(data) ~= "table" or type(data.Groups) ~= "table" then
+				if State.Notify then
+					State.Notify(title, "Group membership unavailable. Try again later.", { Type = "warning" })
+				end
+				return false
+			end
 			local joined
 
-			for _, group in Cache().Groups do
+			for _, group in data.Groups do
 				if group == GROUP_ID then
 					joined = true
 					break
@@ -4687,12 +4738,15 @@ return function(
 		end
 	end
 
-	text_btn.Activated:Connect(function()
+	local function toggle()
 		local value = not enabled
 		if not confirm or confirm(value) then
 			set_value(value, true)
 		end
-	end)
+	end
+
+	text_btn.Activated:Connect(toggle)
+	label_hit.Activated:Connect(toggle)
 
 	Config.BindUpdate(instance, id, function(new_value)
 		if type(new_value) == "boolean" then
@@ -5332,6 +5386,8 @@ local State = __ATLAS_REQUIRE("@s/state")
 
 return function(title, message, mode)
 	local expires_at = 0
+	local pending_text
+	local pending_value
 
 	return function(value)
 		if (mode == "Enable" and value == false) or (mode == "Disable" and value == true) then
@@ -5342,12 +5398,14 @@ return function(title, message, mode)
 		local text = if type(message) == "function" then message() else message
 		local now = os.clock()
 
-		if now < expires_at then
+		if now < expires_at and pending_text == text and pending_value == value then
 			expires_at = 0
 			return true
 		end
 
 		expires_at = now + 4
+		pending_text = text
+		pending_value = value
 		local notify = assert(State.Notify)
 		notify(title, text, { Type = "warning" })
 		return false
@@ -5995,7 +6053,8 @@ end
 __ATLAS_MODS["@s/library/features/search"] = function()
 local Types = __ATLAS_REQUIRE("@s/types")
 local State = __ATLAS_REQUIRE("@s/state")
-local StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local StateConfig = Config.Values
 
 local UserInputService = __ATLAS_REQUIRE("@s/services").UserInputService
 local Listeners = __ATLAS_REQUIRE("@s/core/listeners")
@@ -6095,7 +6154,7 @@ return function(ui)
 		shown = 0
 
 		if search_query == "" then
-			result_count.Text = "Search settings by name or section"
+			result_count.Text = "Try “User Interface” or “Window Title”"
 		else
 			local total = 0
 			for _, item in items do
@@ -6145,7 +6204,9 @@ return function(ui)
 				local id = item.ID
 				local value = if id then StateConfig[id] else nil
 
-				if value == nil then
+				if id and Config.ExcludedFromExport[id] then
+					button.Value.Text = "Private"
+				elseif value == nil then
 					button.Value.Text = item.Kind
 				elseif type(value) == "boolean" then
 					button.Value.Text = if value then "On" else "Off"
@@ -6303,7 +6364,8 @@ local function CreateContents(parent)
 	text_box.ClearTextOnFocus = false
 	text_box.Font = Enum.Font.GothamMedium
 	text_box.PlaceholderColor3 = Color3.fromRGB(200, 200, 200)
-	text_box.PlaceholderText = "Placeholder..."
+	text_box.PlaceholderText = "Search by name, section or ID"
+	text_box.Text = ""
 	text_box.TextColor3 = Color3.fromRGB(200, 200, 200)
 	text_box.TextSize = 13
 	text_box.TextXAlignment = Enum.TextXAlignment.Left
@@ -6318,7 +6380,7 @@ local function CreateContents(parent)
 	result_count.TextColor3 = Color3.fromRGB(200, 200, 200)
 	result_count.TextSize = 13
 	result_count.TextXAlignment = Enum.TextXAlignment.Left
-	result_count.Text = "Search settings by name or section."
+	result_count.Text = ""
 	result_count.Size = UDim2.new(1, -15, 0, 16)
 	result_count.Parent = parent
 
@@ -6484,7 +6546,7 @@ local function create_search_item(
 		Path = path,
 		Kind = kind,
 		ID = id,
-		SearchText = string.lower(`{title}{id or ""}`),
+		SearchText = string.lower(`{title} {id or ""} {path}`),
 		IsAvailable = is_available,
 		NavigateTo = navigate_to,
 	}
@@ -9207,6 +9269,15 @@ local function FarmParticle(
 
 				return true
 			end
+		end
+
+		if StateConfig["tween_enabled"] == true and StateConfig["tween_farm"] == true then
+			local target_y = if pos.Y > 1 and math.abs(pos.Y - player_pos.Y) <= 10 then pos.Y else player_pos.Y
+			if not TweenTo(Vector3.new(pos.X, target_y, pos.Z), StateConfig["tween_speed"], false, true) then
+				return false
+			end
+			walking = true
+			continue
 		end
 
 		walking = true
@@ -19398,12 +19469,15 @@ local function zero_velocity(root)
 	end)
 end
 
-local function TweenTo(target, speed)
+local function TweenTo(target, speed, force, in_field)
 	local character = State.Character
 	local humanoid = State.Humanoid
 	local root = State.Root
 
 	if not root or not humanoid or Stopped(humanoid) or not State.Active then
+		return false
+	end
+	if in_field and Context.Cancelled2 then
 		return false
 	end
 
@@ -19420,6 +19494,9 @@ local function TweenTo(target, speed)
 	local duration = math.clamp(distance / spd, 0.05, 30)
 
 	local saved_collide = set_noclip(character)
+	pcall(function()
+		humanoid:Move(Vector3.zero, false)
+	end)
 	zero_velocity(root)
 
 	local info = TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
@@ -19436,7 +19513,12 @@ local function TweenTo(target, speed)
 	local aborted = false
 
 	while not finished and os.clock() < deadline do
-		if Stopped(humanoid) or not State.Active or StateConfig["tween_enabled"] ~= true then
+		if
+			Stopped(humanoid)
+			or not State.Active
+			or (not force and StateConfig["tween_enabled"] ~= true)
+			or (in_field and (Context.Cancelled2 or StateConfig["tween_farm"] ~= true))
+		then
 			aborted = true
 			break
 		end
@@ -21106,6 +21188,7 @@ end
 __ATLAS_MODS["@s/tasks/farm/3.movetofield"] = function()
 local Manager = __ATLAS_REQUIRE("@s/core/manager")
 local State = __ATLAS_REQUIRE("@s/state")
+local ConfigValues = __ATLAS_REQUIRE("@s/core/config").Values
 
 local Movement = __ATLAS_REQUIRE("@s/movement")
 local Pathfind = __ATLAS_REQUIRE("@s/movement/pathfinding").Pathfind
@@ -21132,6 +21215,10 @@ Manager.Add("movetofield", function(context)
 
 	if field == "Coconut Field" then
 		pos += Vector3.new(0, 0, -10)
+	end
+
+	if ConfigValues["tween_enabled"] == true then
+		pos += Vector3.new(0, 3.5, 0)
 	end
 
 	if not Pathfind(pos, field) then
@@ -26875,6 +26962,7 @@ local Listeners = __ATLAS_REQUIRE("@s/core/listeners")
 local Websocket = __ATLAS_REQUIRE("@s/integrations/websocket")
 local Diagnostics = __ATLAS_REQUIRE("@s/remotes/diagnostics")
 local State = __ATLAS_REQUIRE("@s/state")
+local TweenTo = __ATLAS_REQUIRE("@s/movement/tween").TweenTo
 
 local function apply_color(value)
 	if type(value) ~= "string" then
@@ -27092,12 +27180,52 @@ local function apply_walkspeed(enabled)
 	end
 end
 
-OnChange("tween_enabled", function()
+OnChange("tween_enabled", function(value)
 	State.Context.Cancelled = true
+	if State.Notify then
+		local spd = if type(Config.Values["tween_speed"]) == "number" then Config.Values["tween_speed"] else 65
+		if value == true then
+			State.Notify("Tween Movement", `Enabled ({spd} studs/s)`, { Type = "success" })
+		elseif value == false then
+			State.Notify("Tween Movement", "Disabled (reverted to A* walking)", { Type = "info" })
+		end
+	end
+end)
+
+OnChange("tween_farm", function(value)
+	State.Context.Cancelled2 = true
+	if value == true and Config.Values["tween_enabled"] ~= true then
+		Config.Set("tween_enabled", true)
+	end
 end)
 
 OnChange("tween_speed", function()
-	-- Read dynamically by movement/tween.luau on every Move()
+	-- Read dynamically by movement/tween.luau on every TweenTo()
+end)
+
+OnChange("tween_to_field", function()
+	local notify = State.Notify
+	local field_name = Config.Values["field"]
+	local zones = if workspace then workspace:FindFirstChild("FlowerZones") else nil
+	local zone = if zones and type(field_name) == "string" then zones:FindFirstChild(field_name) else nil
+	if not zone or not zone:IsA("BasePart") then
+		if notify then
+			notify("Tween Movement", `Field not found: {tostring(field_name)}`, { Type = "error" })
+		end
+		return
+	end
+
+	local spd = if type(Config.Values["tween_speed"]) == "number" then Config.Values["tween_speed"] else 65
+	if notify then
+		notify("Tween Movement", `Tweening to {field_name} ({spd} studs/s)`, { Type = "info" })
+	end
+	State.Context.Cancelled = nil
+	task.spawn(function()
+		local ok = TweenTo(zone.Position + Vector3.new(0, 3.5, 0), spd, true)
+		if notify and not ok then
+			notify("Tween Movement", `Tween to {field_name} stopped`, { Type = "warning" })
+		end
+	end)
 end)
 
 OnChange("walkspeed_enabled", apply_walkspeed)
@@ -27679,6 +27807,15 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.4.2 (Atlas Clean)",
+		Changes = {
+			"Made all Movement controls always visible in Settings -> Movement (no hidden ShowIf sliders): Enable Tween Movement, Tween In-Field (Tokens), Tween Speed slider, 1-click Tween To Selected Field button, Custom WalkSpeed, and WalkSpeed slider",
+			"Wired in-field token & flower tweening (tween_farm in FarmParticle with safe ground-Y preservation for flat flower targets) and fixed movetofield floor clearance (+3.5 studs Y when tweening)",
+			"Added immediate notification feedback on Tween Movement toggle and 1-click Tween To Selected Field execution",
+			"Included UI & config reliability fixes: secret redaction in Search, Search by section/ID, target-bound Confirm prompts, damaged _secrets.json preservation, widget cleanup, and empty dropdown warnings",
+		},
+	},
 	{
 		Version = "v1.4.1 (Atlas Clean)",
 		Changes = {
@@ -29546,17 +29683,20 @@ return UI.Tab("Settings", Utils.SettingsIcon, {
 	UI.Folder("Movement", {
 		UI.Switch("Use Red Cannon", "cannon", false),
 		UI.Switch("Use Jump Shortcuts", "jump_shortcuts", false),
-		UI.Switch("Use Tween Movement", "tween_enabled", false, {
-			Tooltip = "Smoothly tweens directly to targets instead of A* walking",
+		UI.Switch("Enable Tween Movement", "tween_enabled", false, {
+			Tooltip = "Tweens directly to fields, hive, toys, and NPCs instead of A* walking",
+		}),
+		UI.Switch("Tween In-Field (Tokens)", "tween_farm", false, {
+			Indent = true,
+			Tooltip = "Also tweens to tokens and flowers while farming inside a field",
 		}),
 		UI.Slider("Tween Speed (studs/s)", "tween_speed", 20, 150, 65, {
 			Indent = true,
-			ShowIf = { Id = "tween_enabled" },
 		}),
+		UI.Button("Tween To Selected Field", "tween_to_field"),
 		UI.Switch("Custom WalkSpeed", "walkspeed_enabled", false),
 		UI.Slider("WalkSpeed", "walkspeed_value", 16, 120, 60, {
 			Indent = true,
-			ShowIf = { Id = "walkspeed_enabled" },
 		}),
 	}, { Enabled = true }),
 
@@ -30217,9 +30357,38 @@ end
 --- If called from LoadConfig then old config is already saved.
 local function ImportJSON(json_string, loaded_name)
 	-- stylua: ignore start
+	-- Older local profiles may contain [] when all settings were at defaults.
+	local legacy_empty = loaded_name ~= nil and json_string:match("^%s*%[%s*%]%s*$") ~= nil
+	if not legacy_empty and not json_string:match("^%s*{") then
+		return false, "Expected a JSON object containing settings"
+	end
 	local ok, content = pcall(HttpService.JSONDecode, HttpService, json_string)
-	if not ok or type(content) ~= "table" then return false, `Failed to decode JSON: {content}` end
+	if not ok or type(content) ~= "table" then return false, "Invalid config JSON" end
 	-- stylua: ignore end
+
+	if not next(content) and not legacy_empty and not json_string:match("^%s*{%s*}%s*$") then
+		return false, "No settings in config"
+	end
+	if next(content) then
+		local recognized = false
+		for id, value in content do
+			local default = Defaults[id]
+			if default ~= nil and not Config.ExcludedFromExport[id] then
+				recognized = true
+				if type(default) == "number" then
+					-- Older numeric text boxes saved strings.
+					local numeric = if type(value) == "string" and not Sliders[id] then tonumber(value) else value
+					if type(numeric) ~= "number" or not (math.abs(numeric) < math.huge) then
+						return false, `Invalid number for {id}`
+					end
+					content[id] = numeric
+				elseif type(value) ~= type(default) then
+					return false, `Invalid value for {id}`
+				end
+			end
+		end
+		if not recognized then return false, "No recognized settings in config" end
+	end
 
 	if loaded_name then
 		local valid, reason = validate_name(loaded_name)
@@ -30242,10 +30411,6 @@ local function ImportJSON(json_string, loaded_name)
 
 		local old = StateConfig[id]
 		local import = content[id]
-		-- Legacy numeric text boxes were saved both as strings and as numbers.
-		if type(default) == "number" and not Sliders[id] and type(import) == "string" then
-			import = tonumber(import)
-		end
 		local new = default
 
 		if type(import) == "table" and type(default) == "table" then

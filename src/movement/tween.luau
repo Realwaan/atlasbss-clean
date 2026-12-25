@@ -47,12 +47,15 @@ const function zero_velocity(root: BasePart)
 	end)
 end
 
-const function TweenTo(target: Vector3, speed: number?): boolean
+const function TweenTo(target: Vector3, speed: number?, force: boolean?, in_field: boolean?): boolean
 	const character = State.Character
 	const humanoid = State.Humanoid
 	const root = State.Root
 
 	if not root or not humanoid or Stopped(humanoid) or not State.Active then
+		return false
+	end
+	if in_field and Context.Cancelled2 then
 		return false
 	end
 
@@ -69,6 +72,9 @@ const function TweenTo(target: Vector3, speed: number?): boolean
 	const duration = math.clamp(distance / spd, 0.05, 30)
 
 	const saved_collide = set_noclip(character)
+	pcall(function()
+		humanoid:Move(Vector3.zero, false)
+	end)
 	zero_velocity(root)
 
 	const info = TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
@@ -85,7 +91,12 @@ const function TweenTo(target: Vector3, speed: number?): boolean
 	local aborted = false
 
 	while not finished and os.clock() < deadline do
-		if Stopped(humanoid) or not State.Active or StateConfig["tween_enabled"] ~= true then
+		if
+			Stopped(humanoid)
+			or not State.Active
+			or (not force and StateConfig["tween_enabled"] ~= true)
+			or (in_field and (Context.Cancelled2 or StateConfig["tween_farm"] ~= true))
+		then
 			aborted = true
 			break
 		end

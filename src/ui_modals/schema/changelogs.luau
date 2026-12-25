@@ -1,5 +1,14 @@
 return {
 	{
+		Version = "v1.4.2 (Atlas Clean)",
+		Changes = {
+			"Made all Movement controls always visible in Settings -> Movement (no hidden ShowIf sliders): Enable Tween Movement, Tween In-Field (Tokens), Tween Speed slider, 1-click Tween To Selected Field button, Custom WalkSpeed, and WalkSpeed slider",
+			"Wired in-field token & flower tweening (tween_farm in FarmParticle with safe ground-Y preservation for flat flower targets) and fixed movetofield floor clearance (+3.5 studs Y when tweening)",
+			"Added immediate notification feedback on Tween Movement toggle and 1-click Tween To Selected Field execution",
+			"Included UI & config reliability fixes: secret redaction in Search, Search by section/ID, target-bound Confirm prompts, damaged _secrets.json preservation, widget cleanup, and empty dropdown warnings",
+		},
+	},
+	{
 		Version = "v1.4.1 (Atlas Clean)",
 		Changes = {
 			"Fixed Auto Night Memory Match bug: verifies nighttime via BSS workspace.Platforms.NightPlatforms (moon steps CanCollide) with Lighting.ClockTime fallback before attempting the moon obby",

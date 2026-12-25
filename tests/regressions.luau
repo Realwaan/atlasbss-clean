@@ -245,6 +245,7 @@ check("Visual toggles preserve original visibility and clean up respawn listener
 	end
 	MockScreenGui.Enabled = false
 	MockScreenGui.IsA = function(_, kind) return kind == "ScreenGui" end
+	MODS["@s/movement/tween"] = MODS["@s/movement/tween"] or { TweenTo = function() return true end }
 	local listeners = load_mod("core/listeners", "@s/core/listeners")
 	local settings = load_mod("ui_config_actions/9.settings", "@s/ui_config_actions/9.settings")
 	settings.RestoreVisuals()
@@ -347,7 +348,7 @@ check("Night Memory Match checks NightPlatforms / ClockTime before running", fun
 	MODS["@s/features/memory_match"] = old_mm
 end)
 
-check("TweenTo moves smoothly, restores character CanCollide, and respects cancellation", function()
+check("Mock TweenTo checks duration, endpoint, final collision flag and pre-cancellation", function()
 	local services = MODS["@s/services"]
 	Vector3.zero = Vector3.new(0, 0, 0)
 	local old_v3_new = Vector3.new
@@ -400,10 +401,27 @@ check("TweenTo moves smoothly, restores character CanCollide, and respects cance
 	MockState.Context.Cancelled = true
 	assert(tween_mod.TweenTo(Vector3.new(200, 5, 0), 100) == false)
 	MockState.Context.Cancelled = nil
+
+	-- Force tween works even when tween_enabled is false (used by 1-click Tween To Selected Field)
+	Config.Set("tween_enabled", false, true)
+	assert(tween_mod.TweenTo(Vector3.new(10, 5, 0), 100, true) == true)
+	assert(MockState.Root.Position.X == 10)
+
+	-- 1-click tween_to_field action + tween_farm auto-enables tween_enabled
+	local settings = load_mod("ui_config_actions/9.settings", "@s/ui_config_actions/9.settings")
+	Config.Set("field", "Rose Field", true)
+	Config.RunAction("tween_to_field")
+	assert(MockState.Root.Position.X == -325 and MockState.Root.Position.Y == 23.5, "tween_to_field did not reach Rose Field +3.5Y")
+	Config.Set("tween_enabled", false, true)
+	Config.Set("tween_farm", true)
+	assert(Config.Values["tween_enabled"] == true, "Enabling tween_farm should auto-enable tween_enabled")
+	Config.Set("tween_farm", false, true)
+	Config.Set("tween_enabled", false, true)
+	settings.RestoreVisuals()
 	Vector3.new = old_v3_new
 end)
 
-check("Custom WalkSpeed enforces speed on Heartbeat and restores original WalkSpeed", function()
+check("Mock Heartbeat checks WalkSpeed update and restoration", function()
 	local services = MODS["@s/services"]
 	local hb = signal()
 	services.RunService = { Heartbeat = hb, Set3dRenderingEnabled = function() end }

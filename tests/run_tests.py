@@ -79,13 +79,19 @@ def main() -> int:
     ap.add_argument("--luau", help="Path to luau / luau.exe")
     ap.add_argument("--luau-ast", help="Path to luau-ast / luau-ast.exe")
     ap.add_argument("--controls", action="store_true", help="Report production control references by tab")
+    ap.add_argument("--matrix", action="store_true", help="Write the offline checks to FEATURE_MATRIX.md")
+    ap.add_argument("--units-only", action="store_true", help="Run mocked Luau tests without validating the dist build")
     args = ap.parse_args()
 
     luau_bin = find_bin(args.luau, "luau.exe" if os.name == "nt" else "luau")
-    ast_bin = find_bin(args.luau_ast, "luau-ast.exe" if os.name == "nt" else "luau-ast")
     root = os.path.abspath(args.root)
     src_dir = os.path.join(root, "src")
     dist_dir = os.path.join(root, "dist")
+    if args.units_only:
+        if args.controls or args.matrix:
+            ap.error("Control reports require a verified build")
+        return run_luau_tests(args, root, luau_bin)
+    ast_bin = find_bin(args.luau_ast, "luau-ast.exe" if os.name == "nt" else "luau-ast")
 
     # 1. AST parse every .luau file in src/ and dist/
     checked = 0
@@ -148,7 +154,14 @@ def main() -> int:
                 return 1
     print("[PASS] dist/script.luau and dist/dev.luau match reproducible bundle output bit-for-bit")
 
-    # 5. Runtime Luau bytecode + security & feature unit tests
+    if not compile_dist(dist_dir, luau_bin):
+        return 1
+    return run_luau_tests(args, root, luau_bin)
+
+
+def run_luau_tests(args, root: str, luau_bin: str) -> int:
+    src_dir = os.path.join(root, "src")
+    # Runtime unit tests only load individual modules with mocked services.
     pre_files = {
         "build_title": open(os.path.join(src_dir, "build_title.luau"), encoding="utf-8").read(),
         "core/config": open(os.path.join(src_dir, "core", "config.luau"), encoding="utf-8").read(),
@@ -163,19 +176,32 @@ def main() -> int:
         "tasks/main/22.planters": open(os.path.join(src_dir, "tasks", "main", "22.planters.luau"), encoding="utf-8").read(),
         "tasks/main/25.toys": open(os.path.join(src_dir, "tasks", "main", "25.toys.luau"), encoding="utf-8").read(),
         "utils/format": open(os.path.join(src_dir, "utils", "format.luau"), encoding="utf-8").read(),
-        "dist/script": open(os.path.join(dist_dir, "script.luau"), encoding="utf-8").read(),
-        "dist/dev": open(os.path.join(dist_dir, "dev.luau"), encoding="utf-8").read(),
-        "dist/loader": open(os.path.join(dist_dir, "loader.luau"), encoding="utf-8").read(),
     }
 
     for path in (Path(src_dir) / "ui_schema").glob("*.luau"):
         pre_files["ui_schema/" + path.stem] = path.read_text(encoding="utf-8")
+    for folder, modules in {
+        "library/elements": ("switch", "slider", "textbox", "label", "button", "dropdown", "colorpicker", "tab"),
+        "library": ("features/confirm", "show_if", "render_schema", "features/search/init", "features/search/prefabs"),
+        "ui_modals/schema": ("smiley", "duped_tokens", "materials", "memory_match", "stickers"),
+        "utils/constants": ("duped_tokens", "smiley"),
+        "movement/pathfinding": ("search", "nearest"),
+        "features": ("materials",),
+    }.items():
+        for module in modules:
+            key = f"{folder}/{module}"
+            pre_files[key] = (Path(src_dir) / (key + ".luau")).read_text(encoding="utf-8")
     for key in ("utils/autoload", "integrations/websocket", "ui_config_actions/8.webhook", "tasks/main/13.sprouts",
                 "core/listeners", "ui_config_actions/9.settings", "movement/field", "movement/tween", "tasks/tabs/2.farming",
                 "listeners/events/clouds", "listeners/events/flowers", "listeners/events/sprouts"):
         pre_files[key] = (Path(src_dir) / (key + ".luau")).read_text(encoding="utf-8")
 
-    # Test 5a: Compile stripped dist bundles under BOTH default and --fflags=false
+    return execute_harness(args, root, luau_bin, pre_files)
+
+
+def compile_dist(dist_dir: str, luau_bin: str) -> bool:
+    pre_files = {f"dist/{name}": (Path(dist_dir) / f"{name}.luau").read_text(encoding="utf-8")
+                 for name in ("script", "dev", "loader")}
     compile_only = (
         "local FILES = {\n"
         + "\n".join(f"  [{json.dumps(k)}] = {lua_long_str(pre_files[k])}," for k in ("dist/script", "dist/dev", "dist/loader"))
@@ -196,12 +222,14 @@ print("PASS_BYTECODE_STRICT")
             r = subprocess.run([luau_bin, *extra_flags, tf_c_path], capture_output=True, text=True, timeout=30)
             if r.returncode != 0 or "PASS_BYTECODE_STRICT" not in r.stdout:
                 print(f"[FAIL] luau {extra_flags} compile failed:\n{r.stderr}", file=sys.stderr)
-                return 1
+                return False
     finally:
         os.unlink(tf_c_path)
     print("[PASS] dist/{script,dev,loader}.luau compile cleanly via loadstring (default & --fflags=false)")
+    return True
 
-    # Test 5b: Full unit test harness
+
+def execute_harness(args, root: str, luau_bin: str, pre_files: dict[str, str]) -> int:
     lua_harness = (
         "local FILES = {\n"
         + "\n".join(f"  [{json.dumps(k)}] = {lua_long_str(v)}," for k, v in pre_files.items())
@@ -804,27 +832,29 @@ assert(mm_ok2 == true, "MemoryMatch failed to exit cleanly when all tiles reveal
 
 '''
         + (Path(root) / "tests" / "regressions.luau").read_text(encoding="utf-8")
+        + "\n" + (Path(root) / "tests" / "ui_audit.luau").read_text(encoding="utf-8")
+        + "\n" + (Path(root) / "tests" / "route_checks.luau").read_text(encoding="utf-8")
     )
 
     with tempfile.NamedTemporaryFile("w", suffix=".luau", delete=False, encoding="utf-8") as tf:
         tf.write(lua_harness)
         tf_path = tf.name
     try:
-        r = subprocess.run([luau_bin, tf_path], capture_output=True, text=True, timeout=30)
+        r = subprocess.run([luau_bin, tf_path], capture_output=True, encoding="utf-8", timeout=30)
         for line in r.stdout.splitlines():
-            if not line.startswith("CONTROL\t"):
+            if not line.startswith(("CONTROL\t", "WIDGET\t")):
                 print(line)
         if r.stderr.strip():
             print("LUAU STDERR:", r.stderr.strip(), file=sys.stderr)
-        if r.returncode != 0 or "PASS_UNITS" not in r.stdout:
+        if r.returncode != 0 or "PASS_UNITS" not in r.stdout or "PASS_UI" not in r.stdout:
             return 1
-        if args.controls:
+        if args.controls or args.matrix:
             import feature_audit
-            feature_audit.report(Path(src_dir), r.stdout)
+            feature_audit.report(Path(root) / "src", r.stdout, write_matrix=args.matrix)
     finally:
         os.unlink(tf_path)
 
-    print("[ALL PASS] atlasbss-clean verification succeeded")
+    print("[PASS] Offline unit tests only" if args.units_only else "[ALL PASS] atlasbss-clean verification succeeded")
     return 0
 
 

@@ -169,9 +169,38 @@ end
 --- If called from LoadConfig then old config is already saved.
 const function ImportJSON(json_string: string, loaded_name: string?): (boolean, string?)
 	-- stylua: ignore start
+	-- Older local profiles may contain [] when all settings were at defaults.
+	const legacy_empty = loaded_name ~= nil and json_string:match("^%s*%[%s*%]%s*$") ~= nil
+	if not legacy_empty and not json_string:match("^%s*{") then
+		return false, "Expected a JSON object containing settings"
+	end
 	const ok, content = pcall(HttpService.JSONDecode, HttpService, json_string)
-	if not ok or type(content) ~= "table" then return false, `Failed to decode JSON: {content}` end
+	if not ok or type(content) ~= "table" then return false, "Invalid config JSON" end
 	-- stylua: ignore end
+
+	if not next(content) and not legacy_empty and not json_string:match("^%s*{%s*}%s*$") then
+		return false, "No settings in config"
+	end
+	if next(content) then
+		local recognized = false
+		for id, value in content do
+			const default = Defaults[id]
+			if default ~= nil and not Config.ExcludedFromExport[id] then
+				recognized = true
+				if type(default) == "number" then
+					-- Older numeric text boxes saved strings.
+					const numeric = if type(value) == "string" and not Sliders[id] then tonumber(value) else value
+					if type(numeric) ~= "number" or not (math.abs(numeric) < math.huge) then
+						return false, `Invalid number for {id}`
+					end
+					content[id] = numeric
+				elseif type(value) ~= type(default) then
+					return false, `Invalid value for {id}`
+				end
+			end
+		end
+		if not recognized then return false, "No recognized settings in config" end
+	end
 
 	if loaded_name then
 		const valid, reason = validate_name(loaded_name)
@@ -193,11 +222,7 @@ const function ImportJSON(json_string: string, loaded_name: string?): (boolean, 
 		end
 
 		const old = StateConfig[id]
-		local import: unknown = content[id]
-		-- Legacy numeric text boxes were saved both as strings and as numbers.
-		if type(default) == "number" and not Sliders[id] and type(import) == "string" then
-			import = tonumber(import)
-		end
+		const import: unknown = content[id]
 		local new = default
 
 		if type(import) == "table" and type(default) == "table" then

@@ -1,5 +1,6 @@
 const Manager = require("@s/core/manager")
 const State = require("@s/state")
+const ConfigValues = require("@s/core/config").Values
 
 const Movement = require("@s/movement")
 const Pathfind = require("@s/movement/pathfinding").Pathfind
@@ -26,6 +27,10 @@ Manager.Add("movetofield", function(context)
 
 	if field == "Coconut Field" then
 		pos += Vector3.new(0, 0, -10)
+	end
+
+	if ConfigValues["tween_enabled"] == true then
+		pos += Vector3.new(0, 3.5, 0)
 	end
 
 	if not Pathfind(pos, field) then

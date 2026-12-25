@@ -233,6 +233,15 @@ const function FarmParticle<K, V>(
 			end
 		end
 
+		if StateConfig["tween_enabled"] == true and StateConfig["tween_farm"] == true then
+			const target_y = if pos.Y > 1 and math.abs(pos.Y - player_pos.Y) <= 10 then pos.Y else player_pos.Y
+			if not TweenTo(Vector3.new(pos.X, target_y, pos.Z), StateConfig["tween_speed"], false, true) then
+				return false
+			end
+			walking = true
+			continue
+		end
+
 		walking = true
 		humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
 		const dt = RunService.PreRender:Wait()

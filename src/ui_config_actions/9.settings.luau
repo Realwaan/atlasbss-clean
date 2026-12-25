@@ -9,6 +9,7 @@ const Listeners = require("@s/core/listeners")
 const Websocket = require("@s/integrations/websocket")
 const Diagnostics = require("@s/remotes/diagnostics")
 const State = require("@s/state")
+const TweenTo = require("@s/movement/tween").TweenTo
 
 const function apply_color(value: Config.ConfigValue?)
 	if type(value) ~= "string" then
@@ -226,12 +227,52 @@ const function apply_walkspeed(enabled: Config.ConfigValue?)
 	end
 end
 
-OnChange("tween_enabled", function()
+OnChange("tween_enabled", function(value)
 	State.Context.Cancelled = true
+	if State.Notify then
+		const spd = if type(Config.Values["tween_speed"]) == "number" then Config.Values["tween_speed"] else 65
+		if value == true then
+			State.Notify("Tween Movement", `Enabled ({spd} studs/s)`, { Type = "success" })
+		elseif value == false then
+			State.Notify("Tween Movement", "Disabled (reverted to A* walking)", { Type = "info" })
+		end
+	end
+end)
+
+OnChange("tween_farm", function(value)
+	State.Context.Cancelled2 = true
+	if value == true and Config.Values["tween_enabled"] ~= true then
+		Config.Set("tween_enabled", true)
+	end
 end)
 
 OnChange("tween_speed", function()
-	-- Read dynamically by movement/tween.luau on every Move()
+	-- Read dynamically by movement/tween.luau on every TweenTo()
+end)
+
+OnChange("tween_to_field", function()
+	const notify = State.Notify
+	const field_name = Config.Values["field"]
+	const zones = if workspace then workspace:FindFirstChild("FlowerZones") else nil
+	const zone = if zones and type(field_name) == "string" then zones:FindFirstChild(field_name) else nil
+	if not zone or not zone:IsA("BasePart") then
+		if notify then
+			notify("Tween Movement", `Field not found: {tostring(field_name)}`, { Type = "error" })
+		end
+		return
+	end
+
+	const spd = if type(Config.Values["tween_speed"]) == "number" then Config.Values["tween_speed"] else 65
+	if notify then
+		notify("Tween Movement", `Tweening to {field_name} ({spd} studs/s)`, { Type = "info" })
+	end
+	State.Context.Cancelled = nil
+	task.spawn(function()
+		const ok = TweenTo(zone.Position + Vector3.new(0, 3.5, 0), spd, true)
+		if notify and not ok then
+			notify("Tween Movement", `Tween to {field_name} stopped`, { Type = "warning" })
+		end
+	end)
 end)
 
 OnChange("walkspeed_enabled", apply_walkspeed)

@@ -5,17 +5,20 @@ return UI.Tab("Settings", Utils.SettingsIcon, {
 	UI.Folder("Movement", {
 		UI.Switch("Use Red Cannon", "cannon", false),
 		UI.Switch("Use Jump Shortcuts", "jump_shortcuts", false),
-		UI.Switch("Use Tween Movement", "tween_enabled", false, {
-			Tooltip = "Smoothly tweens directly to targets instead of A* walking",
+		UI.Switch("Enable Tween Movement", "tween_enabled", false, {
+			Tooltip = "Tweens directly to fields, hive, toys, and NPCs instead of A* walking",
+		}),
+		UI.Switch("Tween In-Field (Tokens)", "tween_farm", false, {
+			Indent = true,
+			Tooltip = "Also tweens to tokens and flowers while farming inside a field",
 		}),
 		UI.Slider("Tween Speed (studs/s)", "tween_speed", 20, 150, 65, {
 			Indent = true,
-			ShowIf = { Id = "tween_enabled" },
 		}),
+		UI.Button("Tween To Selected Field", "tween_to_field"),
 		UI.Switch("Custom WalkSpeed", "walkspeed_enabled", false),
 		UI.Slider("WalkSpeed", "walkspeed_value", 16, 120, 60, {
 			Indent = true,
-			ShowIf = { Id = "walkspeed_enabled" },
 		}),
 	}, { Enabled = true }),
 

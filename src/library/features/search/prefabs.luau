@@ -10,7 +10,8 @@ const function CreateContents(parent: Frame)
 	text_box.ClearTextOnFocus = false
 	text_box.Font = Enum.Font.GothamMedium
 	text_box.PlaceholderColor3 = Color3.fromRGB(200, 200, 200)
-	text_box.PlaceholderText = "Placeholder..."
+	text_box.PlaceholderText = "Search by name, section or ID"
+	text_box.Text = ""
 	text_box.TextColor3 = Color3.fromRGB(200, 200, 200)
 	text_box.TextSize = 13
 	text_box.TextXAlignment = Enum.TextXAlignment.Left
@@ -25,7 +26,7 @@ const function CreateContents(parent: Frame)
 	result_count.TextColor3 = Color3.fromRGB(200, 200, 200)
 	result_count.TextSize = 13
 	result_count.TextXAlignment = Enum.TextXAlignment.Left
-	result_count.Text = "Search settings by name or section."
+	result_count.Text = ""
 	result_count.Size = UDim2.new(1, -15, 0, 16)
 	result_count.Parent = parent
 

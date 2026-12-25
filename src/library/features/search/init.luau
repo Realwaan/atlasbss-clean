@@ -1,6 +1,7 @@
 const Types = require("@s/types")
 const State = require("@s/state")
-const StateConfig = require("@s/core/config").Values
+const Config = require("@s/core/config")
+const StateConfig = Config.Values
 
 const UserInputService = require("@s/services").UserInputService
 const Listeners = require("@s/core/listeners")
@@ -100,7 +101,7 @@ return function(ui: Types.UI): Search
 		shown = 0
 
 		if search_query == "" then
-			result_count.Text = "Search settings by name or section"
+			result_count.Text = "Try “User Interface” or “Window Title”"
 		else
 			local total = 0
 			for _, item in items do
@@ -150,7 +151,9 @@ return function(ui: Types.UI): Search
 				const id = item.ID
 				const value = if id then StateConfig[id] else nil
 
-				if value == nil then
+				if id and Config.ExcludedFromExport[id] then
+					button.Value.Text = "Private"
+				elseif value == nil then
 					button.Value.Text = item.Kind
 				elseif type(value) == "boolean" then
 					button.Value.Text = if value then "On" else "Off"

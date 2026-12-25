@@ -215,7 +215,7 @@ return function(
 		end)
 	end)
 
-	Config.GetEvents(id).Update = function(new_value)
+	Config.BindUpdate(instance, id, function(new_value)
 		if type(new_value) == "string" then
 			const ok, parsed_color = pcall(Color3.fromHex, new_value)
 
@@ -228,7 +228,7 @@ return function(
 				end
 			end
 		end
-	end
+	end)
 
 	return instance
 end

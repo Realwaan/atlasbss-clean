@@ -19,7 +19,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/Realwaan/atlasbss-cle
 
 ## Improvements Over Upstream `Chris12089/atlasbss`
 
-See the [production feature audit](FEATURE_AUDIT.md) for current coverage, offline results and remaining gaps.
+See the [production feature audit](FEATURE_AUDIT.md), [control matrix](FEATURE_MATRIX.md), [defect report](BUG_REPORT.md) and [live audit status](LIVE_AUDIT.md) for current coverage and remaining gaps.
 
 | Area | Upstream `Chris12089/atlasbss` | `Realwaan/atlasbss-clean` |
 |---|---|---|
@@ -43,6 +43,12 @@ python scripts/bundle.py
 
 # Run full AST, bytecode, security unit tests, and bundle-sync checks
 python tests/run_tests.py --controls
+
+# Re-run the full checks and refresh FEATURE_MATRIX.md
+python tests/run_tests.py --matrix
+
+# Run only the mocked tests during development
+python tests/run_tests.py --units-only
 ```
 
 ## License & Attribution

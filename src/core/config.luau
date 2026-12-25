@@ -29,6 +29,7 @@ const EXCLUDED_FROM_EXPORT: { [string]: boolean? } = {
 }
 
 const SECRETS_PATH = "atlas/_secrets.json"
+local secrets_load_failed = false
 
 const function values_equal(a: ConfigValue?, b: ConfigValue?): boolean
 	if a == b then
@@ -128,10 +129,14 @@ const function Export(include_excluded: boolean?)
 		end
 	end
 
-	return HttpService:JSONEncode(config)
+	-- Empty Luau tables may encode as arrays. Config imports expect objects.
+	return if next(config) == nil then "{}" else HttpService:JSONEncode(config)
 end
 
 const function SaveSecrets(): (boolean, string?)
+	if secrets_load_failed then
+		return false, "Private settings could not be loaded. Repair the file and reload before saving."
+	end
 	const secrets = {}
 	for id in EXCLUDED_FROM_EXPORT do
 		const default = Defaults[id]
@@ -151,24 +156,26 @@ const function SaveSecrets(): (boolean, string?)
 end
 
 const function LoadSecrets(): (boolean, string?)
-	if not isfile(SECRETS_PATH) then
-		return true, nil
+	const ok, decoded = pcall(function()
+		if not isfile(SECRETS_PATH) then return {} end
+		const raw = readfile(SECRETS_PATH)
+		if not raw:match("^%s*{") and not raw:match("^%s*%[%s*%]%s*$") then return nil end
+		return HttpService:JSONDecode(raw)
+	end)
+	secrets_load_failed = not ok or type(decoded) ~= "table"
+	if not secrets_load_failed then
+		for id in EXCLUDED_FROM_EXPORT do
+			if Defaults[id] ~= nil and decoded[id] ~= nil and type(Defaults[id]) ~= type(decoded[id]) then
+				secrets_load_failed = true
+				break
+			end
+		end
 	end
-
-	const ok, raw = pcall(readfile, SECRETS_PATH)
-	if not ok then
-		return false, `Failed to read secrets file: {raw}`
-	end
-
-	const ok2, decoded = pcall(HttpService.JSONDecode, HttpService, raw)
-	if not ok2 or type(decoded) ~= "table" then
-		return false, `Failed to decode secrets JSON: {decoded}`
-	end
-
+	-- Clear stale credentials even if loading failed. Never log raw JSON or decoder errors.
 	for id in EXCLUDED_FROM_EXPORT do
 		const default = Defaults[id]
-		const value = decoded[id]
-		if default ~= nil and value ~= nil and type(value) == type(default) then
+		if default ~= nil then
+			const value = if not secrets_load_failed and decoded[id] ~= nil then decoded[id] else default
 			StateConfig[id] = value
 			const events_map = Events[id]
 			if events_map and events_map.Update then
@@ -176,7 +183,7 @@ const function LoadSecrets(): (boolean, string?)
 			end
 		end
 	end
-
+	if secrets_load_failed then return false, "Failed to load private settings. The original file was preserved." end
 	return true, nil
 end
 
@@ -231,8 +238,11 @@ const function SaveConfig(now: boolean?, force: boolean?): (boolean, string?)
 
 		const ok, err = WriteConfig(State.ActiveConfig)
 		if not ok then return false, err end
-		const ok_s, err_s = SaveSecrets()
-		if not ok_s then return false, err_s end
+		-- Keep ordinary profiles usable while a damaged private file is protected.
+		if not secrets_load_failed then
+			const ok_s, err_s = SaveSecrets()
+			if not ok_s then return false, err_s end
+		end
 		changed = false
 	else
 		changed = true
@@ -280,6 +290,14 @@ end
 --- `silent = true` skips calling the action and automatic save but still updates the UI.
 const function Set(id: string, value: ConfigValue, silent: boolean?): boolean
 	const old = StateConfig[id]
+	if secrets_load_failed and EXCLUDED_FROM_EXPORT[id] then
+		const events = Events[id]
+		if events and events.Update and old ~= nil then events.Update(old) end
+		if State.Notify then
+			State.Notify("Private settings unavailable", "Repair the private settings file and reload the profile before editing.", { Type = "error" })
+		end
+		return false
+	end
 	if values_equal(old, value) then
 		return false
 	end
@@ -293,8 +311,11 @@ const function Set(id: string, value: ConfigValue, silent: boolean?): boolean
 		if update then update(value) end
 		-- stylua: ignore end
 
-		for _, listener in events_map.Listeners do
-			listener(value)
+		-- A listener can remove itself or open a replacement widget during an update.
+		if #events_map.Listeners > 0 then
+			for _, listener in table.clone(events_map.Listeners) do
+				listener(value)
+			end
 		end
 	end
 
@@ -329,7 +350,9 @@ const function BindUpdate(instance: Instance, id: string, update: (ConfigValue) 
 	events.Update = update
 
 	instance.Destroying:Once(function()
-		events.Update = nil
+		if events.Update == update then
+			events.Update = nil
+		end
 	end)
 end
 
