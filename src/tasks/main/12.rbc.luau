@@ -67,6 +67,7 @@ Manager.Add("rbc", function()
 				State.Console.Status(true, "Starting Robo Bear Challenge")
 			end
 			if Move(platform.Position + Vector3.new(0, 3, 0), "Robo Bear") then
+				RBC.LiveState.LastDialogStart = os.clock()
 				task.wait(0.25)
 				pcall(Remotes.Button, "NPCs", false, Player, robo)
 				task.wait(0.6)
@@ -79,6 +80,7 @@ Manager.Add("rbc", function()
 	const min_stop = if type(StateConfig["rbc_disable_at_round_min"]) == "number"
 		then StateConfig["rbc_disable_at_round_min"]
 		else 15
+	const live = RBC.LiveState
 
 	-- Stop / Quit round boundaries
 	if StateConfig["rbc_quit_at_round"] == true and round >= min_stop then
@@ -94,23 +96,26 @@ Manager.Add("rbc", function()
 		return true
 	end
 
-	-- Phase 1: Bee selection
-	if type(active.ActiveBeeOptions) == "table" and #active.ActiveBeeOptions > 0 then
+	-- Phase 1: Bee selection (uses real RoboBearBeeSelect event payload OR cache ActiveBeeOptions)
+	const bee_opts = live.BeeOptions or active.ActiveBeeOptions
+	if type(bee_opts) == "table" and #bee_opts > 0 then
 		const rerolls = if type(active.RoundBeeRerolls) == "number" then active.RoundBeeRerolls else 0
-		const idx, should_reroll = RBC.PickBestBeeIndex(active.ActiveBeeOptions, rerolls)
+		const idx, should_reroll = RBC.PickBestBeeIndex(bee_opts, rerolls, cache)
 		if should_reroll then
 			pcall(Remotes.Event.RoboBearReroll)
 		elseif idx then
 			pcall(Remotes.Event.RoboBearBeeSelect, idx)
+			live.BeeOptions = nil
 		end
 		task.wait(0.4)
 		return true
 	end
 
-	-- Phase 2: Upgrade shop
-	if type(active.ActiveUpgradeOptions) == "table" and #active.ActiveUpgradeOptions > 0 and active.InUpgradeShop == true then
-		const cogs = if type(active.Cogs) == "number" then active.Cogs else 0
-		const uidx = RBC.PickUpgradeIndex(active.ActiveUpgradeOptions, cogs)
+	-- Phase 2: Upgrade shop (uses real RoboBearUpgradeSelect payload + cache.Eggs.Cog)
+	const upg_opts = live.UpgradeOptions or (if live.Phase == "Upgrade" or active.InUpgradeShop == true then active.ActiveUpgradeOptions else nil)
+	if type(upg_opts) == "table" and #upg_opts > 0 then
+		const cogs = RBC.GetPlayerCogs(cache, active)
+		const uidx = RBC.PickUpgradeIndex(upg_opts, cogs)
 		if uidx then
 			pcall(Remotes.Event.RoboBearUpgradeSelect, uidx)
 			task.wait(0.35)
@@ -125,6 +130,7 @@ Manager.Add("rbc", function()
 			return true
 		end
 		upgrade_rerolls = 0
+		live.UpgradeOptions = nil
 		RBC.ApplyRoundEquipment(round, nil)
 		RBC.ApplyRoundBoosts(cache, round)
 		pcall(Remotes.Event.RoboBearRoundStart)
@@ -132,21 +138,26 @@ Manager.Add("rbc", function()
 		return true
 	end
 
-	-- Phase 3: Quest selection
-	if type(active.ActiveQuestOptions) == "table" and #active.ActiveQuestOptions > 0 then
-		const qidx, should_reroll = RBC.PickBestQuestIndex(active.ActiveQuestOptions, round)
+	-- Phase 3: Quest selection (uses real RoboBearQuestSelect payload with Tasks + Reward)
+	const quest_opts = live.QuestOptions or active.ActiveQuestOptions
+	if type(quest_opts) == "table" and #quest_opts > 0 then
+		const q_rerolls = if type(active.QuestRerolls) == "number" then active.QuestRerolls else 0
+		const max_q_rerolls = if live.MaxQuestRerolls > 0 then live.MaxQuestRerolls else nil
+		const qidx, should_reroll = RBC.PickBestQuestIndex(quest_opts, round, q_rerolls, max_q_rerolls)
 		if should_reroll then
 			pcall(Remotes.Event.RoboBearReroll)
 		elseif qidx then
 			pcall(Remotes.Event.RoboBearQuestSelect, qidx)
+			live.QuestOptions = nil
 		end
 		task.wait(0.4)
 		return true
 	end
 
-	-- Phase 4: Challenge ended -> claim rewards (hands Cog Amulet offer to Amulets listener)
-	if active.Completed == true or active.Failed == true then
+	-- Phase 4: Challenge ended -> claim rewards (hands Cog Amulet offer to ServerOfferReward listener)
+	if live.Phase == "End" or active.Completed == true or active.Failed == true then
 		pcall(Remotes.Event.RoboBearClaimRewards)
+		RBC.ResetLiveState()
 		task.wait(0.6)
 		return true
 	end

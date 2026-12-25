@@ -3,6 +3,7 @@ const Config = require("@s/core/config")
 const Remotes = require("@s/remotes")
 const Utils = require("@s/library/utils")
 const CreateModal = require("@s/library/elements/modal")
+const HiveCells = require("@s/utils/hive_cells")
 
 local modal_instance: Frame?
 
@@ -20,7 +21,7 @@ return function(library: Types.UI)
 	box.TextBox:Destroy()
 
 	const ok, cache = pcall(Remotes.Cache)
-	const honeycomb = if ok and type(cache) == "table" and type(cache.Honeycomb) == "table" then cache.Honeycomb else {}
+	const safe_cache = if ok and type(cache) == "table" then cache else {}
 
 	const grid = Instance.new("Frame")
 	grid.AutomaticSize = Enum.AutomaticSize.XY
@@ -50,11 +51,10 @@ return function(library: Types.UI)
 	for row = 10, 1, -1 do
 		for col = 1, 5 do
 			order += 1
-			const col_tbl = honeycomb[col] or honeycomb[tostring(col)]
-			const cell = if type(col_tbl) == "table" then (col_tbl[row] or col_tbl[tostring(row)]) else nil
-			const bee_name = if type(cell) == "table" and type(cell.EL) == "string" then cell.EL else "Empty"
+			const cell = HiveCells.GetCell(safe_cache, col, row)
+			const bee_name = HiveCells.GetBeeType(cell) or "Empty"
 			const lvl = if type(cell) == "table" and type(cell.Lvl) == "number" then ` L{cell.Lvl}` else ""
-			const gifted = if type(cell) == "table" and (cell.G == true or cell.Gifted == true) then "★" else ""
+			const gifted = if HiveCells.HasTrait(cell, "Gifted") then "★" else ""
 
 			const btn = Instance.new("TextButton")
 			btn.LayoutOrder = order

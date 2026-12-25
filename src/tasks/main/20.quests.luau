@@ -18,6 +18,7 @@ const Shops = require("@s/movement/shops")
 const Equip = require("@s/features/equipment").Equip
 const Menus = require("@s/tasks/main/2.menus")
 const Webhook = require("@s/integrations/webhook")
+const HiveCells = require("@s/utils/hive_cells")
 
 const DEFAULT_COLOR_FIELDS: { [string]: string } = {
 	Blue = "Pine Tree Forest",
@@ -193,37 +194,31 @@ const function get_bear_rank(npc: string?): number
 end
 
 const function find_hive_cell(cache: any, filter_fn: (number, number, any) -> boolean): (number?, number?, any?)
-	if type(cache) ~= "table" or type(cache.Honeycomb) ~= "table" then
-		return nil, nil, nil
-	end
-	for col_idx, col in cache.Honeycomb do
-		const c = tonumber(col_idx)
-		if not c or type(col) ~= "table" then
-			continue
+	local found_c: number?, found_r: number?, found_cell: any = nil, nil, nil
+	HiveCells.ForEachCell(cache, function(c, r, cell)
+		if HiveCells.GetBeeType(cell) and filter_fn(c, r, cell) then
+			found_c, found_r, found_cell = c, r, cell
+			return true
 		end
-		for row_idx, cell in col do
-			const r = tonumber(row_idx)
-			if r and type(cell) == "table" and type(cell.EL) == "string" and filter_fn(c, r, cell) then
-				return c, r, cell
-			end
-		end
-	end
-	return nil, nil, nil
+		return false
+	end)
+	return found_c, found_r, found_cell
 end
 
 const function is_bee_rj_allowed(cell: any): boolean
-	if type(cell) ~= "table" or type(cell.EL) ~= "string" then
+	const bee_type = HiveCells.GetBeeType(cell)
+	if not bee_type then
 		return false
 	end
-	if cell.G == true or cell.Gifted == true then
+	if HiveCells.HasTrait(cell, "Gifted") then
 		return false
 	end
-	if PROTECTED_BEES[cell.EL] then
+	if PROTECTED_BEES[bee_type] then
 		return false
 	end
 	const bl = ConfigValues["quest_rj_bee_bl"]
-	const full_name = cell.EL .. "Bee"
-	if type(bl) == "table" and (bl[full_name] == true or bl[cell.EL] == true) then
+	const full_name = bee_type .. "Bee"
+	if type(bl) == "table" and (bl[full_name] == true or bl[bee_type] == true) then
 		return false
 	end
 	return true

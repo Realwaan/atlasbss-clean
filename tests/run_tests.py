@@ -176,6 +176,7 @@ def run_luau_tests(args, root: str, luau_bin: str) -> int:
         "tasks/main/22.planters": open(os.path.join(src_dir, "tasks", "main", "22.planters.luau"), encoding="utf-8").read(),
         "tasks/main/25.toys": open(os.path.join(src_dir, "tasks", "main", "25.toys.luau"), encoding="utf-8").read(),
         "utils/format": open(os.path.join(src_dir, "utils", "format.luau"), encoding="utf-8").read(),
+        "utils/hive_cells": open(os.path.join(src_dir, "utils", "hive_cells.luau"), encoding="utf-8").read(),
     }
 
     for path in (Path(src_dir) / "ui_schema").glob("*.luau"):
@@ -604,6 +605,7 @@ local Integrations = load_mod("integrations/init", "@s/integrations")
 load_mod("utils/format", "@s/utils/format")
 local Webhook = load_mod("integrations/webhook", "@s/integrations/webhook")
 load_mod("integrations/dashboard", "@s/integrations/dashboard")
+load_mod("utils/hive_cells", "@s/utils/hive_cells")
 -- Spy on NotifyQuestDone
 local orig_nqd = Webhook.NotifyQuestDone
 Webhook.NotifyQuestDone = function(npc, title)

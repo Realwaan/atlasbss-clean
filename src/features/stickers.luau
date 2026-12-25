@@ -1,6 +1,7 @@
 const StateConfig = require("@s/core/config").Values
 const State = require("@s/state")
 const Remotes = require("@s/remotes")
+const Services = require("@s/services")
 const Move = require("@s/movement").Move
 
 const CONDENSER_MIN_SEC = 43200 -- 12 hours verified in LocalNectarCondenser/init.luau
@@ -19,6 +20,24 @@ const EGG_DISPLAY_TO_KEY: { [string]: string } = {
 	["Gifted Mythic Egg"] = "GiftedMythic",
 }
 
+const function get_rs_module(chain: { string }): any
+	local cur: any = Services.ReplicatedStorage
+	for _, seg in ipairs(chain) do
+		if cur and type(cur.FindFirstChild) == "function" then
+			cur = cur:FindFirstChild(seg)
+		elseif type(cur) == "table" then
+			cur = cur[seg]
+		else
+			return nil
+		end
+	end
+	if not cur then
+		return nil
+	end
+	const ok, mod = pcall(require, cur)
+	return if ok and type(mod) == "table" then mod else nil
+end
+
 const function is_safe_discard_sticker(name: string): boolean
 	const def = if type(Remotes.StickerTypes) == "table" then (Remotes.StickerTypes :: any)[name] else nil
 	if type(def) == "table" then
@@ -32,35 +51,85 @@ const function is_safe_discard_sticker(name: string): boolean
 	return true
 end
 
-const function find_book_sticker(cache: any, allowed_map: any, for_discard: boolean): (any?, string?)
-	if type(cache) ~= "table" or type(cache.Stickers) ~= "table" or type(cache.Stickers.Book) ~= "table" then
-		return nil, nil
+const function resolve_sticker_file(raw_entry: any): (any?, string?, string?)
+	if type(raw_entry) ~= "table" then
+		return nil, nil, nil
 	end
+	-- Real BSS StickerFile already wrapped (e.g. from StickerStack.GetDonatableStickerFiles)
+	if type(raw_entry.GetTypeName) == "function" then
+		const ok_n, name = pcall(raw_entry.GetTypeName, raw_entry)
+		const ok_c, ctype = if type(raw_entry.GetCosmeticType) == "function"
+			then pcall(raw_entry.GetCosmeticType, raw_entry)
+			else true, "Sticker"
+		return raw_entry, if ok_n and type(name) == "string" then name else nil, if ok_c and type(ctype) == "string" then ctype else "Sticker"
+	end
+	-- Bit-packed NumBitsArray entry from cache.Stickers.Book -> wrap with Stickers.StickerFile.FromData
+	const sf_mod = get_rs_module({ "Stickers", "StickerFile" })
+	if sf_mod and type(sf_mod.FromData) == "function" and type(raw_entry[1]) == "number" then
+		const ok_w, wrapped = pcall(sf_mod.FromData, raw_entry)
+		if ok_w and type(wrapped) == "table" and type(wrapped.GetTypeName) == "function" then
+			const ok_n, name = pcall(wrapped.GetTypeName, wrapped)
+			const ok_c, ctype = if type(wrapped.GetCosmeticType) == "function"
+				then pcall(wrapped.GetCosmeticType, wrapped)
+				else true, "Sticker"
+			return wrapped, if ok_n and type(name) == "string" then name else nil, if ok_c and type(ctype) == "string" then ctype else "Sticker"
+		end
+	end
+	-- Plain table fallback (tests / simplified fixtures)
+	const name = raw_entry.Type or raw_entry.Name or (if type(raw_entry[1]) == "string" then raw_entry[1] else nil)
+	return raw_entry, if type(name) == "string" then name else nil, "Sticker"
+end
+
+const function find_stackable_sticker(cache: any, allowed_map: any): (any?, string?)
 	if type(allowed_map) ~= "table" or not next(allowed_map) then
 		return nil, nil
 	end
-	for _, entry in cache.Stickers.Book do
-		if type(entry) == "table" then
-			const name = entry.Type or entry.Name or entry[1]
-			if type(name) == "string" and allowed_map[name] == true then
-				if not for_discard or is_safe_discard_sticker(name) then
-					return entry, name
+	-- Primary: real BSS StickerStack.GetDonatableStickerFiles(cache)
+	const stack_mod = get_rs_module({ "StickerStack" })
+	if stack_mod and type(stack_mod.GetDonatableStickerFiles) == "function" then
+		const ok, files = pcall(stack_mod.GetDonatableStickerFiles, cache)
+		if ok and type(files) == "table" then
+			for _, sf in ipairs(files) do
+				const wrapped, name, ctype = resolve_sticker_file(sf)
+				if wrapped and name and ctype == "Sticker" and allowed_map[name] == true then
+					return wrapped, name
 				end
+			end
+			return nil, nil
+		end
+	end
+	-- Fallback: cache.Stickers.Book
+	if type(cache) == "table" and type(cache.Stickers) == "table" and type(cache.Stickers.Book) == "table" then
+		for _, entry in cache.Stickers.Book do
+			const wrapped, name, ctype = resolve_sticker_file(entry)
+			if wrapped and name and ctype == "Sticker" and allowed_map[name] == true then
+				return wrapped, name
 			end
 		end
 	end
 	return nil, nil
 end
 
+const function is_stack_off_cooldown(cache: any): boolean
+	const stack_mod = get_rs_module({ "StickerStack" })
+	if stack_mod and type(stack_mod.IsOffCooldown) == "function" then
+		const ok, ready = pcall(stack_mod.IsOffCooldown, cache)
+		if ok and type(ready) == "boolean" then
+			return ready
+		end
+	end
+	return not Remotes.GetBuffInfo("Sticker Stack")
+end
+
 const function TryStickerStack(cache: any, force: boolean?): boolean
 	if not force and StateConfig["stacker"] ~= true then
 		return false
 	end
-	if Remotes.GetBuffInfo("Sticker Stack") then
+	if not is_stack_off_cooldown(cache) then
 		return false
 	end
 
-	const sticker_file, sticker_name = find_book_sticker(cache, StateConfig["stacker_stickers"], false)
+	const sticker_file, sticker_name = find_stackable_sticker(cache, StateConfig["stacker_stickers"])
 	local arg: any = sticker_file
 	local label = sticker_name or "Sticker"
 	if not arg then
@@ -102,14 +171,12 @@ const function TryDiscardStickers(cache: any): number
 	local discarded = 0
 	if type(cache) == "table" and type(cache.Stickers) == "table" and type(cache.Stickers.Book) == "table" then
 		for _, entry in cache.Stickers.Book do
-			if type(entry) == "table" then
-				const name = entry.Type or entry.Name or entry[1]
-				if type(name) == "string" and discard_map[name] == true and is_safe_discard_sticker(name) then
-					const ok = pcall(Remotes.Event.StickerDiscard, entry, false)
-					if ok then
-						discarded += 1
-						task.wait(0.15)
-					end
+			const wrapped, name, ctype = resolve_sticker_file(entry)
+			if wrapped and name and ctype == "Sticker" and discard_map[name] == true and is_safe_discard_sticker(name) then
+				const ok = pcall(Remotes.Event.StickerDiscard, wrapped, false)
+				if ok then
+					discarded += 1
+					task.wait(0.15)
 				end
 			end
 		end
@@ -211,6 +278,7 @@ end
 
 return {
 	IsSafeDiscardSticker = is_safe_discard_sticker,
+	ResolveStickerFile = resolve_sticker_file,
 	TryStickerStack = TryStickerStack,
 	TryDiscardStickers = TryDiscardStickers,
 	TryStickerPrinter = TryStickerPrinter,

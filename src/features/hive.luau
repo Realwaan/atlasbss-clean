@@ -7,6 +7,7 @@ const Player = Services.LocalPlayer
 const Shops = require("@s/movement/shops")
 const Move = require("@s/movement").Move
 const Bees = require("@s/utils/constants/bees")
+const HiveCells = require("@s/utils/hive_cells")
 
 const RARITY_LABEL_MAP: { [string]: string } = {
 	["Any Common"] = "Common",
@@ -23,30 +24,24 @@ const function GetSelectedSlot(): (number, number)
 end
 
 const function GetCell(cache: any, col: number, row: number): any
-	if type(cache) ~= "table" or type(cache.Honeycomb) ~= "table" then
-		return nil
-	end
-	const col_tbl = cache.Honeycomb[col] or cache.Honeycomb[tostring(col)]
-	if type(col_tbl) ~= "table" then
-		return nil
-	end
-	return col_tbl[row] or col_tbl[tostring(row)]
+	return HiveCells.GetCell(cache, col, row)
 end
 
 const function MatchesRJTarget(cell: any): boolean
-	if type(cell) ~= "table" or type(cell.EL) ~= "string" then
+	const bee_type = HiveCells.GetBeeType(cell)
+	if not bee_type then
 		return false
 	end
-	if StateConfig["hive_rj_stop_gifted"] == true and (cell.G == true or cell.Gifted == true) then
+	if StateConfig["hive_rj_stop_gifted"] == true and HiveCells.HasTrait(cell, "Gifted") then
 		return true
 	end
 	const wanted_bees = StateConfig["hive_rj_bee_types"]
-	if type(wanted_bees) == "table" and wanted_bees[cell.EL] == true then
+	if type(wanted_bees) == "table" and wanted_bees[bee_type] == true then
 		return true
 	end
 	const wanted_rarities = StateConfig["hive_rj_rarity"]
 	if type(wanted_rarities) == "table" then
-		const r = Bees.RarityByName[cell.EL]
+		const r = Bees.RarityByName[bee_type]
 		for label, on in wanted_rarities do
 			if on == true and RARITY_LABEL_MAP[label] == r then
 				return true
@@ -57,20 +52,31 @@ const function MatchesRJTarget(cell: any): boolean
 end
 
 const function MatchesMutationTarget(cell: any): boolean
-	if type(cell) ~= "table" or type(cell.Mut) ~= "table" then
-		return false
-	end
-	const mut_type = cell.Mut[1]
-	const mut_val = cell.Mut[2]
-	if type(mut_type) ~= "string" then
+	const muts = HiveCells.GetMutations(cell)
+	if not muts then
 		return false
 	end
 	const allowed = StateConfig["hive_mutations_types"]
-	if type(allowed) == "table" and next(allowed) and allowed[mut_type] ~= true then
-		return false
+	const min_val = if type(StateConfig["hive_mutations_min_val"]) == "number" then StateConfig["hive_mutations_min_val"] else 0
+	for mut_type, raw_val in muts do
+		if type(mut_type) ~= "string" then
+			continue
+		end
+		if type(allowed) == "table" and next(allowed) and allowed[mut_type] ~= true then
+			continue
+		end
+		-- BSS stores multiplicative mutations as 1.xx (e.g. 1.15 -> 15%) and additive/percentage as 0.08 or integer
+		local pct_val = if type(raw_val) == "number" then raw_val else 0
+		if mut_type:sub(-3) == "Mul" and pct_val >= 1 and pct_val < 5 then
+			pct_val = math.floor((pct_val - 1) * 100 + 0.5)
+		elseif pct_val > 0 and pct_val < 1 then
+			pct_val = math.floor(pct_val * 100 + 0.5)
+		end
+		if pct_val >= min_val then
+			return true
+		end
 	end
-	const min_pct = if type(StateConfig["hive_mutations_min_val"]) == "number" then StateConfig["hive_mutations_min_val"] else 0
-	return type(mut_val) ~= "number" or mut_val >= min_pct
+	return false
 end
 
 const function buy_shop_item(shop_pos: Vector3, item_type: string, amount: number, buy_all: boolean): boolean
@@ -117,7 +123,8 @@ const function StepGiftedBasic(cache: any): boolean
 	end
 	const col, row = GetSelectedSlot()
 	const cell = GetCell(cache, col, row)
-	if cell and cell.EL == "Basic" and (cell.G == true or cell.Gifted == true) then
+	const bee_type = HiveCells.GetBeeType(cell)
+	if bee_type == "Basic" and HiveCells.HasTrait(cell, "Gifted") then
 		Config.Set("hive_gifted_basic", false)
 		if State.Notify then
 			State.Notify("Hive", `Gifted Basic Bee hatched at ({col}, {row})!`, { Type = "success" })
@@ -126,7 +133,7 @@ const function StepGiftedBasic(cache: any): boolean
 	end
 
 	const eggs = if type(cache.Eggs) == "table" then cache.Eggs else {}
-	const need_egg = not cell or cell.EL ~= "Basic"
+	const need_egg = bee_type ~= "Basic"
 	if need_egg then
 		if (eggs.Basic or 0) <= 0 then
 			if StateConfig["hive_buy_eggs"] == true then
@@ -167,7 +174,7 @@ const function StepAutoRJ(cache: any): boolean
 		pcall(Remotes.Event.AutoJellyCancel)
 		Config.Set("hive_rj", false)
 		if State.Notify then
-			State.Notify("Hive", `Auto RJ matched {cell.EL} at ({col}, {row})`, { Type = "success" })
+			State.Notify("Hive", `Auto RJ matched {tostring(HiveCells.GetBeeType(cell))} at ({col}, {row})`, { Type = "success" })
 		end
 		return false
 	end
@@ -204,24 +211,16 @@ const function StepMutations(cache: any): boolean
 	-- Target either selected slot or any matching bee type in hive
 	const col, row = GetSelectedSlot()
 	local target_c: number?, target_r: number?, target_cell: any = col, row, GetCell(cache, col, row)
-	if type(allowed_bees) == "table" and next(allowed_bees) and type(cache.Honeycomb) == "table" then
+	if type(allowed_bees) == "table" and next(allowed_bees) then
 		target_c, target_r, target_cell = nil, nil, nil
-		for c_idx, col_tbl in cache.Honeycomb do
-			const c = tonumber(c_idx)
-			if not c or type(col_tbl) ~= "table" then
-				continue
+		HiveCells.ForEachCell(cache, function(c, r, cell)
+			const bt = HiveCells.GetBeeType(cell)
+			if bt and allowed_bees[bt] == true and not MatchesMutationTarget(cell) then
+				target_c, target_r, target_cell = c, r, cell
+				return true
 			end
-			for r_idx, cell in col_tbl do
-				const r = tonumber(r_idx)
-				if r and type(cell) == "table" and allowed_bees[cell.EL] == true and not MatchesMutationTarget(cell) then
-					target_c, target_r, target_cell = c, r, cell
-					break
-				end
-			end
-			if target_c then
-				break
-			end
-		end
+			return false
+		end)
 	end
 
 	if not target_c or not target_r or not target_cell or MatchesMutationTarget(target_cell) then
@@ -232,7 +231,7 @@ const function StepMutations(cache: any): boolean
 	if not move_to_hive() then
 		return false
 	end
-	if StateConfig["hive_neonberry"] == true and (eggs.Neonberry or 0) > 0 and not target_cell.Rad then
+	if StateConfig["hive_neonberry"] == true and (eggs.Neonberry or 0) > 0 and not HiveCells.HasTrait(target_cell, "Radioactive") then
 		pcall(Remotes.Event.ConstructHiveCellFromEgg, target_c, target_r, "Neonberry", 1)
 		task.wait(0.25)
 	end
@@ -255,20 +254,14 @@ const function StepLevelUpHive(cache: any): boolean
 		else 10
 
 	local best_c: number?, best_r: number?, lowest_lvl = nil, nil, target_lvl
-	for c_idx, col_tbl in cache.Honeycomb do
-		const c = tonumber(c_idx)
-		if not c or type(col_tbl) ~= "table" then
-			continue
+	HiveCells.ForEachCell(cache, function(c, r, cell)
+		if HiveCells.GetBeeType(cell) and type(cell.Lvl) == "number" and cell.Lvl < lowest_lvl then
+			lowest_lvl = cell.Lvl
+			best_c = c
+			best_r = r
 		end
-		for r_idx, cell in col_tbl do
-			const r = tonumber(r_idx)
-			if r and type(cell) == "table" and type(cell.Lvl) == "number" and cell.Lvl < lowest_lvl then
-				lowest_lvl = cell.Lvl
-				best_c = c
-				best_r = r
-			end
-		end
-	end
+		return false
+	end)
 
 	if not best_c or not best_r then
 		Config.Set("hive_lvl_up", false)

@@ -13,38 +13,11 @@ const FormatTime = Format.FormatTime
 const Amulets = require("@s/features/amulets")
 const Beequips = require("@s/features/beequips")
 const Progression = require("@s/features/progression")
+const HiveCells = require("@s/utils/hive_cells")
 
 const GINGERBREAD_COOLDOWN = 7200 -- 2 hours per gingerbread bear
 const STAR_AMULET_SINGLE_COST = 10_000_000_000
 const STAR_AMULET_DOUBLE_COST = 500_000_000_000
-
--- Cumulative bond required to reach each bee level (levels 2..25, approx BSS table)
-const LEVEL_BOND: { [number]: number } = {
-	[2] = 10,
-	[3] = 40,
-	[4] = 200,
-	[5] = 750,
-	[6] = 4000,
-	[7] = 15000,
-	[8] = 60000,
-	[9] = 270000,
-	[10] = 450000,
-	[11] = 1200000,
-	[12] = 2000000,
-	[13] = 4000000,
-	[14] = 7000000,
-	[15] = 15000000,
-	[16] = 120000000,
-	[17] = 450000000,
-	[18] = 1900000000,
-	[19] = 7500000000,
-	[20] = 15000000000,
-	[21] = 60000000000,
-	[22] = 250000000000,
-	[23] = 1000000000000,
-	[24] = 4000000000000,
-	[25] = 16000000000000,
-}
 
 OnChange("toys_enabled", function(value)
 	if type(value) == "boolean" then
@@ -118,21 +91,12 @@ OnChange("hive_refresh_honey", function()
 		else 10
 
 	local total_bond_needed = 0
-	for _, row in (cache :: any).Honeycomb do
-		if type(row) ~= "table" then
-			continue
+	HiveCells.ForEachCell(cache, function(_c, _r, cell)
+		if HiveCells.GetBeeType(cell) then
+			total_bond_needed += HiveCells.BondNeededForLevel(cell, target_lvl)
 		end
-		for _, cell in row do
-			if type(cell) == "table" and type(cell.Lvl) == "number" and cell.Lvl < target_lvl then
-				const cur_bond = if type(cell.Bond) == "number" then cell.Bond else 0
-				local needed = 0
-				for lvl = cell.Lvl + 1, target_lvl do
-					needed += LEVEL_BOND[lvl] or 0
-				end
-				total_bond_needed += math.max(0, needed - cur_bond)
-			end
-		end
-	end
+		return false
+	end)
 
 	-- 1 Treat = 10 Bond = 10,000 Honey -> 1,000 Honey per Bond (before Bond From Treats bonus)
 	const honey_needed = total_bond_needed * 1000

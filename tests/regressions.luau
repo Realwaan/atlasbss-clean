@@ -645,4 +645,62 @@ check("Milestone D: RBC drafting/presets/Cog Amulet and Dashboard telemetry circ
 	response = { Success = true, StatusCode = 204 }
 end)
 
+check("Phase 1 (v1.9.0): Real BSS schemas (Honeycomb x/y, Amulet StatModifier/PlayerAbility, Star Toy, BeequipIDs, RBC real coords/Cogs/upgrades)", function()
+	-- 1. Real BSS Honeycomb x{col}.y{row}, Type, Traits, Mutas, LevelBondReqs
+	local hc = load_mod("utils/hive_cells", "@s/utils/hive_cells")
+	local real_cache = {
+		Honeycomb = {
+			x2 = {
+				y4 = { Type = "Digital", Lvl = 12, Bond = 4000000, Traits = { "Gifted", "Radioactive" }, Mutas = { AttackMul = 1.18 } },
+				y5 = { Type = "Basic", Lvl = 1, Bond = 0, Traits = {} },
+			},
+		},
+		Eggs = { Cog = 25 },
+	}
+	local cell = hc.GetCell(real_cache, 2, 4)
+	assert(cell and hc.GetBeeType(cell) == "Digital" and hc.HasTrait(cell, "Gifted") and hc.HasTrait(cell, "Radioactive"))
+	assert(hc.BondNeededForLevel({ Lvl = 1, Bond = 0 }, 3) == 50)
+	local hive = load_mod("features/hive", "@s/features/hive")
+	Config.Set("hive_mutations_types", { AttackMul = true }, true)
+	Config.Set("hive_mutations_min_val", 15, true)
+	assert(hive.MatchesMutationTarget(cell))
+
+	-- 2. Real BSS Amulets StatModifier & PlayerAbility parsing
+	local amulets = load_mod("features/amulets", "@s/features/amulets")
+	local stats, passives = amulets.ParseBSSMods({
+		Type = "Supreme Star Amulet",
+		Mods = {
+			{ Type = "PollenBonus", Op = "Add", Value = 0.62, Params = { Color = "Blue" } },
+			{ Type = "PollenBonus", Op = "Add", Value = 0.45, Params = { Zone = "Pine Tree Forest" } },
+			{ Type = "BaseProductionRate", Op = "Mul", Value = 1.2 },
+			{ Type = "PlayerAbility", Op = "Add", Value = 1, Params = { Ability = "Pop Star" } },
+			{ Type = "PlayerAbility", Op = "Add", Value = 1, Params = { Ability = "Star Shower" } },
+		},
+	})
+	assert(stats["Blue Pollen"] == 0.62 and stats["Pine Tree Forest Pollen"] == 0.45 and stats["Convert Rate"] == 1.2)
+	assert(#passives == 2 and passives[1] == "Pop Star" and passives[2] == "Star Shower")
+
+	-- 3. Star Amulet Double Passive prompt detection
+	local star = load_mod("tasks/main/24.star_amulet", "@s/tasks/main/24.star_amulet")
+	assert(star.IsDoublePassivePrompt("Spend 500 billion honey to guarantee 2 passive abilities?"))
+	assert(not star.IsDoublePassivePrompt("Equip the new amulet?"))
+
+	-- 4. Real BSS RBC {col, row} bee coords, cache.Eggs.Cog, "None" upgrade slot, real Quest Tasks + Reward
+	local rbc = load_mod("features/rbc", "@s/features/rbc")
+	assert(rbc.GetPlayerCogs(real_cache, {}) == 25)
+	Config.Set("rbc_reroll_bees", true, true)
+	local b_idx, b_reroll = rbc.PickBestBeeIndex({ { 2, 5 }, { 2, 4 } }, 0, real_cache)
+	assert(b_idx == 2 and b_reroll == false)
+	Config.Set("rbc_cog_upgrades", true, true)
+	assert(rbc.PickUpgradeIndex({ "None", { "Botnet", 6 } }, 25) == 2)
+	Config.Set("rbc_preset", "Blue", true)
+	Config.Set("rbc_highest_cog", true, true)
+	Config.Set("rbc_cog_convert", false, true)
+	local q_idx = rbc.PickBestQuestIndex({
+		{ Reward = 18, Tasks = { { Type = "Convert Pollen", Color = "Red" } } },
+		{ Reward = 14, Tasks = { { Type = "Collect Pollen", Color = "Blue" } } },
+	}, 4)
+	assert(q_idx == 2)
+end)
+
 print("PASS_UNITS: original suite and regression checks passed")

@@ -186,6 +186,97 @@ const function ExtractAmuletFromRewards(payload: any): any?
 	return nil
 end
 
+const STAT_TYPE_TO_LABEL: { [string]: string } = {
+	BaseProductionRate = "Convert Rate",
+	BaseConversionRate = "Convert Rate",
+	BeeAbilityRate = "Bee Ability Rate",
+	CriticalChance = "Critical Chance",
+	CriticalPower = "Critical Power",
+	PollenConversion = "Instant Conversion",
+	InstantConversion = "Instant Conversion",
+	GooAmount = "Goo",
+	GooConversion = "Goo Conversion",
+	AttackPower = "Bee Attack",
+	MovementCollection = "Movement Collection",
+}
+
+const function ParseBSSMods(amulet_data: any, mods_desc: string?): ({ [string]: number }, { string })
+	const stats: { [string]: number } = {}
+	const passives: { string } = {}
+	const seen_passive: { [string]: boolean } = {}
+
+	const function add_passive(name: string)
+		if name ~= "" and not seen_passive[name] then
+			seen_passive[name] = true
+			table.insert(passives, name)
+		end
+	end
+
+	-- 1. Real BSS StatModifier objects from Amulets/init.luau:
+	--    { Type = "PollenBonus"|"PlayerAbility"|..., Op = "Add"|"Mul", Value = number, Params = { Color?, Zone?, Tag?, Ability? } }
+	if type(amulet_data) == "table" and type(amulet_data.Mods) == "table" then
+		for _, m in ipairs(amulet_data.Mods) do
+			if type(m) ~= "table" then
+				continue
+			end
+			if type(m.Type) == "string" then
+				const params = if type(m.Params) == "table" then m.Params else nil
+				if m.Type == "PlayerAbility" and params and type(params.Ability) == "string" then
+					add_passive(params.Ability)
+				elseif m.Type == "PollenBonus" then
+					const val = if type(m.Value) == "number" then m.Value else 1
+					if params and type(params.Zone) == "string" then
+						stats[`{params.Zone} Pollen`] = val
+					elseif params and type(params.Color) == "string" then
+						stats[`{params.Color} Pollen`] = val
+					elseif params and params.Tag == "Bee Gather" then
+						stats["Pollen From Bees"] = val
+					else
+						stats["Pollen"] = val
+					end
+				else
+					const label = STAT_TYPE_TO_LABEL[m.Type] or m.Type
+					const val = if type(m.Value) == "number" then m.Value else 1
+					stats[label] = val
+				end
+			elseif type(m[1]) == "string" and type(m[2]) == "number" then
+				-- Legacy / test tuple fallback
+				stats[m[1]] = m[2]
+			end
+		end
+	end
+
+	-- 2. Direct Passives array fallback (for unit tests)
+	if type(amulet_data) == "table" and type(amulet_data.Passives) == "table" then
+		for _, p in ipairs(amulet_data.Passives) do
+			if type(p) == "string" then
+				add_passive(p)
+			end
+		end
+	end
+
+	-- 3. ModsDescription text fallback (catches any future BSS modifier types automatically)
+	if type(mods_desc) == "string" and mods_desc ~= "" then
+		for line in mods_desc:gmatch("[^\r\n]+") do
+			const clean = line:gsub("^%s+", ""):gsub("%s+$", "")
+			const num_s, name_s = clean:match("^%+([%d%.]+)%%?%s+(.+)$")
+			if num_s and name_s then
+				const n = tonumber(num_s)
+				if n and stats[name_s] == nil then
+					stats[name_s] = n
+				end
+			else
+				const passive_name = clean:match("^%+Passive:%s*(.+)$")
+				if passive_name then
+					add_passive(passive_name)
+				end
+			end
+		end
+	end
+
+	return stats, passives
+end
+
 const function StartListener()
 	if Listeners.Get("amulet_prompt") then
 		return
@@ -215,22 +306,7 @@ const function StartListener()
 			const desc = if amod and type(amod.ModsDescription) == "function"
 				then amod.ModsDescription(amulet_data)
 				else ""
-			const stats: { [string]: number } = {}
-			if type(amulet_data.Mods) == "table" then
-				for _, m in amulet_data.Mods do
-					if type(m) == "table" and type(m[1]) == "string" and type(m[2]) == "number" then
-						stats[m[1]] = m[2]
-					end
-				end
-			end
-			const passives: { string } = {}
-			if type(amulet_data.Passives) == "table" then
-				for _, p in amulet_data.Passives do
-					if type(p) == "string" then
-						table.insert(passives, p)
-					end
-				end
-			end
+			const stats, passives = ParseBSSMods(amulet_data, desc)
 			task.delay(0.75, function()
 				HandleOffer({
 					Type = amulet_data.Type,
@@ -248,6 +324,7 @@ return {
 	KindConfig = KIND_CONFIG,
 	DetectKind = detect_kind,
 	ExtractAmuletFromRewards = ExtractAmuletFromRewards,
+	ParseBSSMods = ParseBSSMods,
 	EvaluateOffer = EvaluateOffer,
 	HandleOffer = HandleOffer,
 	StartListener = StartListener,

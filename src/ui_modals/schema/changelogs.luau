@@ -1,5 +1,15 @@
 return {
 	{
+		Version = "v1.9.0 (Atlas Clean — Live-BSS Schema Overhaul)",
+		Changes = {
+			"Fixed Honeycomb cell schema (utils/hive_cells.luau): reads real BSS x{col}.y{row} keys, cell.Type, cell.Traits ('Gifted'/'Radioactive'), cell.Mutas, and exact BeeStats.LevelBondReqs (1..25) across Hive automation, 5x10 Slot Picker, Hive Honey calculator, and Quests",
+			"Fixed Amulet parser (features/amulets.luau): parses real BSS StatModifier objects (PollenBonus Color/Zone/Tag, BaseProductionRate, BeeAbilityRate, CriticalChance, PollenConversion) and PlayerAbility passives + ModsDescription text fallback",
+			"Fixed Supreme Star Amulet roller (tasks/main/24.star_amulet.luau): triggers workspace.Toys['Supreme Star Amulet Generator'] via ToyEvent and intercepts YesNoPromptPopUp for 500B Double Passive confirmation",
+			"Fixed StickerFile bit-packed inventory (StickerStack.GetDonatableStickerFiles + StickerFile.FromData) and BeequipFile discard payload (T/Q/W/IDs, Storage+Inbox, Permanent protection, BeequipIDs)",
+			"Fixed RBC live drafting (listeners/events/rbc.luau + features/rbc.luau + 12.rbc.luau): captures live RoboBear{Bee,Upgrade,Quest}Select events, resolves {col,row} bee coordinates, reads cache.Eggs.Cog, skips 'None' upgrade slots, scores real Tasks + Reward, and populated all 69 real BSS RBCUpgrades",
+		},
+	},
+	{
 		Version = "v1.8.1 (Atlas Clean — Live BSS Hotfix)",
 		Changes = {
 			"Fixed live Amulet listener in features/amulets.luau to hook BSS's actual Events.ServerOfferReward remote (array payload with Category=='Amulet') and auto-close RewardsPopUp after ClientAcceptAmulet / ClientRejectAmulet",

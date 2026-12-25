@@ -33,7 +33,7 @@ end
 _G.dev = true
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.8.1"
+return "Atlas Clean v1.9.0"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -1032,6 +1032,97 @@ local function ExtractAmuletFromRewards(payload)
 	return nil
 end
 
+local STAT_TYPE_TO_LABEL = {
+	BaseProductionRate = "Convert Rate",
+	BaseConversionRate = "Convert Rate",
+	BeeAbilityRate = "Bee Ability Rate",
+	CriticalChance = "Critical Chance",
+	CriticalPower = "Critical Power",
+	PollenConversion = "Instant Conversion",
+	InstantConversion = "Instant Conversion",
+	GooAmount = "Goo",
+	GooConversion = "Goo Conversion",
+	AttackPower = "Bee Attack",
+	MovementCollection = "Movement Collection",
+}
+
+local function ParseBSSMods(amulet_data, mods_desc)
+	local stats = {}
+	local passives = {}
+	local seen_passive = {}
+
+	local function add_passive(name)
+		if name ~= "" and not seen_passive[name] then
+			seen_passive[name] = true
+			table.insert(passives, name)
+		end
+	end
+
+	-- 1. Real BSS StatModifier objects from Amulets/init.luau:
+	--    { Type = "PollenBonus"|"PlayerAbility"|..., Op = "Add"|"Mul", Value = number, Params = { Color?, Zone?, Tag?, Ability? } }
+	if type(amulet_data) == "table" and type(amulet_data.Mods) == "table" then
+		for _, m in ipairs(amulet_data.Mods) do
+			if type(m) ~= "table" then
+				continue
+			end
+			if type(m.Type) == "string" then
+				local params = if type(m.Params) == "table" then m.Params else nil
+				if m.Type == "PlayerAbility" and params and type(params.Ability) == "string" then
+					add_passive(params.Ability)
+				elseif m.Type == "PollenBonus" then
+					local val = if type(m.Value) == "number" then m.Value else 1
+					if params and type(params.Zone) == "string" then
+						stats[`{params.Zone} Pollen`] = val
+					elseif params and type(params.Color) == "string" then
+						stats[`{params.Color} Pollen`] = val
+					elseif params and params.Tag == "Bee Gather" then
+						stats["Pollen From Bees"] = val
+					else
+						stats["Pollen"] = val
+					end
+				else
+					local label = STAT_TYPE_TO_LABEL[m.Type] or m.Type
+					local val = if type(m.Value) == "number" then m.Value else 1
+					stats[label] = val
+				end
+			elseif type(m[1]) == "string" and type(m[2]) == "number" then
+				-- Legacy / test tuple fallback
+				stats[m[1]] = m[2]
+			end
+		end
+	end
+
+	-- 2. Direct Passives array fallback (for unit tests)
+	if type(amulet_data) == "table" and type(amulet_data.Passives) == "table" then
+		for _, p in ipairs(amulet_data.Passives) do
+			if type(p) == "string" then
+				add_passive(p)
+			end
+		end
+	end
+
+	-- 3. ModsDescription text fallback (catches any future BSS modifier types automatically)
+	if type(mods_desc) == "string" and mods_desc ~= "" then
+		for line in mods_desc:gmatch("[^\r\n]+") do
+			local clean = line:gsub("^%s+", ""):gsub("%s+$", "")
+			local num_s, name_s = clean:match("^%+([%d%.]+)%%?%s+(.+)$")
+			if num_s and name_s then
+				local n = tonumber(num_s)
+				if n and stats[name_s] == nil then
+					stats[name_s] = n
+				end
+			else
+				local passive_name = clean:match("^%+Passive:%s*(.+)$")
+				if passive_name then
+					add_passive(passive_name)
+				end
+			end
+		end
+	end
+
+	return stats, passives
+end
+
 local function StartListener()
 	if Listeners.Get("amulet_prompt") then
 		return
@@ -1061,22 +1152,7 @@ local function StartListener()
 			local desc = if amod and type(amod.ModsDescription) == "function"
 				then amod.ModsDescription(amulet_data)
 				else ""
-			local stats = {}
-			if type(amulet_data.Mods) == "table" then
-				for _, m in amulet_data.Mods do
-					if type(m) == "table" and type(m[1]) == "string" and type(m[2]) == "number" then
-						stats[m[1]] = m[2]
-					end
-				end
-			end
-			local passives = {}
-			if type(amulet_data.Passives) == "table" then
-				for _, p in amulet_data.Passives do
-					if type(p) == "string" then
-						table.insert(passives, p)
-					end
-				end
-			end
+			local stats, passives = ParseBSSMods(amulet_data, desc)
 			task.delay(0.75, function()
 				HandleOffer({
 					Type = amulet_data.Type,
@@ -1094,6 +1170,7 @@ return {
 	KindConfig = KIND_CONFIG,
 	DetectKind = detect_kind,
 	ExtractAmuletFromRewards = ExtractAmuletFromRewards,
+	ParseBSSMods = ParseBSSMods,
 	EvaluateOffer = EvaluateOffer,
 	HandleOffer = HandleOffer,
 	StartListener = StartListener,
@@ -1190,6 +1267,30 @@ local function TryBuyDapperBeequips()
 	return false
 end
 
+local function get_beequip_types_module()
+	local rs = Services.ReplicatedStorage
+	local bqs = if rs and type(rs.FindFirstChild) == "function" then rs:FindFirstChild("Beequips") else nil
+	local mod = if bqs and type(bqs.FindFirstChild) == "function" then bqs:FindFirstChild("BeequipTypes") else nil
+	if mod then
+		local ok, m = pcall(require, mod)
+		if ok and type(m) == "table" then
+			return m
+		end
+	end
+	return nil
+end
+
+local function is_permanent_beequip(name)
+	local btypes = get_beequip_types_module()
+	if btypes and type(btypes.Get) == "function" then
+		local ok, def = pcall(btypes.Get, name)
+		if ok and type(def) == "table" and def.Permanent == true then
+			return true
+		end
+	end
+	return false
+end
+
 local function TryDeleteBeequips(cache)
 	if StateConfig["bq_del"] ~= true then
 		return 0
@@ -1199,23 +1300,34 @@ local function TryDeleteBeequips(cache)
 		return 0
 	end
 	local max_pot = if type(StateConfig["bq_del_max_pot"]) == "number" then StateConfig["bq_del_max_pot"] else 3
-
-	local storage = if type(cache) == "table" and type(cache.Beequips) == "table"
-		then (cache.Beequips.Storage or cache.Beequips.Inbox)
-		else nil
-	if type(storage) ~= "table" then
+	if type(cache) ~= "table" or type(cache.Beequips) ~= "table" then
 		return 0
 	end
 
+	-- Verified against Beequips/BeequipFile.luau & BeequipInspector/init.luau:268:
+	-- Real fields: bq.T (type), bq.Q (quality 0..1), bq.IDs (4-int tuple)
+	-- Exact remote payload: BeequipEvent("Discard", { BeequipIDs = bq.IDs })
 	local deleted = 0
-	for _, bq in storage do
-		if type(bq) == "table" and type(bq.Type) == "string" and del_map[bq.Type] == true then
-			local pot = ComputeRealPotential(bq.Quality)
-			if pot <= max_pot and bq.ID ~= nil then
-				local ok = pcall(Remotes.Event.BeequipEvent, "Discard", { IDs = { bq.ID } })
-				if ok then
-					deleted += 1
-					task.wait(0.2)
+	for _, bucket_name in { "Storage", "Inbox" } do
+		local list = cache.Beequips[bucket_name]
+		if type(list) ~= "table" then
+			continue
+		end
+		for _, bq in list do
+			if type(bq) ~= "table" then
+				continue
+			end
+			local btype = if type(bq.T) == "string" then bq.T elseif type(bq.Type) == "string" then bq.Type else nil
+			local quality = if type(bq.Q) == "number" then bq.Q else bq.Quality
+			local ids = if type(bq.IDs) == "table" then bq.IDs elseif bq.ID ~= nil then { bq.ID } else nil
+			if btype and ids and del_map[btype] == true and not is_permanent_beequip(btype) then
+				local pot = ComputeRealPotential(quality)
+				if pot <= max_pot then
+					local ok = pcall(Remotes.Event.BeequipEvent, "Discard", { BeequipIDs = ids })
+					if ok then
+						deleted += 1
+						task.wait(0.2)
+					end
 				end
 			end
 		end
@@ -1250,8 +1362,9 @@ local function SyncInspectorOverlays()
 			if not file or not self or not self.GeneralInfoGuiBox then
 				return
 			end
-			if StateConfig["bq_real_pot"] == true and type(file.GetQuality) == "function" then
-				local q = ComputeRealPotential(file:GetQuality())
+			if StateConfig["bq_real_pot"] == true then
+				local raw_q = if type(file.GetQuality) == "function" then file:GetQuality() else file.Q
+				local q = ComputeRealPotential(raw_q)
 				local box_q = self.GeneralInfoGuiBox:FindFirstChild("BoxQuality")
 				local lbl = if box_q then box_q:FindFirstChild("TextLabel") else nil
 				if lbl and lbl:IsA("TextLabel") then
@@ -1259,7 +1372,10 @@ local function SyncInspectorOverlays()
 				end
 			end
 			if StateConfig["bq_wax_predictor"] == true and State.Console then
-				local used = if type(file.Waxes) == "table" then #file.Waxes else 0
+				local used = if type(file.W) == "table"
+					then #file.W
+					elseif type(file.Waxes) == "table" then #file.Waxes
+					else 0
 				State.Console.Log(`Wax Predictor: {PredictWaxSummary(used, 5)}`)
 			end
 		end)
@@ -1636,6 +1752,7 @@ local Player = Services.LocalPlayer
 local Shops = __ATLAS_REQUIRE("@s/movement/shops")
 local Move = __ATLAS_REQUIRE("@s/movement").Move
 local Bees = __ATLAS_REQUIRE("@s/utils/constants/bees")
+local HiveCells = __ATLAS_REQUIRE("@s/utils/hive_cells")
 
 local RARITY_LABEL_MAP = {
 	["Any Common"] = "Common",
@@ -1652,30 +1769,24 @@ local function GetSelectedSlot()
 end
 
 local function GetCell(cache, col, row)
-	if type(cache) ~= "table" or type(cache.Honeycomb) ~= "table" then
-		return nil
-	end
-	local col_tbl = cache.Honeycomb[col] or cache.Honeycomb[tostring(col)]
-	if type(col_tbl) ~= "table" then
-		return nil
-	end
-	return col_tbl[row] or col_tbl[tostring(row)]
+	return HiveCells.GetCell(cache, col, row)
 end
 
 local function MatchesRJTarget(cell)
-	if type(cell) ~= "table" or type(cell.EL) ~= "string" then
+	local bee_type = HiveCells.GetBeeType(cell)
+	if not bee_type then
 		return false
 	end
-	if StateConfig["hive_rj_stop_gifted"] == true and (cell.G == true or cell.Gifted == true) then
+	if StateConfig["hive_rj_stop_gifted"] == true and HiveCells.HasTrait(cell, "Gifted") then
 		return true
 	end
 	local wanted_bees = StateConfig["hive_rj_bee_types"]
-	if type(wanted_bees) == "table" and wanted_bees[cell.EL] == true then
+	if type(wanted_bees) == "table" and wanted_bees[bee_type] == true then
 		return true
 	end
 	local wanted_rarities = StateConfig["hive_rj_rarity"]
 	if type(wanted_rarities) == "table" then
-		local r = Bees.RarityByName[cell.EL]
+		local r = Bees.RarityByName[bee_type]
 		for label, on in wanted_rarities do
 			if on == true and RARITY_LABEL_MAP[label] == r then
 				return true
@@ -1686,20 +1797,31 @@ local function MatchesRJTarget(cell)
 end
 
 local function MatchesMutationTarget(cell)
-	if type(cell) ~= "table" or type(cell.Mut) ~= "table" then
-		return false
-	end
-	local mut_type = cell.Mut[1]
-	local mut_val = cell.Mut[2]
-	if type(mut_type) ~= "string" then
+	local muts = HiveCells.GetMutations(cell)
+	if not muts then
 		return false
 	end
 	local allowed = StateConfig["hive_mutations_types"]
-	if type(allowed) == "table" and next(allowed) and allowed[mut_type] ~= true then
-		return false
+	local min_val = if type(StateConfig["hive_mutations_min_val"]) == "number" then StateConfig["hive_mutations_min_val"] else 0
+	for mut_type, raw_val in muts do
+		if type(mut_type) ~= "string" then
+			continue
+		end
+		if type(allowed) == "table" and next(allowed) and allowed[mut_type] ~= true then
+			continue
+		end
+		-- BSS stores multiplicative mutations as 1.xx (e.g. 1.15 -> 15%) and additive/percentage as 0.08 or integer
+		local pct_val = if type(raw_val) == "number" then raw_val else 0
+		if mut_type:sub(-3) == "Mul" and pct_val >= 1 and pct_val < 5 then
+			pct_val = math.floor((pct_val - 1) * 100 + 0.5)
+		elseif pct_val > 0 and pct_val < 1 then
+			pct_val = math.floor(pct_val * 100 + 0.5)
+		end
+		if pct_val >= min_val then
+			return true
+		end
 	end
-	local min_pct = if type(StateConfig["hive_mutations_min_val"]) == "number" then StateConfig["hive_mutations_min_val"] else 0
-	return type(mut_val) ~= "number" or mut_val >= min_pct
+	return false
 end
 
 local function buy_shop_item(shop_pos, item_type, amount, buy_all)
@@ -1746,7 +1868,8 @@ local function StepGiftedBasic(cache)
 	end
 	local col, row = GetSelectedSlot()
 	local cell = GetCell(cache, col, row)
-	if cell and cell.EL == "Basic" and (cell.G == true or cell.Gifted == true) then
+	local bee_type = HiveCells.GetBeeType(cell)
+	if bee_type == "Basic" and HiveCells.HasTrait(cell, "Gifted") then
 		Config.Set("hive_gifted_basic", false)
 		if State.Notify then
 			State.Notify("Hive", `Gifted Basic Bee hatched at ({col}, {row})!`, { Type = "success" })
@@ -1755,7 +1878,7 @@ local function StepGiftedBasic(cache)
 	end
 
 	local eggs = if type(cache.Eggs) == "table" then cache.Eggs else {}
-	local need_egg = not cell or cell.EL ~= "Basic"
+	local need_egg = bee_type ~= "Basic"
 	if need_egg then
 		if (eggs.Basic or 0) <= 0 then
 			if StateConfig["hive_buy_eggs"] == true then
@@ -1796,7 +1919,7 @@ local function StepAutoRJ(cache)
 		pcall(Remotes.Event.AutoJellyCancel)
 		Config.Set("hive_rj", false)
 		if State.Notify then
-			State.Notify("Hive", `Auto RJ matched {cell.EL} at ({col}, {row})`, { Type = "success" })
+			State.Notify("Hive", `Auto RJ matched {tostring(HiveCells.GetBeeType(cell))} at ({col}, {row})`, { Type = "success" })
 		end
 		return false
 	end
@@ -1833,24 +1956,16 @@ local function StepMutations(cache)
 	-- Target either selected slot or any matching bee type in hive
 	local col, row = GetSelectedSlot()
 	local target_c, target_r, target_cell = col, row, GetCell(cache, col, row)
-	if type(allowed_bees) == "table" and next(allowed_bees) and type(cache.Honeycomb) == "table" then
+	if type(allowed_bees) == "table" and next(allowed_bees) then
 		target_c, target_r, target_cell = nil, nil, nil
-		for c_idx, col_tbl in cache.Honeycomb do
-			local c = tonumber(c_idx)
-			if not c or type(col_tbl) ~= "table" then
-				continue
+		HiveCells.ForEachCell(cache, function(c, r, cell)
+			local bt = HiveCells.GetBeeType(cell)
+			if bt and allowed_bees[bt] == true and not MatchesMutationTarget(cell) then
+				target_c, target_r, target_cell = c, r, cell
+				return true
 			end
-			for r_idx, cell in col_tbl do
-				local r = tonumber(r_idx)
-				if r and type(cell) == "table" and allowed_bees[cell.EL] == true and not MatchesMutationTarget(cell) then
-					target_c, target_r, target_cell = c, r, cell
-					break
-				end
-			end
-			if target_c then
-				break
-			end
-		end
+			return false
+		end)
 	end
 
 	if not target_c or not target_r or not target_cell or MatchesMutationTarget(target_cell) then
@@ -1861,7 +1976,7 @@ local function StepMutations(cache)
 	if not move_to_hive() then
 		return false
 	end
-	if StateConfig["hive_neonberry"] == true and (eggs.Neonberry or 0) > 0 and not target_cell.Rad then
+	if StateConfig["hive_neonberry"] == true and (eggs.Neonberry or 0) > 0 and not HiveCells.HasTrait(target_cell, "Radioactive") then
 		pcall(Remotes.Event.ConstructHiveCellFromEgg, target_c, target_r, "Neonberry", 1)
 		task.wait(0.25)
 	end
@@ -1884,20 +1999,14 @@ local function StepLevelUpHive(cache)
 		else 10
 
 	local best_c, best_r, lowest_lvl = nil, nil, target_lvl
-	for c_idx, col_tbl in cache.Honeycomb do
-		local c = tonumber(c_idx)
-		if not c or type(col_tbl) ~= "table" then
-			continue
+	HiveCells.ForEachCell(cache, function(c, r, cell)
+		if HiveCells.GetBeeType(cell) and type(cell.Lvl) == "number" and cell.Lvl < lowest_lvl then
+			lowest_lvl = cell.Lvl
+			best_c = c
+			best_r = r
 		end
-		for r_idx, cell in col_tbl do
-			local r = tonumber(r_idx)
-			if r and type(cell) == "table" and type(cell.Lvl) == "number" and cell.Lvl < lowest_lvl then
-				lowest_lvl = cell.Lvl
-				best_c = c
-				best_r = r
-			end
-		end
-	end
+		return false
+	end)
 
 	if not best_c or not best_r then
 		Config.Set("hive_lvl_up", false)
@@ -2829,13 +2938,50 @@ end
 __ATLAS_MODS["@s/features/rbc"] = function()
 local Config = __ATLAS_REQUIRE("@s/core/config")
 local StateConfig = Config.Values
-local State = __ATLAS_REQUIRE("@s/state")
 local Remotes = __ATLAS_REQUIRE("@s/remotes")
 local Field = __ATLAS_REQUIRE("@s/movement/field")
 local Shops = __ATLAS_REQUIRE("@s/movement/shops")
 local Move = __ATLAS_REQUIRE("@s/movement").Move
 local Equip = __ATLAS_REQUIRE("@s/features/equipment").Equip
 local Stickers = __ATLAS_REQUIRE("@s/features/stickers")
+local HiveCells = __ATLAS_REQUIRE("@s/utils/hive_cells")
+
+
+
+
+
+
+
+
+
+
+local LiveState = {
+	Phase = "Idle",
+	BeeOptions = nil,
+	UpgradeOptions = nil,
+	QuestOptions = nil,
+	MaxQuestRerolls = 0,
+	LastDialogStart = 0,
+}
+
+local function ResetLiveState()
+	LiveState.Phase = "Idle"
+	LiveState.BeeOptions = nil
+	LiveState.UpgradeOptions = nil
+	LiveState.QuestOptions = nil
+	LiveState.MaxQuestRerolls = 0
+end
+
+-- Real BSS Cog-granting upgrades verified in ReplicatedStorage/RBCUpgrades.luau
+local COG_UPGRADES = {
+	Botnet = true,
+	Credit = true,
+	Outsource = true,
+	Crypto = true,
+	Subscribe = true,
+	beeBay = true,
+	NFT = true,
+}
 
 local PRESET_DEFAULTS = {
 	Blue = {
@@ -2903,7 +3049,32 @@ local function GetActiveChallenge(cache)
 	return cache.RoboChallenges.ActiveChallenge
 end
 
-local function PickBestBeeIndex(options, rerolls_used)
+local function GetPlayerCogs(cache, active)
+	-- Verified against Gui/RoboBearGui.luau:534 & 685: Cogs live in cache.Eggs.Cog
+	if type(cache) == "table" and type(cache.Eggs) == "table" and type(cache.Eggs.Cog) == "number" then
+		return cache.Eggs.Cog
+	end
+	if type(active) == "table" and type(active.Cogs) == "number" then
+		return active.Cogs
+	end
+	return 0
+end
+
+-- Resolves real BSS RoboBearBeeSelect entries ({ col, row } -> HiveCells.GetCell) as well as { Type = "..." } test tables
+local function resolve_bee_option_name(opt, cache)
+	if type(opt) == "table" then
+		if type(opt[1]) == "number" and type(opt[2]) == "number" then
+			local cell = HiveCells.GetCell(cache, opt[1], opt[2])
+			local bt = HiveCells.GetBeeType(cell)
+			return bt or "", HiveCells.HasTrait(cell, "Gifted")
+		end
+		local name = tostring(opt.Type or opt.Bee or opt.Name or "")
+		return name, opt.Gifted == true
+	end
+	return tostring(opt), false
+end
+
+local function PickBestBeeIndex(options, rerolls_used, cache)
 	if type(options) ~= "table" or #options == 0 then
 		return nil, false
 	end
@@ -2916,11 +3087,14 @@ local function PickBestBeeIndex(options, rerolls_used)
 	local best_score = -math.huge
 
 	for i, opt in options do
-		local name = if type(opt) == "table" then tostring(opt.Type or opt.Bee or opt.Name or "") else tostring(opt)
+		local name, gifted = resolve_bee_option_name(opt, cache)
 		if name == "Digital" then
 			has_digital = true
 		end
 		local score = 10
+		if gifted then
+			score += 20
+		end
 		if type(prio_map) == "table" and prio_map[name] == true then
 			score += 100
 		end
@@ -2943,7 +3117,34 @@ local function PickBestBeeIndex(options, rerolls_used)
 	return best_idx, false
 end
 
-local function PickBestQuestIndex(options, round)
+-- Inspects real BSS QuestOption ({ Tasks = { ... }, Reward = number }) and simplified fixtures
+local function inspect_quest_option(q)
+	if type(q) ~= "table" then
+		return "", 10, false
+	end
+	local cogs = if type(q.Reward) == "number"
+		then q.Reward
+		elseif type(q.Cogs) == "number" then q.Cogs
+		else 10
+	local color = if type(q.Color) == "string" then q.Color else ""
+	local has_convert = q.HasConvert == true
+
+	if type(q.Tasks) == "table" then
+		for _, t in ipairs(q.Tasks) do
+			if type(t) == "table" then
+				if color == "" and type(t.Color) == "string" then
+					color = t.Color
+				end
+				if type(t.Type) == "string" and string.find(t.Type, "Convert", 1, true) then
+					has_convert = true
+				end
+			end
+		end
+	end
+	return color, cogs, has_convert
+end
+
+local function PickBestQuestIndex(options, round, quest_rerolls, max_rerolls)
 	if type(options) ~= "table" or #options == 0 then
 		return nil, false
 	end
@@ -2960,9 +3161,7 @@ local function PickBestQuestIndex(options, round)
 
 	for i, q in options do
 		local score = 0
-		local color = if type(q) == "table" and type(q.Color) == "string" then q.Color else ""
-		local cogs = if type(q) == "table" and type(q.Cogs) == "number" then q.Cogs else 10
-		local is_convert = type(q) == "table" and q.HasConvert == true
+		local color, cogs, is_convert = inspect_quest_option(q)
 
 		if color == preset then
 			score += 100
@@ -2983,7 +3182,8 @@ local function PickBestQuestIndex(options, round)
 		end
 	end
 
-	if reroll_color and round >= reroll_min and not matched_hive_color then
+	local can_reroll = max_rerolls == nil or (quest_rerolls or 0) < max_rerolls
+	if reroll_color and round >= reroll_min and not matched_hive_color and can_reroll then
 		return nil, true
 	end
 	return best_idx, false
@@ -2998,7 +3198,8 @@ local function PickUpgradeIndex(options, cogs)
 	local custom_map = StateConfig["rbc_custom_upgrades"]
 
 	for i, upg in options do
-		if type(upg) ~= "table" then
+		-- Real BSS marks already-purchased upgrade slots as the string "None"
+		if upg == "None" or type(upg) ~= "table" then
 			continue
 		end
 		local name = tostring(upg[1] or upg.Name or "")
@@ -3006,7 +3207,7 @@ local function PickUpgradeIndex(options, cogs)
 		if cost > cogs then
 			continue
 		end
-		if buy_cog and string.find(string.lower(name), "cog", 1, true) then
+		if buy_cog and (COG_UPGRADES[name] == true or string.find(string.lower(name), "cog", 1, true) ~= nil) then
 			return i
 		end
 		if buy_custom and type(custom_map) == "table" and custom_map[name] == true then
@@ -3144,8 +3345,12 @@ local function CheckHomepageReady(cache, round)
 end
 
 return {
+	LiveState = LiveState,
+	ResetLiveState = ResetLiveState,
+	CogUpgrades = COG_UPGRADES,
 	ApplyPreset = ApplyPreset,
 	GetActiveChallenge = GetActiveChallenge,
+	GetPlayerCogs = GetPlayerCogs,
 	PickBestBeeIndex = PickBestBeeIndex,
 	PickBestQuestIndex = PickBestQuestIndex,
 	PickUpgradeIndex = PickUpgradeIndex,
@@ -3162,6 +3367,7 @@ __ATLAS_MODS["@s/features/stickers"] = function()
 local StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
 local State = __ATLAS_REQUIRE("@s/state")
 local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local Services = __ATLAS_REQUIRE("@s/services")
 local Move = __ATLAS_REQUIRE("@s/movement").Move
 
 local CONDENSER_MIN_SEC = 43200 -- 12 hours verified in LocalNectarCondenser/init.luau
@@ -3180,6 +3386,24 @@ local EGG_DISPLAY_TO_KEY = {
 	["Gifted Mythic Egg"] = "GiftedMythic",
 }
 
+local function get_rs_module(chain)
+	local cur = Services.ReplicatedStorage
+	for _, seg in ipairs(chain) do
+		if cur and type(cur.FindFirstChild) == "function" then
+			cur = cur:FindFirstChild(seg)
+		elseif type(cur) == "table" then
+			cur = cur[seg]
+		else
+			return nil
+		end
+	end
+	if not cur then
+		return nil
+	end
+	local ok, mod = pcall(require, cur)
+	return if ok and type(mod) == "table" then mod else nil
+end
+
 local function is_safe_discard_sticker(name)
 	local def = if type(Remotes.StickerTypes) == "table" then (Remotes.StickerTypes)[name] else nil
 	if type(def) == "table" then
@@ -3193,35 +3417,85 @@ local function is_safe_discard_sticker(name)
 	return true
 end
 
-local function find_book_sticker(cache, allowed_map, for_discard)
-	if type(cache) ~= "table" or type(cache.Stickers) ~= "table" or type(cache.Stickers.Book) ~= "table" then
-		return nil, nil
+local function resolve_sticker_file(raw_entry)
+	if type(raw_entry) ~= "table" then
+		return nil, nil, nil
 	end
+	-- Real BSS StickerFile already wrapped (e.g. from StickerStack.GetDonatableStickerFiles)
+	if type(raw_entry.GetTypeName) == "function" then
+		local ok_n, name = pcall(raw_entry.GetTypeName, raw_entry)
+		local ok_c, ctype = if type(raw_entry.GetCosmeticType) == "function"
+			then pcall(raw_entry.GetCosmeticType, raw_entry)
+			else true, "Sticker"
+		return raw_entry, if ok_n and type(name) == "string" then name else nil, if ok_c and type(ctype) == "string" then ctype else "Sticker"
+	end
+	-- Bit-packed NumBitsArray entry from cache.Stickers.Book -> wrap with Stickers.StickerFile.FromData
+	local sf_mod = get_rs_module({ "Stickers", "StickerFile" })
+	if sf_mod and type(sf_mod.FromData) == "function" and type(raw_entry[1]) == "number" then
+		local ok_w, wrapped = pcall(sf_mod.FromData, raw_entry)
+		if ok_w and type(wrapped) == "table" and type(wrapped.GetTypeName) == "function" then
+			local ok_n, name = pcall(wrapped.GetTypeName, wrapped)
+			local ok_c, ctype = if type(wrapped.GetCosmeticType) == "function"
+				then pcall(wrapped.GetCosmeticType, wrapped)
+				else true, "Sticker"
+			return wrapped, if ok_n and type(name) == "string" then name else nil, if ok_c and type(ctype) == "string" then ctype else "Sticker"
+		end
+	end
+	-- Plain table fallback (tests / simplified fixtures)
+	local name = raw_entry.Type or raw_entry.Name or (if type(raw_entry[1]) == "string" then raw_entry[1] else nil)
+	return raw_entry, if type(name) == "string" then name else nil, "Sticker"
+end
+
+local function find_stackable_sticker(cache, allowed_map)
 	if type(allowed_map) ~= "table" or not next(allowed_map) then
 		return nil, nil
 	end
-	for _, entry in cache.Stickers.Book do
-		if type(entry) == "table" then
-			local name = entry.Type or entry.Name or entry[1]
-			if type(name) == "string" and allowed_map[name] == true then
-				if not for_discard or is_safe_discard_sticker(name) then
-					return entry, name
+	-- Primary: real BSS StickerStack.GetDonatableStickerFiles(cache)
+	local stack_mod = get_rs_module({ "StickerStack" })
+	if stack_mod and type(stack_mod.GetDonatableStickerFiles) == "function" then
+		local ok, files = pcall(stack_mod.GetDonatableStickerFiles, cache)
+		if ok and type(files) == "table" then
+			for _, sf in ipairs(files) do
+				local wrapped, name, ctype = resolve_sticker_file(sf)
+				if wrapped and name and ctype == "Sticker" and allowed_map[name] == true then
+					return wrapped, name
 				end
+			end
+			return nil, nil
+		end
+	end
+	-- Fallback: cache.Stickers.Book
+	if type(cache) == "table" and type(cache.Stickers) == "table" and type(cache.Stickers.Book) == "table" then
+		for _, entry in cache.Stickers.Book do
+			local wrapped, name, ctype = resolve_sticker_file(entry)
+			if wrapped and name and ctype == "Sticker" and allowed_map[name] == true then
+				return wrapped, name
 			end
 		end
 	end
 	return nil, nil
 end
 
+local function is_stack_off_cooldown(cache)
+	local stack_mod = get_rs_module({ "StickerStack" })
+	if stack_mod and type(stack_mod.IsOffCooldown) == "function" then
+		local ok, ready = pcall(stack_mod.IsOffCooldown, cache)
+		if ok and type(ready) == "boolean" then
+			return ready
+		end
+	end
+	return not Remotes.GetBuffInfo("Sticker Stack")
+end
+
 local function TryStickerStack(cache, force)
 	if not force and StateConfig["stacker"] ~= true then
 		return false
 	end
-	if Remotes.GetBuffInfo("Sticker Stack") then
+	if not is_stack_off_cooldown(cache) then
 		return false
 	end
 
-	local sticker_file, sticker_name = find_book_sticker(cache, StateConfig["stacker_stickers"], false)
+	local sticker_file, sticker_name = find_stackable_sticker(cache, StateConfig["stacker_stickers"])
 	local arg = sticker_file
 	local label = sticker_name or "Sticker"
 	if not arg then
@@ -3263,14 +3537,12 @@ local function TryDiscardStickers(cache)
 	local discarded = 0
 	if type(cache) == "table" and type(cache.Stickers) == "table" and type(cache.Stickers.Book) == "table" then
 		for _, entry in cache.Stickers.Book do
-			if type(entry) == "table" then
-				local name = entry.Type or entry.Name or entry[1]
-				if type(name) == "string" and discard_map[name] == true and is_safe_discard_sticker(name) then
-					local ok = pcall(Remotes.Event.StickerDiscard, entry, false)
-					if ok then
-						discarded += 1
-						task.wait(0.15)
-					end
+			local wrapped, name, ctype = resolve_sticker_file(entry)
+			if wrapped and name and ctype == "Sticker" and discard_map[name] == true and is_safe_discard_sticker(name) then
+				local ok = pcall(Remotes.Event.StickerDiscard, wrapped, false)
+				if ok then
+					discarded += 1
+					task.wait(0.15)
 				end
 			end
 		end
@@ -3372,6 +3644,7 @@ end
 
 return {
 	IsSafeDiscardSticker = is_safe_discard_sticker,
+	ResolveStickerFile = resolve_sticker_file,
 	TryStickerStack = TryStickerStack,
 	TryDiscardStickers = TryDiscardStickers,
 	TryStickerPrinter = TryStickerPrinter,
@@ -9300,28 +9573,100 @@ __ATLAS_MODS["@s/listeners/events/rbc"] = function()
 local Context = __ATLAS_REQUIRE("@s/state").Context
 local EnabledTasks = __ATLAS_REQUIRE("@s/core/manager").EnabledTasks
 local Listeners = __ATLAS_REQUIRE("@s/core/listeners")
-
 local Events = __ATLAS_REQUIRE("@s/remotes").Events
-local event_start = Events.RoboBearRoundStart.OnClientEvent
-local event_end = Events.RoboBearRoundEnd.OnClientEvent
+local RBC = __ATLAS_REQUIRE("@s/features/rbc")
 
-local function on_start()
+local function find_event(name)
+	if not Events then
+		return nil
+	end
+	if type(Events.FindFirstChild) == "function" then
+		local ev = Events:FindFirstChild(name)
+		return if ev then (ev).OnClientEvent else nil
+	end
+	local ev = (Events)[name]
+	return if ev then ev.OnClientEvent else nil
+end
+
+local function on_bee_select(options)
+	local live = RBC.LiveState
+	live.Phase = "Bee"
+	live.BeeOptions = if type(options) == "table" then options else nil
+	live.UpgradeOptions = nil
+	live.QuestOptions = nil
 	EnabledTasks.rbc = true
 	Context.Cancelled = true
 end
 
-local function on_end()
-	EnabledTasks.rbc = nil
+local function on_upgrade_select(options)
+	local live = RBC.LiveState
+	live.Phase = "Upgrade"
+	live.UpgradeOptions = if type(options) == "table" then options else nil
+	live.BeeOptions = nil
+	live.QuestOptions = nil
+	EnabledTasks.rbc = true
 	Context.Cancelled = true
 end
 
+local function on_quest_select(options, max_rerolls)
+	local live = RBC.LiveState
+	live.Phase = "Quest"
+	live.QuestOptions = if type(options) == "table" then options else nil
+	live.MaxQuestRerolls = if type(max_rerolls) == "number" then max_rerolls else 0
+	live.BeeOptions = nil
+	live.UpgradeOptions = nil
+	EnabledTasks.rbc = true
+	Context.Cancelled = true
+end
+
+local function on_round_start()
+	local live = RBC.LiveState
+	live.Phase = "Round"
+	live.BeeOptions = nil
+	live.UpgradeOptions = nil
+	live.QuestOptions = nil
+	EnabledTasks.rbc = true
+	Context.Cancelled = true
+end
+
+local function on_round_end()
+	local live = RBC.LiveState
+	live.Phase = "Idle"
+	Context.Cancelled = true
+end
+
+local function on_challenge_end()
+	local live = RBC.LiveState
+	live.Phase = "End"
+	live.BeeOptions = nil
+	live.UpgradeOptions = nil
+	live.QuestOptions = nil
+	Context.Cancelled = true
+end
+
+local KEYS = { "rbc1", "rbc2", "rbc3", "rbc4", "rbc5", "rbc6" }
+
 return function(enabled)
 	if enabled and not Listeners.Get("rbc1") then
-		Listeners.Add("rbc1", event_start:Connect(on_start))
-		Listeners.Add("rbc2", event_end:Connect(on_end))
-	else
-		Listeners.Disconnect("rbc1")
-		Listeners.Disconnect("rbc2")
+		local bindings = {
+			{ Key = "rbc1", Event = "RoboBearRoundStart", Fn = on_round_start },
+			{ Key = "rbc2", Event = "RoboBearRoundEnd", Fn = on_round_end },
+			{ Key = "rbc3", Event = "RoboBearBeeSelect", Fn = on_bee_select },
+			{ Key = "rbc4", Event = "RoboBearUpgradeSelect", Fn = on_upgrade_select },
+			{ Key = "rbc5", Event = "RoboBearQuestSelect", Fn = on_quest_select },
+			{ Key = "rbc6", Event = "RoboBearChallengeEnd", Fn = on_challenge_end },
+		}
+		for _, b in ipairs(bindings) do
+			local sig = find_event(b.Event)
+			if sig then
+				Listeners.Add(b.Key, sig:Connect(b.Fn))
+			end
+		end
+	elseif not enabled then
+		for _, k in ipairs(KEYS) do
+			Listeners.Disconnect(k)
+		end
+		RBC.ResetLiveState()
 	end
 end
 end
@@ -26674,6 +27019,7 @@ Manager.Add("rbc", function()
 				State.Console.Status(true, "Starting Robo Bear Challenge")
 			end
 			if Move(platform.Position + Vector3.new(0, 3, 0), "Robo Bear") then
+				RBC.LiveState.LastDialogStart = os.clock()
 				task.wait(0.25)
 				pcall(Remotes.Button, "NPCs", false, Player, robo)
 				task.wait(0.6)
@@ -26686,6 +27032,7 @@ Manager.Add("rbc", function()
 	local min_stop = if type(StateConfig["rbc_disable_at_round_min"]) == "number"
 		then StateConfig["rbc_disable_at_round_min"]
 		else 15
+	local live = RBC.LiveState
 
 	-- Stop / Quit round boundaries
 	if StateConfig["rbc_quit_at_round"] == true and round >= min_stop then
@@ -26701,23 +27048,26 @@ Manager.Add("rbc", function()
 		return true
 	end
 
-	-- Phase 1: Bee selection
-	if type(active.ActiveBeeOptions) == "table" and #active.ActiveBeeOptions > 0 then
+	-- Phase 1: Bee selection (uses real RoboBearBeeSelect event payload OR cache ActiveBeeOptions)
+	local bee_opts = live.BeeOptions or active.ActiveBeeOptions
+	if type(bee_opts) == "table" and #bee_opts > 0 then
 		local rerolls = if type(active.RoundBeeRerolls) == "number" then active.RoundBeeRerolls else 0
-		local idx, should_reroll = RBC.PickBestBeeIndex(active.ActiveBeeOptions, rerolls)
+		local idx, should_reroll = RBC.PickBestBeeIndex(bee_opts, rerolls, cache)
 		if should_reroll then
 			pcall(Remotes.Event.RoboBearReroll)
 		elseif idx then
 			pcall(Remotes.Event.RoboBearBeeSelect, idx)
+			live.BeeOptions = nil
 		end
 		task.wait(0.4)
 		return true
 	end
 
-	-- Phase 2: Upgrade shop
-	if type(active.ActiveUpgradeOptions) == "table" and #active.ActiveUpgradeOptions > 0 and active.InUpgradeShop == true then
-		local cogs = if type(active.Cogs) == "number" then active.Cogs else 0
-		local uidx = RBC.PickUpgradeIndex(active.ActiveUpgradeOptions, cogs)
+	-- Phase 2: Upgrade shop (uses real RoboBearUpgradeSelect payload + cache.Eggs.Cog)
+	local upg_opts = live.UpgradeOptions or (if live.Phase == "Upgrade" or active.InUpgradeShop == true then active.ActiveUpgradeOptions else nil)
+	if type(upg_opts) == "table" and #upg_opts > 0 then
+		local cogs = RBC.GetPlayerCogs(cache, active)
+		local uidx = RBC.PickUpgradeIndex(upg_opts, cogs)
 		if uidx then
 			pcall(Remotes.Event.RoboBearUpgradeSelect, uidx)
 			task.wait(0.35)
@@ -26732,6 +27082,7 @@ Manager.Add("rbc", function()
 			return true
 		end
 		upgrade_rerolls = 0
+		live.UpgradeOptions = nil
 		RBC.ApplyRoundEquipment(round, nil)
 		RBC.ApplyRoundBoosts(cache, round)
 		pcall(Remotes.Event.RoboBearRoundStart)
@@ -26739,21 +27090,26 @@ Manager.Add("rbc", function()
 		return true
 	end
 
-	-- Phase 3: Quest selection
-	if type(active.ActiveQuestOptions) == "table" and #active.ActiveQuestOptions > 0 then
-		local qidx, should_reroll = RBC.PickBestQuestIndex(active.ActiveQuestOptions, round)
+	-- Phase 3: Quest selection (uses real RoboBearQuestSelect payload with Tasks + Reward)
+	local quest_opts = live.QuestOptions or active.ActiveQuestOptions
+	if type(quest_opts) == "table" and #quest_opts > 0 then
+		local q_rerolls = if type(active.QuestRerolls) == "number" then active.QuestRerolls else 0
+		local max_q_rerolls = if live.MaxQuestRerolls > 0 then live.MaxQuestRerolls else nil
+		local qidx, should_reroll = RBC.PickBestQuestIndex(quest_opts, round, q_rerolls, max_q_rerolls)
 		if should_reroll then
 			pcall(Remotes.Event.RoboBearReroll)
 		elseif qidx then
 			pcall(Remotes.Event.RoboBearQuestSelect, qidx)
+			live.QuestOptions = nil
 		end
 		task.wait(0.4)
 		return true
 	end
 
-	-- Phase 4: Challenge ended -> claim rewards (hands Cog Amulet offer to Amulets listener)
-	if active.Completed == true or active.Failed == true then
+	-- Phase 4: Challenge ended -> claim rewards (hands Cog Amulet offer to ServerOfferReward listener)
+	if live.Phase == "End" or active.Completed == true or active.Failed == true then
 		pcall(Remotes.Event.RoboBearClaimRewards)
+		RBC.ResetLiveState()
 		task.wait(0.6)
 		return true
 	end
@@ -28287,8 +28643,8 @@ local SecureCall = __ATLAS_REQUIRE("@s/remotes/secure_call")
 local Mask = Player.PlayerGui.Camera.Controllers.NPC
 
 local function DoDialog()
-	--const start = os.clock()
-	local rbc = false --todo rbc:  quests.rbc and os.clock() - quests.rbc < 0.1
+	local t1 = State.Task1
+	local rbc = StateConfig.rbc_enabled == true and t1 ~= nil and t1.Name == "rbc"
 	local cancel = not rbc
 	local first = rbc
 
@@ -28443,6 +28799,7 @@ local Shops = __ATLAS_REQUIRE("@s/movement/shops")
 local Equip = __ATLAS_REQUIRE("@s/features/equipment").Equip
 local Menus = __ATLAS_REQUIRE("@s/tasks/main/2.menus")
 local Webhook = __ATLAS_REQUIRE("@s/integrations/webhook")
+local HiveCells = __ATLAS_REQUIRE("@s/utils/hive_cells")
 
 local DEFAULT_COLOR_FIELDS = {
 	Blue = "Pine Tree Forest",
@@ -28618,37 +28975,31 @@ local function get_bear_rank(npc)
 end
 
 local function find_hive_cell(cache, filter_fn)
-	if type(cache) ~= "table" or type(cache.Honeycomb) ~= "table" then
-		return nil, nil, nil
-	end
-	for col_idx, col in cache.Honeycomb do
-		local c = tonumber(col_idx)
-		if not c or type(col) ~= "table" then
-			continue
+	local found_c, found_r, found_cell = nil, nil, nil
+	HiveCells.ForEachCell(cache, function(c, r, cell)
+		if HiveCells.GetBeeType(cell) and filter_fn(c, r, cell) then
+			found_c, found_r, found_cell = c, r, cell
+			return true
 		end
-		for row_idx, cell in col do
-			local r = tonumber(row_idx)
-			if r and type(cell) == "table" and type(cell.EL) == "string" and filter_fn(c, r, cell) then
-				return c, r, cell
-			end
-		end
-	end
-	return nil, nil, nil
+		return false
+	end)
+	return found_c, found_r, found_cell
 end
 
 local function is_bee_rj_allowed(cell)
-	if type(cell) ~= "table" or type(cell.EL) ~= "string" then
+	local bee_type = HiveCells.GetBeeType(cell)
+	if not bee_type then
 		return false
 	end
-	if cell.G == true or cell.Gifted == true then
+	if HiveCells.HasTrait(cell, "Gifted") then
 		return false
 	end
-	if PROTECTED_BEES[cell.EL] then
+	if PROTECTED_BEES[bee_type] then
 		return false
 	end
 	local bl = ConfigValues["quest_rj_bee_bl"]
-	local full_name = cell.EL .. "Bee"
-	if type(bl) == "table" and (bl[full_name] == true or bl[cell.EL] == true) then
+	local full_name = bee_type .. "Bee"
+	if type(bl) == "table" and (bl[full_name] == true or bl[bee_type] == true) then
 		return false
 	end
 	return true
@@ -29730,6 +30081,54 @@ local Amulets = __ATLAS_REQUIRE("@s/features/amulets")
 
 local SINGLE_COST = 10_000_000_000
 local DOUBLE_COST = 500_000_000_000
+local GENERATOR_TOY_NAME = "Supreme Star Amulet Generator"
+
+local rolling_active = false
+local yesno_hooked = false
+
+local function is_double_passive_prompt(prompt)
+	if type(prompt) ~= "string" then
+		return false
+	end
+	local low = prompt:lower()
+	return low:find("500 billion", 1, true) ~= nil and low:find("2 passive", 1, true) ~= nil
+end
+
+local function ensure_yesno_hook()
+	if yesno_hooked then
+		return
+	end
+	local events = Remotes.Events
+	local rf = if events and type(events.FindFirstChild) == "function"
+		then events:FindFirstChild("YesNoPromptPopUp")
+		elseif type(events) == "table" then events.YesNoPromptPopUp
+		else nil
+	if not rf then
+		return
+	end
+
+	local ok, orig = pcall(function()
+		return (rf).OnClientInvoke
+	end)
+	if not ok then
+		return
+	end
+
+	local set_ok = pcall(function()
+		(rf).OnClientInvoke = function(prompt, ...)
+			if rolling_active and StateConfig["star_amulet"] == true and is_double_passive_prompt(prompt) then
+				return StateConfig["star_amulet_double"] == true
+			end
+			if type(orig) == "function" then
+				return orig(prompt, ...)
+			end
+			return false
+		end
+	end)
+	if set_ok then
+		yesno_hooked = true
+	end
+end
 
 Manager.Add("star_amulet", function()
 	if StateConfig["star_amulet"] ~= true then
@@ -29738,6 +30137,8 @@ Manager.Add("star_amulet", function()
 	end
 
 	pcall(Amulets.StartListener)
+	ensure_yesno_hook()
+
 	local cost = if StateConfig["star_amulet_double"] == true then DOUBLE_COST else SINGLE_COST
 	local honey = if Player and Player.CoreStats and Player.CoreStats.Honey then Player.CoreStats.Honey.Value else 0
 	if honey < cost then
@@ -29748,23 +30149,33 @@ Manager.Add("star_amulet", function()
 		return true
 	end
 
+	local toys = if workspace then workspace:FindFirstChild("Toys") else nil
+	local generator = if toys then toys:FindFirstChild(GENERATOR_TOY_NAME) else nil
+	local platform = if generator then generator:FindFirstChild("Platform") else nil
+	local target_pos = if platform and platform:IsA("BasePart")
+		then platform.Position + Vector3.new(0, 3, 0)
+		else Shops.MasterRoomShop
+
 	if State.Console then
 		State.Console.Status(true, "Rolling Supreme Star Amulet")
 	end
-	if not Move(Shops.MasterRoomShop, "Star Amulet Generator") then
+	if not Move(target_pos, GENERATOR_TOY_NAME) then
 		return false
 	end
 	if Context.Cancelled or not State.Active then
 		return false
 	end
 
-	local pkg_type = if StateConfig["star_amulet_double"] == true then "Supreme Star Amulet Double" else "Supreme Star Amulet"
-	pcall(Remotes.Event.ItemPackageEvent, "Purchase", {
-		Category = "Amulet",
-		Type = pkg_type,
-		Amount = 1,
-	})
-	task.wait(1.2)
+	-- Verified against Workspace/Toys/Supreme Star Amulet Generator/ServerEffect.luau:
+	-- Triggered via ToyEvent / Activatables.Toys.ButtonEffect (ItemPackages.Amulet.CanPurchase is always false)
+	rolling_active = true
+	if generator then
+		pcall(Remotes.Button, "Toys", false, Player, generator)
+	else
+		pcall(Remotes.Event.ToyEvent, GENERATOR_TOY_NAME)
+	end
+	task.wait(1.4)
+	rolling_active = false
 	return true
 end)
 
@@ -29772,7 +30183,10 @@ if StateConfig["star_amulet"] == true then
 	Manager.EnabledTasks.star_amulet = true
 end
 
-return true
+return {
+	GeneratorToyName = GENERATOR_TOY_NAME,
+	IsDoublePassivePrompt = is_double_passive_prompt,
+}
 end
 
 __ATLAS_MODS["@s/tasks/main/25.toys"] = function()
@@ -31458,38 +31872,11 @@ local FormatTime = Format.FormatTime
 local Amulets = __ATLAS_REQUIRE("@s/features/amulets")
 local Beequips = __ATLAS_REQUIRE("@s/features/beequips")
 local Progression = __ATLAS_REQUIRE("@s/features/progression")
+local HiveCells = __ATLAS_REQUIRE("@s/utils/hive_cells")
 
 local GINGERBREAD_COOLDOWN = 7200 -- 2 hours per gingerbread bear
 local STAR_AMULET_SINGLE_COST = 10_000_000_000
 local STAR_AMULET_DOUBLE_COST = 500_000_000_000
-
--- Cumulative bond required to reach each bee level (levels 2..25, approx BSS table)
-local LEVEL_BOND = {
-	[2] = 10,
-	[3] = 40,
-	[4] = 200,
-	[5] = 750,
-	[6] = 4000,
-	[7] = 15000,
-	[8] = 60000,
-	[9] = 270000,
-	[10] = 450000,
-	[11] = 1200000,
-	[12] = 2000000,
-	[13] = 4000000,
-	[14] = 7000000,
-	[15] = 15000000,
-	[16] = 120000000,
-	[17] = 450000000,
-	[18] = 1900000000,
-	[19] = 7500000000,
-	[20] = 15000000000,
-	[21] = 60000000000,
-	[22] = 250000000000,
-	[23] = 1000000000000,
-	[24] = 4000000000000,
-	[25] = 16000000000000,
-}
 
 OnChange("toys_enabled", function(value)
 	if type(value) == "boolean" then
@@ -31563,21 +31950,12 @@ OnChange("hive_refresh_honey", function()
 		else 10
 
 	local total_bond_needed = 0
-	for _, row in (cache).Honeycomb do
-		if type(row) ~= "table" then
-			continue
+	HiveCells.ForEachCell(cache, function(_c, _r, cell)
+		if HiveCells.GetBeeType(cell) then
+			total_bond_needed += HiveCells.BondNeededForLevel(cell, target_lvl)
 		end
-		for _, cell in row do
-			if type(cell) == "table" and type(cell.Lvl) == "number" and cell.Lvl < target_lvl then
-				local cur_bond = if type(cell.Bond) == "number" then cell.Bond else 0
-				local needed = 0
-				for lvl = cell.Lvl + 1, target_lvl do
-					needed += LEVEL_BOND[lvl] or 0
-				end
-				total_bond_needed += math.max(0, needed - cur_bond)
-			end
-		end
-	end
+		return false
+	end)
 
 	-- 1 Treat = 10 Bond = 10,000 Honey -> 1,000 Honey per Bond (before Bond From Treats bonus)
 	local honey_needed = total_bond_needed * 1000
@@ -32741,6 +33119,7 @@ local Config = __ATLAS_REQUIRE("@s/core/config")
 local Remotes = __ATLAS_REQUIRE("@s/remotes")
 local Utils = __ATLAS_REQUIRE("@s/library/utils")
 local CreateModal = __ATLAS_REQUIRE("@s/library/elements/modal")
+local HiveCells = __ATLAS_REQUIRE("@s/utils/hive_cells")
 
 local modal_instance
 
@@ -32758,7 +33137,7 @@ return function(library)
 	box.TextBox:Destroy()
 
 	local ok, cache = pcall(Remotes.Cache)
-	local honeycomb = if ok and type(cache) == "table" and type(cache.Honeycomb) == "table" then cache.Honeycomb else {}
+	local safe_cache = if ok and type(cache) == "table" then cache else {}
 
 	local grid = Instance.new("Frame")
 	grid.AutomaticSize = Enum.AutomaticSize.XY
@@ -32788,11 +33167,10 @@ return function(library)
 	for row = 10, 1, -1 do
 		for col = 1, 5 do
 			order += 1
-			local col_tbl = honeycomb[col] or honeycomb[tostring(col)]
-			local cell = if type(col_tbl) == "table" then (col_tbl[row] or col_tbl[tostring(row)]) else nil
-			local bee_name = if type(cell) == "table" and type(cell.EL) == "string" then cell.EL else "Empty"
+			local cell = HiveCells.GetCell(safe_cache, col, row)
+			local bee_name = HiveCells.GetBeeType(cell) or "Empty"
 			local lvl = if type(cell) == "table" and type(cell.Lvl) == "number" then ` L{cell.Lvl}` else ""
-			local gifted = if type(cell) == "table" and (cell.G == true or cell.Gifted == true) then "★" else ""
+			local gifted = if HiveCells.HasTrait(cell, "Gifted") then "★" else ""
 
 			local btn = Instance.new("TextButton")
 			btn.LayoutOrder = order
@@ -33549,6 +33927,16 @@ end
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
 	{
+		Version = "v1.9.0 (Atlas Clean — Live-BSS Schema Overhaul)",
+		Changes = {
+			"Fixed Honeycomb cell schema (utils/hive_cells.luau): reads real BSS x{col}.y{row} keys, cell.Type, cell.Traits ('Gifted'/'Radioactive'), cell.Mutas, and exact BeeStats.LevelBondReqs (1..25) across Hive automation, 5x10 Slot Picker, Hive Honey calculator, and Quests",
+			"Fixed Amulet parser (features/amulets.luau): parses real BSS StatModifier objects (PollenBonus Color/Zone/Tag, BaseProductionRate, BeeAbilityRate, CriticalChance, PollenConversion) and PlayerAbility passives + ModsDescription text fallback",
+			"Fixed Supreme Star Amulet roller (tasks/main/24.star_amulet.luau): triggers workspace.Toys['Supreme Star Amulet Generator'] via ToyEvent and intercepts YesNoPromptPopUp for 500B Double Passive confirmation",
+			"Fixed StickerFile bit-packed inventory (StickerStack.GetDonatableStickerFiles + StickerFile.FromData) and BeequipFile discard payload (T/Q/W/IDs, Storage+Inbox, Permanent protection, BeequipIDs)",
+			"Fixed RBC live drafting (listeners/events/rbc.luau + features/rbc.luau + 12.rbc.luau): captures live RoboBear{Bee,Upgrade,Quest}Select events, resolves {col,row} bee coordinates, reads cache.Eggs.Cog, skips 'None' upgrade slots, scores real Tasks + Reward, and populated all 69 real BSS RBCUpgrades",
+		},
+	},
+	{
 		Version = "v1.8.1 (Atlas Clean — Live BSS Hotfix)",
 		Changes = {
 			"Fixed live Amulet listener in features/amulets.luau to hook BSS's actual Events.ServerOfferReward remote (array payload with Category=='Amulet') and auto-close RewardsPopUp after ClientAcceptAmulet / ClientRejectAmulet",
@@ -33858,27 +34246,77 @@ __ATLAS_MODS["@s/ui_modals/schema/rbc"] = function()
 local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
 local Bees = __ATLAS_REQUIRE("@s/utils/constants/bees")
 
+-- All 69 real BSS Robo Bear Challenge upgrades verified against ReplicatedStorage/RBCUpgrades.luau
 local RBC_UPGRADE_CATALOG = {
-	"Bit By Bit",
-	"Blue Upgrade",
-	"Red Upgrade",
-	"White Upgrade",
-	"Cog Boost",
-	"Cog Collector",
-	"Crit Charge",
-	"Data Download",
+	"APM",
+	"Bandwidth",
+	"Base-15",
+	"Blue Screen",
+	"Bluetooth",
+	"Botnet",
+	"Bruteforce",
+	"Client-Side",
+	"Codec",
+	"Commit",
+	"Corrupt",
+	"Credit",
+	"Crypto",
 	"Defragment",
-	"Firewall",
-	"Goo Drive",
-	"Hardware Upgrade",
-	"Hyperthreading",
-	"Kernel Panic",
+	"Demarcate",
+	"Dynamo",
+	"Equalize",
+	"Expansion",
+	"F5",
+	"FOV",
+	"Fission",
+	"Fluid Simulation",
+	"Furnace",
+	"GPU",
+	"HDD",
+	"Homepage",
+	"Inject",
+	"Invert",
+	"Iterate",
+	"Malware",
+	"Multithread",
+	"NFT",
+	"Network",
+	"Normalize",
+	"Nullify",
+	"Optimize",
+	"Outsource",
 	"Overclock",
-	"Pollen Protocol",
-	"RAM Expansion",
-	"Runtime Boost",
-	"Software Patch",
-	"Turbo Cog",
+	"Overfit: Blue",
+	"Overfit: Red",
+	"Overfit: White",
+	"Pop-Up",
+	"Proxy",
+	"Pseudo-RNG",
+	"RAM",
+	"RGB",
+	"Reboot",
+	"Refactor",
+	"Respec: Blue",
+	"Respec: Red",
+	"Respec: White",
+	"Router",
+	"SSD: Blue",
+	"SSD: Red",
+	"SSD: White",
+	"Saturate",
+	"Sharpen",
+	"Stack Overflow",
+	"Subscribe",
+	"Synchronize",
+	"The Cloud",
+	"Torrent",
+	"Trojan",
+	"VPN",
+	"Virtual Pet",
+	"Virus",
+	"White Noise",
+	"Wifi",
+	"beeBay",
 }
 
 local RBC_MATERIALS = {
@@ -33910,9 +34348,11 @@ return UI.Tab("RBC Config", "", {
 			Baby = true,
 		}, { Multiple = true }),
 		UI.Dropdown("RBC Custom Upgrades", "rbc_custom_upgrades", RBC_UPGRADE_CATALOG, {
-			["Cog Boost"] = true,
-			["Cog Collector"] = true,
+			Botnet = true,
+			Credit = true,
+			Crypto = true,
 			Overclock = true,
+			Iterate = true,
 		}, { Multiple = true }),
 		UI.Dropdown("RBC Materials", "rbc_materials_list", RBC_MATERIALS, {}, { Multiple = true }),
 	}),
@@ -36792,6 +37232,161 @@ return function(items, start_position, end_position)
 
 	return false
 end
+end
+
+__ATLAS_MODS["@s/utils/hive_cells"] = function()
+-- Shared accessor for Bee Swarm Simulator cache.Honeycomb cells.
+-- Verified against ReplicatedStorage/HoneycombFileTools.luau & BeeStats/init.luau:
+--   Columns/rows: cache.Honeycomb["x" .. col]["y" .. row]
+--   Fields: Type (bee name), Lvl (number), Bond (number), Traits ({ "Gifted", "Radioactive", ... }), Mutas ({ [mutName] = val })
+
+-- Exact cumulative total bond required per level (1..25) from BSS BeeStats/init.luau:5
+local LEVEL_BOND_REQS = {
+	0,
+	10,
+	50,
+	250,
+	1000,
+	5000,
+	20000,
+	80000,
+	350000,
+	800000,
+	2000000,
+	4000000,
+	8000000,
+	15000000,
+	30000000,
+	150000000,
+	600000000,
+	2500000000,
+	10000000000,
+	25000000000,
+	500000000000,
+	5000000000000,
+	100000000000000,
+	1000000000000000,
+	1e16,
+}
+
+local function parse_coord_key(raw, prefix)
+	if type(raw) == "number" then
+		return raw
+	end
+	if type(raw) == "string" then
+		local direct = tonumber(raw)
+		if direct then
+			return direct
+		end
+		local stripped = raw:match(`^{prefix}(%d+)$`)
+		if stripped then
+			return tonumber(stripped)
+		end
+	end
+	return nil
+end
+
+local function GetCell(cache, col, row)
+	if type(cache) ~= "table" or type(cache.Honeycomb) ~= "table" then
+		return nil
+	end
+	local hc = cache.Honeycomb
+	local col_tbl = hc[`x{col}`] or hc[col] or hc[tostring(col)]
+	if type(col_tbl) ~= "table" then
+		return nil
+	end
+	return col_tbl[`y{row}`] or col_tbl[row] or col_tbl[tostring(row)]
+end
+
+local function ForEachCell(cache, fn)
+	if type(cache) ~= "table" or type(cache.Honeycomb) ~= "table" then
+		return false
+	end
+	for col_key, col_tbl in cache.Honeycomb do
+		local col = parse_coord_key(col_key, "x")
+		if not col or type(col_tbl) ~= "table" then
+			continue
+		end
+		for row_key, cell in col_tbl do
+			local row = parse_coord_key(row_key, "y")
+			if row and type(cell) == "table" then
+				if fn(col, row, cell) == true then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+local function GetBeeType(cell)
+	if type(cell) ~= "table" then
+		return nil
+	end
+	if type(cell.Type) == "string" and cell.Type ~= "" then
+		return cell.Type
+	end
+	if type(cell.EL) == "string" and cell.EL ~= "" then
+		return cell.EL
+	end
+	return nil
+end
+
+local function HasTrait(cell, trait)
+	if type(cell) ~= "table" then
+		return false
+	end
+	if type(cell.Traits) == "table" then
+		for _, t in ipairs(cell.Traits) do
+			if t == trait then
+				return true
+			end
+		end
+	end
+	if trait == "Gifted" then
+		return cell.G == true or cell.Gifted == true
+	elseif trait == "Radioactive" then
+		return cell.Rad == true or cell.Radioactive == true
+	end
+	return false
+end
+
+local function GetMutations(cell)
+	if type(cell) ~= "table" then
+		return nil
+	end
+	if type(cell.Mutas) == "table" and next(cell.Mutas) ~= nil then
+		return cell.Mutas
+	end
+	if type(cell.Mut) == "table" and type(cell.Mut[1]) == "string" and type(cell.Mut[2]) == "number" then
+		return { [cell.Mut[1]] = cell.Mut[2] }
+	end
+	return nil
+end
+
+local function BondNeededForLevel(cell, target_lvl)
+	if type(cell) ~= "table" then
+		return 0
+	end
+	local cur_lvl = if type(cell.Lvl) == "number" then math.clamp(math.floor(cell.Lvl), 1, #LEVEL_BOND_REQS) else 1
+	local goal_lvl = math.clamp(math.floor(target_lvl), 1, #LEVEL_BOND_REQS)
+	if cur_lvl >= goal_lvl then
+		return 0
+	end
+	local cur_bond = if type(cell.Bond) == "number" then cell.Bond else (LEVEL_BOND_REQS[cur_lvl] or 0)
+	local goal_bond = LEVEL_BOND_REQS[goal_lvl] or 0
+	return math.max(0, goal_bond - cur_bond)
+end
+
+return {
+	LevelBondReqs = LEVEL_BOND_REQS,
+	GetCell = GetCell,
+	ForEachCell = ForEachCell,
+	GetBeeType = GetBeeType,
+	HasTrait = HasTrait,
+	GetMutations = GetMutations,
+	BondNeededForLevel = BondNeededForLevel,
+}
 end
 
 __ATLAS_MODS["@s/utils/leopard-syn"] = function()

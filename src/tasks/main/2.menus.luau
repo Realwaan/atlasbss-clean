@@ -21,8 +21,8 @@ const SecureCall = require("@s/remotes/secure_call")
 const Mask = Player.PlayerGui.Camera.Controllers.NPC
 
 const function DoDialog(): boolean
-	--const start = os.clock()
-	const rbc = false --todo rbc:  quests.rbc and os.clock() - quests.rbc < 0.1
+	const t1 = State.Task1
+	const rbc = StateConfig.rbc_enabled == true and t1 ~= nil and t1.Name == "rbc"
 	local cancel = not rbc
 	local first = rbc
 

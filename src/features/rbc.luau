@@ -1,12 +1,49 @@
 const Config = require("@s/core/config")
 const StateConfig = Config.Values
-const State = require("@s/state")
 const Remotes = require("@s/remotes")
 const Field = require("@s/movement/field")
 const Shops = require("@s/movement/shops")
 const Move = require("@s/movement").Move
 const Equip = require("@s/features/equipment").Equip
 const Stickers = require("@s/features/stickers")
+const HiveCells = require("@s/utils/hive_cells")
+
+export type RbcLiveState = {
+	Phase: "Idle" | "Bee" | "Upgrade" | "Quest" | "Round" | "End",
+	BeeOptions: { any }?,
+	UpgradeOptions: { any }?,
+	QuestOptions: { any }?,
+	MaxQuestRerolls: number,
+	LastDialogStart: number,
+}
+
+const LiveState: RbcLiveState = {
+	Phase = "Idle",
+	BeeOptions = nil,
+	UpgradeOptions = nil,
+	QuestOptions = nil,
+	MaxQuestRerolls = 0,
+	LastDialogStart = 0,
+}
+
+const function ResetLiveState()
+	LiveState.Phase = "Idle"
+	LiveState.BeeOptions = nil
+	LiveState.UpgradeOptions = nil
+	LiveState.QuestOptions = nil
+	LiveState.MaxQuestRerolls = 0
+end
+
+-- Real BSS Cog-granting upgrades verified in ReplicatedStorage/RBCUpgrades.luau
+const COG_UPGRADES: { [string]: boolean } = {
+	Botnet = true,
+	Credit = true,
+	Outsource = true,
+	Crypto = true,
+	Subscribe = true,
+	beeBay = true,
+	NFT = true,
+}
 
 const PRESET_DEFAULTS: { [string]: { BlueField: string, RedField: string, WhiteField: string, Mask: string, Tool: string } } = {
 	Blue = {
@@ -74,7 +111,32 @@ const function GetActiveChallenge(cache: any): any
 	return cache.RoboChallenges.ActiveChallenge
 end
 
-const function PickBestBeeIndex(options: { any }, rerolls_used: number): (number?, boolean)
+const function GetPlayerCogs(cache: any, active: any): number
+	-- Verified against Gui/RoboBearGui.luau:534 & 685: Cogs live in cache.Eggs.Cog
+	if type(cache) == "table" and type(cache.Eggs) == "table" and type(cache.Eggs.Cog) == "number" then
+		return cache.Eggs.Cog
+	end
+	if type(active) == "table" and type(active.Cogs) == "number" then
+		return active.Cogs
+	end
+	return 0
+end
+
+-- Resolves real BSS RoboBearBeeSelect entries ({ col, row } -> HiveCells.GetCell) as well as { Type = "..." } test tables
+const function resolve_bee_option_name(opt: any, cache: any): (string, boolean)
+	if type(opt) == "table" then
+		if type(opt[1]) == "number" and type(opt[2]) == "number" then
+			const cell = HiveCells.GetCell(cache, opt[1], opt[2])
+			const bt = HiveCells.GetBeeType(cell)
+			return bt or "", HiveCells.HasTrait(cell, "Gifted")
+		end
+		const name = tostring(opt.Type or opt.Bee or opt.Name or "")
+		return name, opt.Gifted == true
+	end
+	return tostring(opt), false
+end
+
+const function PickBestBeeIndex(options: { any }, rerolls_used: number, cache: any?): (number?, boolean)
 	if type(options) ~= "table" or #options == 0 then
 		return nil, false
 	end
@@ -87,11 +149,14 @@ const function PickBestBeeIndex(options: { any }, rerolls_used: number): (number
 	local best_score = -math.huge
 
 	for i, opt in options do
-		const name = if type(opt) == "table" then tostring(opt.Type or opt.Bee or opt.Name or "") else tostring(opt)
+		const name, gifted = resolve_bee_option_name(opt, cache)
 		if name == "Digital" then
 			has_digital = true
 		end
 		local score = 10
+		if gifted then
+			score += 20
+		end
 		if type(prio_map) == "table" and prio_map[name] == true then
 			score += 100
 		end
@@ -114,7 +179,34 @@ const function PickBestBeeIndex(options: { any }, rerolls_used: number): (number
 	return best_idx, false
 end
 
-const function PickBestQuestIndex(options: { any }, round: number): (number?, boolean)
+-- Inspects real BSS QuestOption ({ Tasks = { ... }, Reward = number }) and simplified fixtures
+const function inspect_quest_option(q: any): (string, number, boolean)
+	if type(q) ~= "table" then
+		return "", 10, false
+	end
+	const cogs = if type(q.Reward) == "number"
+		then q.Reward
+		elseif type(q.Cogs) == "number" then q.Cogs
+		else 10
+	local color = if type(q.Color) == "string" then q.Color else ""
+	local has_convert = q.HasConvert == true
+
+	if type(q.Tasks) == "table" then
+		for _, t in ipairs(q.Tasks) do
+			if type(t) == "table" then
+				if color == "" and type(t.Color) == "string" then
+					color = t.Color
+				end
+				if type(t.Type) == "string" and string.find(t.Type, "Convert", 1, true) then
+					has_convert = true
+				end
+			end
+		end
+	end
+	return color, cogs, has_convert
+end
+
+const function PickBestQuestIndex(options: { any }, round: number, quest_rerolls: number?, max_rerolls: number?): (number?, boolean)
 	if type(options) ~= "table" or #options == 0 then
 		return nil, false
 	end
@@ -131,9 +223,7 @@ const function PickBestQuestIndex(options: { any }, round: number): (number?, bo
 
 	for i, q in options do
 		local score = 0
-		const color = if type(q) == "table" and type(q.Color) == "string" then q.Color else ""
-		const cogs = if type(q) == "table" and type(q.Cogs) == "number" then q.Cogs else 10
-		const is_convert = type(q) == "table" and q.HasConvert == true
+		const color, cogs, is_convert = inspect_quest_option(q)
 
 		if color == preset then
 			score += 100
@@ -154,7 +244,8 @@ const function PickBestQuestIndex(options: { any }, round: number): (number?, bo
 		end
 	end
 
-	if reroll_color and round >= reroll_min and not matched_hive_color then
+	const can_reroll = max_rerolls == nil or (quest_rerolls or 0) < max_rerolls
+	if reroll_color and round >= reroll_min and not matched_hive_color and can_reroll then
 		return nil, true
 	end
 	return best_idx, false
@@ -169,7 +260,8 @@ const function PickUpgradeIndex(options: { any }, cogs: number): number?
 	const custom_map = StateConfig["rbc_custom_upgrades"]
 
 	for i, upg in options do
-		if type(upg) ~= "table" then
+		-- Real BSS marks already-purchased upgrade slots as the string "None"
+		if upg == "None" or type(upg) ~= "table" then
 			continue
 		end
 		const name = tostring(upg[1] or upg.Name or "")
@@ -177,7 +269,7 @@ const function PickUpgradeIndex(options: { any }, cogs: number): number?
 		if cost > cogs then
 			continue
 		end
-		if buy_cog and string.find(string.lower(name), "cog", 1, true) then
+		if buy_cog and (COG_UPGRADES[name] == true or string.find(string.lower(name), "cog", 1, true) ~= nil) then
 			return i
 		end
 		if buy_custom and type(custom_map) == "table" and custom_map[name] == true then
@@ -315,8 +407,12 @@ const function CheckHomepageReady(cache: any, round: number): boolean
 end
 
 return {
+	LiveState = LiveState,
+	ResetLiveState = ResetLiveState,
+	CogUpgrades = COG_UPGRADES,
 	ApplyPreset = ApplyPreset,
 	GetActiveChallenge = GetActiveChallenge,
+	GetPlayerCogs = GetPlayerCogs,
 	PickBestBeeIndex = PickBestBeeIndex,
 	PickBestQuestIndex = PickBestQuestIndex,
 	PickUpgradeIndex = PickUpgradeIndex,

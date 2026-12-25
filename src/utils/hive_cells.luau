@@ -1,0 +1,152 @@
+-- Shared accessor for Bee Swarm Simulator cache.Honeycomb cells.
+-- Verified against ReplicatedStorage/HoneycombFileTools.luau & BeeStats/init.luau:
+--   Columns/rows: cache.Honeycomb["x" .. col]["y" .. row]
+--   Fields: Type (bee name), Lvl (number), Bond (number), Traits ({ "Gifted", "Radioactive", ... }), Mutas ({ [mutName] = val })
+
+-- Exact cumulative total bond required per level (1..25) from BSS BeeStats/init.luau:5
+const LEVEL_BOND_REQS: { number } = {
+	0,
+	10,
+	50,
+	250,
+	1000,
+	5000,
+	20000,
+	80000,
+	350000,
+	800000,
+	2000000,
+	4000000,
+	8000000,
+	15000000,
+	30000000,
+	150000000,
+	600000000,
+	2500000000,
+	10000000000,
+	25000000000,
+	500000000000,
+	5000000000000,
+	100000000000000,
+	1000000000000000,
+	1e16,
+}
+
+const function parse_coord_key(raw: any, prefix: string): number?
+	if type(raw) == "number" then
+		return raw
+	end
+	if type(raw) == "string" then
+		const direct = tonumber(raw)
+		if direct then
+			return direct
+		end
+		const stripped = raw:match(`^{prefix}(%d+)$`)
+		if stripped then
+			return tonumber(stripped)
+		end
+	end
+	return nil
+end
+
+const function GetCell(cache: any, col: number, row: number): any
+	if type(cache) ~= "table" or type(cache.Honeycomb) ~= "table" then
+		return nil
+	end
+	const hc = cache.Honeycomb
+	const col_tbl = hc[`x{col}`] or hc[col] or hc[tostring(col)]
+	if type(col_tbl) ~= "table" then
+		return nil
+	end
+	return col_tbl[`y{row}`] or col_tbl[row] or col_tbl[tostring(row)]
+end
+
+const function ForEachCell(cache: any, fn: (number, number, any) -> boolean?): boolean
+	if type(cache) ~= "table" or type(cache.Honeycomb) ~= "table" then
+		return false
+	end
+	for col_key, col_tbl in cache.Honeycomb do
+		const col = parse_coord_key(col_key, "x")
+		if not col or type(col_tbl) ~= "table" then
+			continue
+		end
+		for row_key, cell in col_tbl do
+			const row = parse_coord_key(row_key, "y")
+			if row and type(cell) == "table" then
+				if fn(col, row, cell) == true then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+const function GetBeeType(cell: any): string?
+	if type(cell) ~= "table" then
+		return nil
+	end
+	if type(cell.Type) == "string" and cell.Type ~= "" then
+		return cell.Type
+	end
+	if type(cell.EL) == "string" and cell.EL ~= "" then
+		return cell.EL
+	end
+	return nil
+end
+
+const function HasTrait(cell: any, trait: string): boolean
+	if type(cell) ~= "table" then
+		return false
+	end
+	if type(cell.Traits) == "table" then
+		for _, t in ipairs(cell.Traits) do
+			if t == trait then
+				return true
+			end
+		end
+	end
+	if trait == "Gifted" then
+		return cell.G == true or cell.Gifted == true
+	elseif trait == "Radioactive" then
+		return cell.Rad == true or cell.Radioactive == true
+	end
+	return false
+end
+
+const function GetMutations(cell: any): { [string]: number }?
+	if type(cell) ~= "table" then
+		return nil
+	end
+	if type(cell.Mutas) == "table" and next(cell.Mutas) ~= nil then
+		return cell.Mutas
+	end
+	if type(cell.Mut) == "table" and type(cell.Mut[1]) == "string" and type(cell.Mut[2]) == "number" then
+		return { [cell.Mut[1]] = cell.Mut[2] }
+	end
+	return nil
+end
+
+const function BondNeededForLevel(cell: any, target_lvl: number): number
+	if type(cell) ~= "table" then
+		return 0
+	end
+	const cur_lvl = if type(cell.Lvl) == "number" then math.clamp(math.floor(cell.Lvl), 1, #LEVEL_BOND_REQS) else 1
+	const goal_lvl = math.clamp(math.floor(target_lvl), 1, #LEVEL_BOND_REQS)
+	if cur_lvl >= goal_lvl then
+		return 0
+	end
+	const cur_bond = if type(cell.Bond) == "number" then cell.Bond else (LEVEL_BOND_REQS[cur_lvl] or 0)
+	const goal_bond = LEVEL_BOND_REQS[goal_lvl] or 0
+	return math.max(0, goal_bond - cur_bond)
+end
+
+return {
+	LevelBondReqs = LEVEL_BOND_REQS,
+	GetCell = GetCell,
+	ForEachCell = ForEachCell,
+	GetBeeType = GetBeeType,
+	HasTrait = HasTrait,
+	GetMutations = GetMutations,
+	BondNeededForLevel = BondNeededForLevel,
+}

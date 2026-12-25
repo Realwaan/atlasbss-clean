@@ -87,6 +87,30 @@ const function TryBuyDapperBeequips(): boolean
 	return false
 end
 
+const function get_beequip_types_module(): any
+	const rs = Services.ReplicatedStorage
+	const bqs = if rs and type(rs.FindFirstChild) == "function" then rs:FindFirstChild("Beequips") else nil
+	const mod = if bqs and type(bqs.FindFirstChild) == "function" then bqs:FindFirstChild("BeequipTypes") else nil
+	if mod then
+		const ok, m = pcall(require, mod)
+		if ok and type(m) == "table" then
+			return m
+		end
+	end
+	return nil
+end
+
+const function is_permanent_beequip(name: string): boolean
+	const btypes = get_beequip_types_module()
+	if btypes and type(btypes.Get) == "function" then
+		const ok, def = pcall(btypes.Get, name)
+		if ok and type(def) == "table" and def.Permanent == true then
+			return true
+		end
+	end
+	return false
+end
+
 const function TryDeleteBeequips(cache: any): number
 	if StateConfig["bq_del"] ~= true then
 		return 0
@@ -96,23 +120,34 @@ const function TryDeleteBeequips(cache: any): number
 		return 0
 	end
 	const max_pot = if type(StateConfig["bq_del_max_pot"]) == "number" then StateConfig["bq_del_max_pot"] else 3
-
-	const storage = if type(cache) == "table" and type(cache.Beequips) == "table"
-		then (cache.Beequips.Storage or cache.Beequips.Inbox)
-		else nil
-	if type(storage) ~= "table" then
+	if type(cache) ~= "table" or type(cache.Beequips) ~= "table" then
 		return 0
 	end
 
+	-- Verified against Beequips/BeequipFile.luau & BeequipInspector/init.luau:268:
+	-- Real fields: bq.T (type), bq.Q (quality 0..1), bq.IDs (4-int tuple)
+	-- Exact remote payload: BeequipEvent("Discard", { BeequipIDs = bq.IDs })
 	local deleted = 0
-	for _, bq in storage do
-		if type(bq) == "table" and type(bq.Type) == "string" and del_map[bq.Type] == true then
-			const pot = ComputeRealPotential(bq.Quality)
-			if pot <= max_pot and bq.ID ~= nil then
-				const ok = pcall(Remotes.Event.BeequipEvent, "Discard", { IDs = { bq.ID } })
-				if ok then
-					deleted += 1
-					task.wait(0.2)
+	for _, bucket_name in { "Storage", "Inbox" } do
+		const list = cache.Beequips[bucket_name]
+		if type(list) ~= "table" then
+			continue
+		end
+		for _, bq in list do
+			if type(bq) ~= "table" then
+				continue
+			end
+			const btype = if type(bq.T) == "string" then bq.T elseif type(bq.Type) == "string" then bq.Type else nil
+			const quality = if type(bq.Q) == "number" then bq.Q else bq.Quality
+			const ids = if type(bq.IDs) == "table" then bq.IDs elseif bq.ID ~= nil then { bq.ID } else nil
+			if btype and ids and del_map[btype] == true and not is_permanent_beequip(btype) then
+				const pot = ComputeRealPotential(quality)
+				if pot <= max_pot then
+					const ok = pcall(Remotes.Event.BeequipEvent, "Discard", { BeequipIDs = ids })
+					if ok then
+						deleted += 1
+						task.wait(0.2)
+					end
 				end
 			end
 		end
@@ -147,8 +182,9 @@ const function SyncInspectorOverlays()
 			if not file or not self or not self.GeneralInfoGuiBox then
 				return
 			end
-			if StateConfig["bq_real_pot"] == true and type(file.GetQuality) == "function" then
-				const q = ComputeRealPotential(file:GetQuality())
+			if StateConfig["bq_real_pot"] == true then
+				const raw_q = if type(file.GetQuality) == "function" then file:GetQuality() else file.Q
+				const q = ComputeRealPotential(raw_q)
 				const box_q = self.GeneralInfoGuiBox:FindFirstChild("BoxQuality")
 				const lbl = if box_q then box_q:FindFirstChild("TextLabel") else nil
 				if lbl and lbl:IsA("TextLabel") then
@@ -156,7 +192,10 @@ const function SyncInspectorOverlays()
 				end
 			end
 			if StateConfig["bq_wax_predictor"] == true and State.Console then
-				const used = if type(file.Waxes) == "table" then #file.Waxes else 0
+				const used = if type(file.W) == "table"
+					then #file.W
+					elseif type(file.Waxes) == "table" then #file.Waxes
+					else 0
 				State.Console.Log(`Wax Predictor: {PredictWaxSummary(used, 5)}`)
 			end
 		end)
