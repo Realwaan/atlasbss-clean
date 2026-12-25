@@ -1,0 +1,118 @@
+const Utils = require("@s/library/utils")
+const Config = require("@s/core/config")
+const OnChange = Config.OnChange
+const Services = require("@s/services")
+const RunService = Services.RunService
+const Players = Services.Players
+const Player = Services.LocalPlayer
+const Listeners = require("@s/core/listeners")
+const Websocket = require("@s/integrations/websocket")
+
+const function apply_color(value: Config.ConfigValue?)
+	if type(value) ~= "string" then
+		return
+	end
+	const ok, color = pcall(Color3.fromHex, value)
+	if ok then
+		Utils.SetMainColor(color)
+	end
+end
+
+const function apply_3d_rendering(value: Config.ConfigValue?)
+	if type(value) == "boolean" then
+		pcall(function()
+			RunService:Set3dRenderingEnabled(not value)
+		end)
+	end
+end
+
+const function apply_bss_ui(value: Config.ConfigValue?)
+	if type(value) ~= "boolean" then
+		return
+	end
+	pcall(function()
+		const gui = Player.PlayerGui:FindFirstChild("ScreenGui")
+		if gui and gui:IsA("ScreenGui") then
+			gui.Enabled = not value
+		end
+	end)
+end
+
+const saved_transparencies: { [BasePart]: number? } = setmetatable({}, { __mode = "k" }) :: any
+
+const function set_character_hidden(char: Model?, hidden: boolean)
+	if not char then
+		return
+	end
+	for _, desc in char:GetDescendants() do
+		if desc:IsA("BasePart") then
+			if hidden then
+				if saved_transparencies[desc] == nil then
+					saved_transparencies[desc] = desc.LocalTransparencyModifier
+				end
+				desc.LocalTransparencyModifier = 1
+			elseif saved_transparencies[desc] ~= nil then
+				desc.LocalTransparencyModifier = saved_transparencies[desc] :: number
+				saved_transparencies[desc] = nil
+			else
+				desc.LocalTransparencyModifier = 0
+			end
+		end
+	end
+end
+
+const function apply_hide_other_players(value: Config.ConfigValue?)
+	if type(value) ~= "boolean" then
+		return
+	end
+	pcall(function()
+		for _, p in Players:GetPlayers() do
+			if p ~= Player then
+				set_character_hidden(p.Character, value)
+			end
+		end
+	end)
+	if value then
+		Listeners.Add("hide_other_players_added", Players.PlayerAdded:Connect(function(p)
+			if p == Player then
+				return
+			end
+			p.CharacterAdded:Connect(function(char)
+				if Config.State.hide_other_players then
+					task.defer(set_character_hidden, char, true)
+				end
+			end)
+		end))
+	else
+		Listeners.Disconnect("hide_other_players_added")
+	end
+end
+
+OnChange("enable_websocket", function(value)
+	if type(value) == "boolean" then
+		Websocket(value)
+	end
+end)
+
+OnChange("color", apply_color)
+OnChange("hide_3d_rendering", apply_3d_rendering)
+OnChange("hide_bssui", apply_bss_ui)
+OnChange("hide_other_players", apply_hide_other_players)
+
+return {
+	ApplyInitial = function()
+		const s = Config.State
+		apply_color(s.color)
+		apply_3d_rendering(s.hide_3d_rendering)
+		apply_bss_ui(s.hide_bssui)
+		apply_hide_other_players(s.hide_other_players)
+		if s.enable_websocket == true then
+			Websocket(true)
+		end
+	end,
+	RestoreVisuals = function()
+		apply_3d_rendering(false)
+		apply_bss_ui(false)
+		apply_hide_other_players(false)
+	end,
+}

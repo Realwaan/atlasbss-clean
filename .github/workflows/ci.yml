@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Luau CLI (luau + luau-ast)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/luau-bin
+          gh release download -R luau-lang/luau -p 'luau-ubuntu.zip' -D /tmp
+          unzip -o /tmp/luau-ubuntu.zip -d /tmp/luau-bin
+          chmod +x /tmp/luau-bin/luau /tmp/luau-bin/luau-ast
+          echo "/tmp/luau-bin" >> "$GITHUB_PATH"
+
+      - name: Run AST, bytecode, security unit tests & bundle sync check
+        run: python3 tests/run_tests.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: atlas-clean-${{ github.sha }}
+          path: |
+            dist/script.luau
+            dist/dev.luau
+            dist/loader.luau
+            dist/checksums.txt
+          if-no-files-found: error
