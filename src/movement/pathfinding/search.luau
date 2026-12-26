@@ -1,5 +1,8 @@
 const Types = require("@s/types")
 const Kinematics = require("@s/movement/pathfinding/kinematics")
+const LabelOverhead = Kinematics.LabelOverhead
+
+const MANDATORY_JUMP_PENALTY = 4.0
 
 export type SearchOptions = {
 	WalkSpeed: number?,
@@ -7,6 +10,14 @@ export type SearchOptions = {
 	Gravity: number?,
 	CannonCosts: { [string]: number }?,
 	JumpLinks: Types.Connections?,
+}
+
+type CannonPad = {
+	serial: number,
+	x: number,
+	y: number,
+	z: number,
+	rem: number,
 }
 
 type SearchNode = {
@@ -124,6 +135,93 @@ const function build_path(
 	return path
 end
 
+const function build_cannon_pads(
+	waypoints: Types.Waypoints,
+	cannon_links: Types.Connections,
+	cannon_costs: { [string]: number }?,
+	blocked_edges: Types.BlockedEdges?,
+	blocked_nodes: Types.BlockedNodes?,
+	gx: number,
+	gy: number,
+	gz: number,
+	inv_ws: number
+): { CannonPad }?
+	const pads: { CannonPad } = {}
+	const pad_edges: { { { to_p: Vector3, cost: number } } } = {}
+
+	for from, edges in cannon_links do
+		if blocked_nodes and blocked_nodes[from] then
+			continue
+		end
+		const sp = waypoints[from]
+		if not sp then
+			continue
+		end
+		const blocked_row = if blocked_edges then blocked_edges[from] else nil
+		local best = math.huge
+		const elist: { { to_p: Vector3, cost: number } } = {}
+
+		for to, label in edges do
+			if (blocked_nodes and blocked_nodes[to]) or (blocked_row and blocked_row[to]) then
+				continue
+			end
+			const tp = waypoints[to]
+			if not tp then
+				continue
+			end
+			const c_time = if cannon_costs and cannon_costs[label] then cannon_costs[label] else 4.5
+			const dx, dy, dz = tp.X - gx, tp.Y - gy, tp.Z - gz
+			const rem = c_time + math.sqrt(dx * dx + dy * dy + dz * dz) * inv_ws
+			if rem < best then
+				best = rem
+			end
+			elist[#elist + 1] = { to_p = tp, cost = c_time }
+		end
+
+		if best < math.huge then
+			const idx = #pads + 1
+			pads[idx] = { serial = from, x = sp.X, y = sp.Y, z = sp.Z, rem = best }
+			pad_edges[idx] = elist
+		end
+	end
+
+	const pad_count = #pads
+	if pad_count == 0 then
+		return nil
+	end
+
+	-- Bellman-Ford relaxation over cannon/portal pads preserves admissibility for multi-cannon chains.
+	for _ = 1, math.min(pad_count, 4) do
+		local changed = false
+		for i = 1, pad_count do
+			const pad = pads[i]
+			const elist = pad_edges[i]
+			for e = 1, #elist do
+				const edge = elist[e]
+				const tp = edge.to_p
+				const tpx, tpy, tpz = tp.X, tp.Y, tp.Z
+				const c_time = edge.cost
+				for j = 1, pad_count do
+					const other = pads[j]
+					if c_time + other.rem < pad.rem then
+						const dx, dy, dz = tpx - other.x, tpy - other.y, tpz - other.z
+						const cand = c_time + math.sqrt(dx * dx + dy * dy + dz * dz) * inv_ws + other.rem
+						if cand < pad.rem - 1e-6 then
+							pad.rem = cand
+							changed = true
+						end
+					end
+				end
+			end
+		end
+		if not changed then
+			break
+		end
+	end
+
+	return pads
+end
+
 return function(
 	waypoints: Types.Waypoints,
 	connections: Types.Connections,
@@ -145,19 +243,24 @@ return function(
 	const time_ws: number? = if options and type(options.WalkSpeed) == "number"
 		then Kinematics.ClampSpeed(options.WalkSpeed)
 		else nil
+	const inv_ws = if time_ws then 1 / time_ws else 0
 	const jump_vel = if options then options.JumpVelocity else nil
 	const gravity = if options then options.Gravity else nil
 	const cannon_costs = if options then options.CannonCosts else nil
 	const jump_links = if options then options.JumpLinks else nil
 
 	const goal = waypoints[goal_serial]
+	const gx, gy, gz = goal.X, goal.Y, goal.Z
 	const has_cannons = cannon_links ~= nil and next(cannon_links) ~= nil
 	const discounted_links = if not time_ws
 			and has_cannons
 			and (destination - start).Magnitude >= 300
 		then cannon_links
 		else nil
-	const use_zero_heuristic = if time_ws then has_cannons else discounted_links ~= nil
+	const cannon_pads = if time_ws and has_cannons and cannon_links
+		then build_cannon_pads(waypoints, cannon_links, cannon_costs, blocked_edges, blocked_nodes, gx, gy, gz, inv_ws)
+		else nil
+	const pad_count = if cannon_pads then #cannon_pads else 0
 
 	const first: SearchNode = {
 		Serial = start_serial,
@@ -188,6 +291,7 @@ return function(
 		end
 
 		const position = waypoints[serial]
+		const px, py, pz = position.X, position.Y, position.Z
 		const shortcuts = if discounted_links then discounted_links[serial] else nil
 		const time_cannons = if time_ws and has_cannons and cannon_links then cannon_links[serial] else nil
 		const jump_shortcuts = if time_ws and jump_links then jump_links[serial] else nil
@@ -205,24 +309,36 @@ return function(
 				continue
 			end
 
-			if jump_shortcuts and jump_shortcuts[neighbor] == label then
+			const is_opt_jump = jump_shortcuts ~= nil and jump_shortcuts[neighbor] == label
+			if is_opt_jump then
 				if not Kinematics.CanClearJumpLink(position, target, time_ws :: number, jump_vel, gravity) then
 					continue
 				end
 			end
 
+			const tx, ty, tz = target.X, target.Y, target.Z
 			local edge_cost: number
 			if time_ws then
 				const is_cannon = time_cannons ~= nil and time_cannons[neighbor] == label
-				const c_time = if is_cannon
-					then (if cannon_costs and cannon_costs[label] then cannon_costs[label] else 4.5)
-					else nil
-				edge_cost = Kinematics.EdgeTimeCost(position, target, label, time_ws, c_time)
+				if is_cannon then
+					edge_cost = if cannon_costs and cannon_costs[label] then cannon_costs[label] else 4.5
+				else
+					const dx, dy, dz = tx - px, ty - py, tz - pz
+					edge_cost = math.sqrt(dx * dx + dy * dy + dz * dz) * inv_ws + (LabelOverhead[label] or 0)
+					if
+						not is_opt_jump
+						and (label == "Jump" or label == "Jump1")
+						and not Kinematics.CanClearJumpLink(position, target, time_ws, jump_vel, gravity)
+					then
+						edge_cost += MANDATORY_JUMP_PENALTY
+					end
+				end
 			elseif shortcuts and shortcuts[neighbor] == label then
 				edge_cost = cannon_cost or (start - position).Magnitude * 0.7
 				cannon_cost = edge_cost
 			else
-				edge_cost = (target - position).Magnitude
+				const dx, dy, dz = tx - px, ty - py, tz - pz
+				edge_cost = math.sqrt(dx * dx + dy * dy + dz * dz)
 			end
 
 			const cost = current.Cost + edge_cost
@@ -238,10 +354,29 @@ return function(
 				known.Label = label
 				move_up(open_set, known)
 			else
-				const heuristic = if use_zero_heuristic
-					then 0
-					elseif time_ws then (target - goal).Magnitude / time_ws
-					else (target - goal).Magnitude
+				local heuristic: number
+				if time_ws then
+					const hdx, hdy, hdz = tx - gx, ty - gy, tz - gz
+					local best_h = math.sqrt(hdx * hdx + hdy * hdy + hdz * hdz) * inv_ws
+					if cannon_pads then
+						for p = 1, pad_count do
+							const pad = cannon_pads[p]
+							if pad.rem < best_h then
+								const sdx, sdy, sdz = tx - pad.x, ty - pad.y, tz - pad.z
+								const cand = math.sqrt(sdx * sdx + sdy * sdy + sdz * sdz) * inv_ws + pad.rem
+								if cand < best_h then
+									best_h = cand
+								end
+							end
+						end
+					end
+					heuristic = best_h
+				elseif discounted_links then
+					heuristic = 0
+				else
+					const hdx, hdy, hdz = tx - gx, ty - gy, tz - gz
+					heuristic = math.sqrt(hdx * hdx + hdy * hdy + hdz * hdz)
+				end
 
 				const node: SearchNode = {
 					Serial = neighbor,

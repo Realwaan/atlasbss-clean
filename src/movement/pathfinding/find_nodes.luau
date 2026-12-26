@@ -1,24 +1,9 @@
 const Types = require("@s/types")
 const BuildNearestIndex = require("@s/movement/pathfinding/nearest")
+const LosFilter = require("@s/movement/pathfinding/los_filter")
 
 const Waypoints: Types.Waypoints = require("@s/movement/pathfinding/mesh_data/waypoints")
 local nearest_index: typeof(BuildNearestIndex(Waypoints))?
-
-const filter: { Instance } = {
-	workspace.Map,
-	workspace.Gates,
-	workspace:FindFirstChild("Leaderboards"),
-}
-
-for _, v in workspace.Decorations:GetDescendants() do
-	if v:IsA("Model") then
-		table.insert(filter, v)
-	end
-end
-
-const params = RaycastParams.new()
-params.FilterDescendantsInstances = filter
-params.FilterType = Enum.RaycastFilterType.Include
 
 const START_LIMIT = 100
 const START_LIMIT_SQ = START_LIMIT * START_LIMIT
@@ -29,6 +14,7 @@ const function FindNodes(
 	points: Types.Waypoints,
 	blocked_nodes: Types.BlockedNodes?
 ): (number?, number?)
+	const params = LosFilter.GetParams()
 	if points == Waypoints then
 		const nearest = nearest_index or BuildNearestIndex(Waypoints)
 		nearest_index = nearest

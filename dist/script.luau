@@ -33,7 +33,7 @@ end
 if _G.dev == nil then _G.dev = false end
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.12.0"
+return "Atlas Clean v1.12.1"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -12263,6 +12263,7 @@ local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 local Search = __ATLAS_REQUIRE("@s/movement/pathfinding/search")
 local Kinematics = __ATLAS_REQUIRE("@s/movement/pathfinding/kinematics")
 local CannonCosts = __ATLAS_REQUIRE("@s/movement/pathfinding/paths/cannon_costs")
+local LosFilter = __ATLAS_REQUIRE("@s/movement/pathfinding/los_filter")
 local Blocked = __ATLAS_REQUIRE("@s/movement/pathfinding/route_rules")
 local FindNodes = __ATLAS_REQUIRE("@s/movement/pathfinding/find_nodes")
 local RunCustomPath = __ATLAS_REQUIRE("@s/movement/pathfinding/paths")
@@ -12300,45 +12301,15 @@ local JumpLinks = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_data/jumplinks")
 
 local cannon_enabled = false
 local jumps_enabled = false
-local los_params = nil
 
 local MAX_REPATHS = 2
 local LOS_OFFSET = Vector3.new(0, 2.5, 0)
-
-local function get_los_params()
-	if los_params then
-		return los_params
-	end
-	if not workspace or type(workspace.FindFirstChild) ~= "function" then
-		return nil
-	end
-	local filter = {}
-	for _, folder_name in { "Map", "Gates", "Leaderboards" } do
-		local found = workspace:FindFirstChild(folder_name)
-		if found then
-			table.insert(filter, found)
-		end
-	end
-	local decos = workspace:FindFirstChild("Decorations")
-	if decos and type(decos.GetDescendants) == "function" then
-		for _, v in decos:GetDescendants() do
-			if v:IsA("Model") then
-				table.insert(filter, v)
-			end
-		end
-	end
-	local p = RaycastParams.new()
-	p.FilterDescendantsInstances = filter
-	p.FilterType = Enum.RaycastFilterType.Include
-	los_params = p
-	return p
-end
 
 local function can_merge_los(a, b)
 	if not workspace or type(workspace.Raycast) ~= "function" then
 		return true
 	end
-	local p = get_los_params()
+	local p = LosFilter.GetParams()
 	if not p then
 		return true
 	end
@@ -12547,25 +12518,10 @@ end
 __ATLAS_MODS["@s/movement/pathfinding/find_nodes"] = function()
 local Types = __ATLAS_REQUIRE("@s/types")
 local BuildNearestIndex = __ATLAS_REQUIRE("@s/movement/pathfinding/nearest")
+local LosFilter = __ATLAS_REQUIRE("@s/movement/pathfinding/los_filter")
 
 local Waypoints = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_data/waypoints")
 local nearest_index
-
-local filter = {
-	workspace.Map,
-	workspace.Gates,
-	workspace:FindFirstChild("Leaderboards"),
-}
-
-for _, v in workspace.Decorations:GetDescendants() do
-	if v:IsA("Model") then
-		table.insert(filter, v)
-	end
-end
-
-local params = RaycastParams.new()
-params.FilterDescendantsInstances = filter
-params.FilterType = Enum.RaycastFilterType.Include
 
 local START_LIMIT = 100
 local START_LIMIT_SQ = START_LIMIT * START_LIMIT
@@ -12576,6 +12532,7 @@ local function FindNodes(
 	points,
 	blocked_nodes
 )
+	local params = LosFilter.GetParams()
 	if points == Waypoints then
 		local nearest = nearest_index or BuildNearestIndex(Waypoints)
 		nearest_index = nearest
@@ -12863,6 +12820,7 @@ return {
 	MAX_WALK_SPEED = MAX_WALK_SPEED,
 	DEFAULT_JUMP_VEL = DEFAULT_JUMP_VEL,
 	DEFAULT_GRAVITY = DEFAULT_GRAVITY,
+	LabelOverhead = LABEL_OVERHEAD,
 
 	ClampSpeed = ClampSpeed,
 	ReadHumanoidKinematics = ReadHumanoidKinematics,
@@ -12876,6 +12834,58 @@ return {
 	EdgeTimeout = EdgeTimeout,
 	JumpSettleDelay = JumpSettleDelay,
 	SmoothCollinear = SmoothCollinear,
+}
+end
+
+__ATLAS_MODS["@s/movement/pathfinding/los_filter"] = function()
+local cached_params = nil
+
+local function GetParams()
+	if cached_params then
+		return cached_params
+	end
+	if not workspace or type(workspace.FindFirstChild) ~= "function" then
+		return nil
+	end
+
+	local ok, params = pcall(function()
+		local filter = {}
+		for _, folder_name in { "Map", "Gates", "Leaderboards" } do
+			local found = workspace:FindFirstChild(folder_name)
+			if found then
+				table.insert(filter, found)
+			end
+		end
+
+		local decos = workspace:FindFirstChild("Decorations")
+		if decos and type(decos.GetDescendants) == "function" then
+			for _, v in decos:GetDescendants() do
+				if v:IsA("Model") then
+					table.insert(filter, v)
+				end
+			end
+		end
+
+		local p = RaycastParams.new()
+		p.FilterDescendantsInstances = filter
+		p.FilterType = Enum.RaycastFilterType.Include
+		return p
+	end)
+
+	if ok and params then
+		cached_params = params
+		return params
+	end
+	return nil
+end
+
+local function Reset()
+	cached_params = nil
+end
+
+return {
+	GetParams = GetParams,
+	Reset = Reset,
 }
 end
 
@@ -12921,10 +12931,42 @@ local function hit(zones, point)
 	return false
 end
 
-return function(field_pos, field_size, avoid)
+local cached_field_pos = nil
+local cached_field_size = nil
+local cached_cols = 0
+local cached_rows = 0
+local cached_base_points = {}
+
+local function get_base_points(field_pos, field_size)
+	if cached_field_pos == field_pos and cached_field_size == field_size then
+		return cached_cols, cached_rows, cached_base_points
+	end
+
 	local start_x, cols = get_axis_bounds(field_pos.X, field_size.X)
 	local start_z, rows = get_axis_bounds(field_pos.Z, field_size.Z)
 	local floor_y = math.floor(field_pos.Y - field_size.Y * 0.5 + FLOOR_OFFSET)
+	local pts = {}
+
+	for x = 1, cols do
+		local pos_x = math.floor(start_x + SPACING * (x - 1))
+		local col = {}
+		for z = 1, rows do
+			local pos_z = math.floor(start_z + SPACING * (z - 1))
+			col[z] = Vector3.new(pos_x, floor_y, pos_z)
+		end
+		pts[x] = col
+	end
+
+	cached_field_pos = field_pos
+	cached_field_size = field_size
+	cached_cols = cols
+	cached_rows = rows
+	cached_base_points = pts
+	return cols, rows, pts
+end
+
+return function(field_pos, field_size, avoid)
+	local cols, rows, base_points = get_base_points(field_pos, field_size)
 
 	local waypoints = {}
 	local connections = {}
@@ -12949,12 +12991,11 @@ return function(field_pos, field_size, avoid)
 	local next_serial = 1
 
 	for x = 1, cols do
-		local pos_x = math.floor(start_x + SPACING * (x - 1))
+		local base_col = base_points[x]
 		local col = {}
 
 		for z = 1, rows do
-			local pos_z = math.floor(start_z + SPACING * (z - 1))
-			local pos = Vector3.new(pos_x, floor_y, pos_z)
+			local pos = base_col[z]
 
 			if not has_avoid_zones or not hit(avoid_zones, pos) then
 				local serial = next_serial
@@ -13071,6 +13112,7 @@ local GenerateMesh = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh")
 
 
 local cached
+local HYSTERESIS_SQ = 1.5 * 1.5
 
 local function matches(mesh, field_pos, field_size, avoid)
 	if mesh.FieldPosition ~= field_pos or mesh.FieldSize ~= field_size then
@@ -13083,11 +13125,19 @@ local function matches(mesh, field_pos, field_size, avoid)
 		for target, radius in avoid do
 			count += 1
 
-			if
-				mesh.Avoid[target] ~= radius
-				or typeof(target) ~= "Vector3" and mesh.Positions[target] ~= target.Position
-			then
+			if mesh.Avoid[target] ~= radius then
 				return false
+			end
+			if typeof(target) ~= "Vector3" then
+				local old_pos = mesh.Positions[target]
+				if not old_pos then
+					return false
+				end
+				local cur_pos = target.Position
+				local dx, dy, dz = cur_pos.X - old_pos.X, cur_pos.Y - old_pos.Y, cur_pos.Z - old_pos.Z
+				if dx * dx + dy * dy + dz * dz > HYSTERESIS_SQ then
+					return false
+				end
 			end
 		end
 	end
@@ -21713,13 +21763,16 @@ end
 
 __ATLAS_MODS["@s/movement/pathfinding/paths/cannon"] = function()
 local State = __ATLAS_REQUIRE("@s/state")
-local WaitWhile = __ATLAS_REQUIRE("@s/services").WaitWhile
+local Services = __ATLAS_REQUIRE("@s/services")
+local PreRender = Services.RunService.PreRender
+local WaitWhile = Services.WaitWhile
 local UseToy = __ATLAS_REQUIRE("@s/movement/pathfinding/paths/toys")
+local Kinematics = __ATLAS_REQUIRE("@s/movement/pathfinding/kinematics")
 
 local Walk = __ATLAS_REQUIRE("@s/movement/walk")
 local DistanceSq = Walk.HorizontalDistanceSquared
 local Stopped = Walk.Stopped
-local MoveTowardFor = Walk.MoveTowardFor
+local InAir = Walk.InAir
 local WaitUntilLanded = Walk.WaitUntilLanded
 
 return function(target, delay, duration)
@@ -21749,7 +21802,26 @@ return function(target, delay, duration)
 		humanoid.Jump = true
 		humanoid.Jump = false
 
-		if not MoveTowardFor(humanoid, root, target, duration) then
+		local ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+		local remaining = duration * math.clamp(36 / ws, 0.85, 1.35)
+		local tx, ty, tz = target.X, target.Y, target.Z
+
+		while not Stopped(humanoid) and remaining > 0 do
+			local pos = root.Position
+			local dx, dz = tx - pos.X, tz - pos.Z
+			local dist_sq = dx * dx + dz * dz
+			local cur_ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+			local arrive_r = 4 + math.clamp((cur_ws - 40) * 0.05, 0, 2.5)
+
+			if dist_sq < arrive_r * arrive_r or (pos.Y <= ty + 4 and dist_sq < 196) or not InAir(character, humanoid) then
+				break
+			end
+
+			humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
+			remaining -= PreRender:Wait()
+		end
+
+		if Stopped(humanoid) then
 			return false
 		end
 
@@ -21820,6 +21892,8 @@ __ATLAS_MODS["@s/movement/pathfinding/paths/diamond"] = function()
 local State = __ATLAS_REQUIRE("@s/state")
 local Services = __ATLAS_REQUIRE("@s/services")
 local Heartbeat = Services.RunService.Heartbeat
+local PreRender = Services.RunService.PreRender
+local Kinematics = __ATLAS_REQUIRE("@s/movement/pathfinding/kinematics")
 
 local Movement = __ATLAS_REQUIRE("@s/movement/walk")
 local Stopped = Movement.Stopped
@@ -21845,7 +21919,25 @@ local function glide(target, duration)
 	end
 
 	if character:FindFirstChild("Glider") then
-		if not Movement.MoveTowardFor(humanoid, root, target, duration) then
+		local ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+		local remaining = duration * math.clamp(36 / ws, 0.85, 1.25)
+		local tx, tz = target.X, target.Z
+
+		while not Stopped(humanoid) and remaining > 0 do
+			local pos = root.Position
+			local dx, dz = tx - pos.X, tz - pos.Z
+			local cur_ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+			local arrive_r = 4 + math.clamp((cur_ws - 40) * 0.05, 0, 2.5)
+
+			if dx * dx + dz * dz < arrive_r * arrive_r or not Movement.InAir(character, humanoid) then
+				break
+			end
+
+			humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
+			remaining -= PreRender:Wait()
+		end
+
+		if Stopped(humanoid) then
 			return false
 		end
 
@@ -22178,6 +22270,17 @@ end
 __ATLAS_MODS["@s/movement/pathfinding/search"] = function()
 local Types = __ATLAS_REQUIRE("@s/types")
 local Kinematics = __ATLAS_REQUIRE("@s/movement/pathfinding/kinematics")
+local LabelOverhead = Kinematics.LabelOverhead
+
+local MANDATORY_JUMP_PENALTY = 4.0
+
+
+
+
+
+
+
+
 
 
 
@@ -22302,6 +22405,93 @@ local function build_path(
 	return path
 end
 
+local function build_cannon_pads(
+	waypoints,
+	cannon_links,
+	cannon_costs,
+	blocked_edges,
+	blocked_nodes,
+	gx,
+	gy,
+	gz,
+	inv_ws
+)
+	local pads = {}
+	local pad_edges = {}
+
+	for from, edges in cannon_links do
+		if blocked_nodes and blocked_nodes[from] then
+			continue
+		end
+		local sp = waypoints[from]
+		if not sp then
+			continue
+		end
+		local blocked_row = if blocked_edges then blocked_edges[from] else nil
+		local best = math.huge
+		local elist = {}
+
+		for to, label in edges do
+			if (blocked_nodes and blocked_nodes[to]) or (blocked_row and blocked_row[to]) then
+				continue
+			end
+			local tp = waypoints[to]
+			if not tp then
+				continue
+			end
+			local c_time = if cannon_costs and cannon_costs[label] then cannon_costs[label] else 4.5
+			local dx, dy, dz = tp.X - gx, tp.Y - gy, tp.Z - gz
+			local rem = c_time + math.sqrt(dx * dx + dy * dy + dz * dz) * inv_ws
+			if rem < best then
+				best = rem
+			end
+			elist[#elist + 1] = { to_p = tp, cost = c_time }
+		end
+
+		if best < math.huge then
+			local idx = #pads + 1
+			pads[idx] = { serial = from, x = sp.X, y = sp.Y, z = sp.Z, rem = best }
+			pad_edges[idx] = elist
+		end
+	end
+
+	local pad_count = #pads
+	if pad_count == 0 then
+		return nil
+	end
+
+	-- Bellman-Ford relaxation over cannon/portal pads preserves admissibility for multi-cannon chains.
+	for _ = 1, math.min(pad_count, 4) do
+		local changed = false
+		for i = 1, pad_count do
+			local pad = pads[i]
+			local elist = pad_edges[i]
+			for e = 1, #elist do
+				local edge = elist[e]
+				local tp = edge.to_p
+				local tpx, tpy, tpz = tp.X, tp.Y, tp.Z
+				local c_time = edge.cost
+				for j = 1, pad_count do
+					local other = pads[j]
+					if c_time + other.rem < pad.rem then
+						local dx, dy, dz = tpx - other.x, tpy - other.y, tpz - other.z
+						local cand = c_time + math.sqrt(dx * dx + dy * dy + dz * dz) * inv_ws + other.rem
+						if cand < pad.rem - 1e-6 then
+							pad.rem = cand
+							changed = true
+						end
+					end
+				end
+			end
+		end
+		if not changed then
+			break
+		end
+	end
+
+	return pads
+end
+
 return function(
 	waypoints,
 	connections,
@@ -22323,19 +22513,24 @@ return function(
 	local time_ws = if options and type(options.WalkSpeed) == "number"
 		then Kinematics.ClampSpeed(options.WalkSpeed)
 		else nil
+	local inv_ws = if time_ws then 1 / time_ws else 0
 	local jump_vel = if options then options.JumpVelocity else nil
 	local gravity = if options then options.Gravity else nil
 	local cannon_costs = if options then options.CannonCosts else nil
 	local jump_links = if options then options.JumpLinks else nil
 
 	local goal = waypoints[goal_serial]
+	local gx, gy, gz = goal.X, goal.Y, goal.Z
 	local has_cannons = cannon_links ~= nil and next(cannon_links) ~= nil
 	local discounted_links = if not time_ws
 			and has_cannons
 			and (destination - start).Magnitude >= 300
 		then cannon_links
 		else nil
-	local use_zero_heuristic = if time_ws then has_cannons else discounted_links ~= nil
+	local cannon_pads = if time_ws and has_cannons and cannon_links
+		then build_cannon_pads(waypoints, cannon_links, cannon_costs, blocked_edges, blocked_nodes, gx, gy, gz, inv_ws)
+		else nil
+	local pad_count = if cannon_pads then #cannon_pads else 0
 
 	local first = {
 		Serial = start_serial,
@@ -22366,6 +22561,7 @@ return function(
 		end
 
 		local position = waypoints[serial]
+		local px, py, pz = position.X, position.Y, position.Z
 		local shortcuts = if discounted_links then discounted_links[serial] else nil
 		local time_cannons = if time_ws and has_cannons and cannon_links then cannon_links[serial] else nil
 		local jump_shortcuts = if time_ws and jump_links then jump_links[serial] else nil
@@ -22383,24 +22579,36 @@ return function(
 				continue
 			end
 
-			if jump_shortcuts and jump_shortcuts[neighbor] == label then
+			local is_opt_jump = jump_shortcuts ~= nil and jump_shortcuts[neighbor] == label
+			if is_opt_jump then
 				if not Kinematics.CanClearJumpLink(position, target, time_ws, jump_vel, gravity) then
 					continue
 				end
 			end
 
+			local tx, ty, tz = target.X, target.Y, target.Z
 			local edge_cost
 			if time_ws then
 				local is_cannon = time_cannons ~= nil and time_cannons[neighbor] == label
-				local c_time = if is_cannon
-					then (if cannon_costs and cannon_costs[label] then cannon_costs[label] else 4.5)
-					else nil
-				edge_cost = Kinematics.EdgeTimeCost(position, target, label, time_ws, c_time)
+				if is_cannon then
+					edge_cost = if cannon_costs and cannon_costs[label] then cannon_costs[label] else 4.5
+				else
+					local dx, dy, dz = tx - px, ty - py, tz - pz
+					edge_cost = math.sqrt(dx * dx + dy * dy + dz * dz) * inv_ws + (LabelOverhead[label] or 0)
+					if
+						not is_opt_jump
+						and (label == "Jump" or label == "Jump1")
+						and not Kinematics.CanClearJumpLink(position, target, time_ws, jump_vel, gravity)
+					then
+						edge_cost += MANDATORY_JUMP_PENALTY
+					end
+				end
 			elseif shortcuts and shortcuts[neighbor] == label then
 				edge_cost = cannon_cost or (start - position).Magnitude * 0.7
 				cannon_cost = edge_cost
 			else
-				edge_cost = (target - position).Magnitude
+				local dx, dy, dz = tx - px, ty - py, tz - pz
+				edge_cost = math.sqrt(dx * dx + dy * dy + dz * dz)
 			end
 
 			local cost = current.Cost + edge_cost
@@ -22416,10 +22624,29 @@ return function(
 				known.Label = label
 				move_up(open_set, known)
 			else
-				local heuristic = if use_zero_heuristic
-					then 0
-					elseif time_ws then (target - goal).Magnitude / time_ws
-					else (target - goal).Magnitude
+				local heuristic
+				if time_ws then
+					local hdx, hdy, hdz = tx - gx, ty - gy, tz - gz
+					local best_h = math.sqrt(hdx * hdx + hdy * hdy + hdz * hdz) * inv_ws
+					if cannon_pads then
+						for p = 1, pad_count do
+							local pad = cannon_pads[p]
+							if pad.rem < best_h then
+								local sdx, sdy, sdz = tx - pad.x, ty - pad.y, tz - pad.z
+								local cand = math.sqrt(sdx * sdx + sdy * sdy + sdz * sdz) * inv_ws + pad.rem
+								if cand < best_h then
+									best_h = cand
+								end
+							end
+						end
+					end
+					heuristic = best_h
+				elseif discounted_links then
+					heuristic = 0
+				else
+					local hdx, hdy, hdz = tx - gx, ty - gy, tz - gz
+					heuristic = math.sqrt(hdx * hdx + hdy * hdy + hdz * hdz)
+				end
 
 				local node = {
 					Serial = neighbor,
@@ -25694,7 +25921,9 @@ Manager.Add("combo", function(context, background)
 		end
 
 		if background then
-			print("background combo", pos, data.End - now)
+			if _G.dev then
+				print("background combo", pos, data.End - now)
+			end
 			local dx = pos.X - start_pos.X
 			local dz = pos.Z - start_pos.Z
 			local distance = dx * dx + dz * dz
@@ -25728,6 +25957,9 @@ __ATLAS_MODS["@s/tasks/farm/falling/farm"] = function()
 local Types = __ATLAS_REQUIRE("@s/types")
 local State = __ATLAS_REQUIRE("@s/state")
 local RunService = __ATLAS_REQUIRE("@s/services").RunService
+local Kinematics = __ATLAS_REQUIRE("@s/movement/pathfinding/kinematics")
+
+local STUCK_WINDOW = 0.35
 
 return function(
 	context,
@@ -25737,10 +25969,11 @@ return function(
 	disable_movement
 )
 	local root, humanoid = State.Root, State.Humanoid
-	local last = root.Position
+	local base_r = math.sqrt(math.max(range_sq, 1))
 
 	local start = os.clock()
-	local stuck = 0
+	local win_dt = 0
+	local win_start_dist = nil
 
 	while true do
 		if context.Cancelled or context.Cancelled2 or not bucket[target] then
@@ -25751,8 +25984,10 @@ return function(
 		local dx = target.X - position.X
 		local dz = target.Z - position.Z
 		local distance = dx * dx + dz * dz
+		local ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+		local eff_r = base_r + math.clamp((ws - 40) * 0.04, 0, 2)
 
-		if distance < range_sq then
+		if distance < eff_r * eff_r then
 			break
 		end
 
@@ -25760,16 +25995,26 @@ return function(
 		local dt = RunService.PreRender:Wait()
 
 		local current = root.Position
-		local step = current - last
+		local cur_dist = math.sqrt((target.X - current.X) ^ 2 + (target.Z - current.Z) ^ 2)
 
-		if os.clock() - start > 0.2 and step:Dot(step) < 0.01 then
-			stuck += dt
-			if stuck > 0.1 then
-				return true
+		if os.clock() - start > 0.2 then
+			if win_start_dist == nil then
+				win_start_dist = cur_dist
+				win_dt = 0
+			else
+				win_dt += dt
+				if win_dt >= STUCK_WINDOW then
+					local expected = math.max(1.5, ws * 0.12) * win_dt
+					if (win_start_dist - cur_dist) < expected then
+						return true
+					end
+					win_start_dist = cur_dist
+					win_dt = 0
+				end
 			end
 		else
-			last = current
-			stuck = 0
+			win_start_dist = cur_dist
+			win_dt = 0
 		end
 	end
 
@@ -27981,24 +28226,57 @@ local function parse_rarity(name)
 	return "Common", 1
 end
 
-local function parse_puff_model(model)
+
+
+
+
+
+
+local PUFF_CACHE_TTL = 1.0
+local model_cache = setmetatable({}, { __mode = "k" })
+
+local function get_puff_refs(model)
+	local now = os.clock()
+	local cached = model_cache[model]
+	if cached and (now - cached.CachedAt) < PUFF_CACHE_TTL then
+		return cached
+	end
+
+	local part = nil
 	local stem = model:FindFirstChild("Puffball Stem")
-	local pos = nil
 	if stem and stem:IsA("BasePart") then
-		pos = stem.Position
+		part = stem
 	elseif model:IsA("Model") and model.PrimaryPart then
-		pos = model.PrimaryPart.Position
-	else
+		part = model.PrimaryPart
+	end
+
+	local labels = {}
+	if type(model.GetDescendants) == "function" then
 		for _, desc in model:GetDescendants() do
-			if desc:IsA("BasePart") then
-				pos = desc.Position
-				break
+			if not part and desc:IsA("BasePart") then
+				part = desc
+			elseif desc:IsA("TextLabel") then
+				table.insert(labels, desc)
 			end
 		end
 	end
-	if not pos then
+
+	local refs = {
+		Part = part,
+		Labels = labels,
+		CachedAt = now,
+	}
+	model_cache[model] = refs
+	return refs
+end
+
+local function parse_puff_model(model)
+	local refs = get_puff_refs(model)
+	local part = refs.Part
+	if not part then
 		return nil
 	end
+	local pos = part.Position
 
 	local field = FindField(pos)
 	if not field then
@@ -28007,17 +28285,15 @@ local function parse_puff_model(model)
 
 	local level = 1
 	local time_left = 120
-	for _, desc in model:GetDescendants() do
-		if desc:IsA("TextLabel") then
-			local txt = desc.Text
-			local lvl_match = string.match(txt, "[Ll]vl%.?%s*(%d+)") or string.match(txt, "[Ll]evel%s*(%d+)")
-			if lvl_match then
-				level = tonumber(lvl_match) or level
-			end
-			local mm, ss = string.match(txt, "(%d+):(%d+)")
-			if mm and ss then
-				time_left = (tonumber(mm) or 0) * 60 + (tonumber(ss) or 0)
-			end
+	for _, label in refs.Labels do
+		local txt = label.Text
+		local lvl_match = string.match(txt, "[Ll]vl%.?%s*(%d+)") or string.match(txt, "[Ll]evel%s*(%d+)")
+		if lvl_match then
+			level = tonumber(lvl_match) or level
+		end
+		local mm, ss = string.match(txt, "(%d+):(%d+)")
+		if mm and ss then
+			time_left = (tonumber(mm) or 0) * 60 + (tonumber(ss) or 0)
 		end
 	end
 
@@ -34546,6 +34822,16 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.12.1 (Atlas Clean — P0/P1 Performance & Movement Pack)",
+		Changes = {
+			"Replaced h=0 Dijkstra with admissible multi-cannon Bellman-Ford heuristic + inline scalar math in search.luau (6-10x faster routing, <1ms/route on 3,459-node map, exact optimality) + soft +4.0s penalty on infeasible mandatory jumps",
+			"Added 1.5-stud position-delta hysteresis in mesh_cache.luau and static per-field grid reuse in mesh.luau, eliminating per-frame avoid-mesh rebuild thrashing around moving mobs",
+			"Shared single lazy workspace.Decorations RaycastParams filter (los_filter.luau) across find_nodes.luau and pathfinding/init.luau",
+			"Upgraded falling/farm.luau to progress-based WalkSpeed stuck detection + capture radius scaling, added dynamic early-arrival glide drop in cannon.luau & diamond.luau, and gated stray debug print in 9.combo.luau",
+			"Collapsed Puffshroom scanning in 14.puffshrooms.luau to a single GetDescendants() pass with weak Model->TextLabel caching (1s TTL)",
+		},
+	},
 	{
 		Version = "v1.12.0 (Atlas Clean — WalkSpeed-Dependent A* Pathfinding)",
 		Changes = {

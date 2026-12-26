@@ -1,6 +1,8 @@
 const State = require("@s/state")
 const Services = require("@s/services")
 const Heartbeat = Services.RunService.Heartbeat
+const PreRender = Services.RunService.PreRender
+const Kinematics = require("@s/movement/pathfinding/kinematics")
 
 const Movement = require("@s/movement/walk")
 const Stopped = Movement.Stopped
@@ -26,7 +28,25 @@ const function glide(target: Vector3, duration: number): boolean
 	end
 
 	if character:FindFirstChild("Glider") then
-		if not Movement.MoveTowardFor(humanoid, root, target, duration) then
+		const ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+		local remaining = duration * math.clamp(36 / ws, 0.85, 1.25)
+		const tx, tz = target.X, target.Z
+
+		while not Stopped(humanoid) and remaining > 0 do
+			const pos = root.Position
+			const dx, dz = tx - pos.X, tz - pos.Z
+			const cur_ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+			const arrive_r = 4 + math.clamp((cur_ws - 40) * 0.05, 0, 2.5)
+
+			if dx * dx + dz * dz < arrive_r * arrive_r or not Movement.InAir(character, humanoid) then
+				break
+			end
+
+			humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
+			remaining -= PreRender:Wait()
+		end
+
+		if Stopped(humanoid) then
 			return false
 		end
 

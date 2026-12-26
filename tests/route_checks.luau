@@ -241,3 +241,78 @@ check("WalkTo scales timeout for low WalkSpeed, skips overshot passthroughs, and
 	MockState.Context.Cancelled2 = saved_cancel2
 	Enum = saved_enum
 end)
+
+check("v1.12.1: Multi-cannon admissible optimality, mandatory jump soft penalty, avoid-mesh hysteresis, Puffshroom cache", function()
+	-- 1. Multi-cannon chain (1 -> 2 portal1 -> 3 -> 4 cannon2 -> 5 goal) beats direct 1000-stud walk
+	local mpts = {
+		make_vec3(0, 0, 0),      -- 1: start
+		make_vec3(10, 0, 0),     -- 2: portal1 pad
+		make_vec3(400, 0, 0),    -- 3: portal1 land
+		make_vec3(410, 0, 0),    -- 4: cannon2 pad
+		make_vec3(1000, 0, 0),   -- 5: goal
+	}
+	local mlinks = {
+		[1] = { [2] = "", [5] = "" },
+		[2] = { [3] = "BluePortal" },
+		[3] = { [4] = "", [5] = "" },
+		[4] = { [5] = "Pine Tree Forest" },
+		[5] = {},
+	}
+	local mcannons = {
+		[2] = { [3] = "BluePortal" },
+		[4] = { [5] = "Pine Tree Forest" },
+	}
+	local mcosts = { BluePortal = 2.2, ["Pine Tree Forest"] = 5.0 }
+	local mpath = search(mpts, mlinks, 1, 5, mpts[1], mpts[5], mcannons, nil, {
+		WalkSpeed = 30, CannonCosts = mcosts,
+	})
+	assert(mpath and #mpath == 5 and mpath[2].Label == "BluePortal" and mpath[4].Label == "Pine Tree Forest",
+		"Multi-cannon Bellman-Ford heuristic must preserve exact 2-cannon optimal route")
+
+	-- 2. Mandatory jump soft penalty: low ws prefers slightly longer ground ramp, yet still uses bridge when sole route
+	local bpts = {
+		make_vec3(0, 0, 0),    -- 1
+		make_vec3(35, 16, 0),  -- 2 (infeasible jump at ws=24, jp=60)
+		make_vec3(20, 8, 25),  -- 3 (walkable ramp midpoint)
+	}
+	local blinks_both = { [1] = { [2] = "Jump1", [3] = "" }, [2] = {}, [3] = { [2] = "" } }
+	local blinks_only = { [1] = { [2] = "Jump1" }, [2] = {} }
+	local p_ramp = search(bpts, blinks_both, 1, 2, bpts[1], bpts[2], nil, nil, { WalkSpeed = 24, JumpVelocity = 60 })
+	assert(p_ramp and #p_ramp == 3 and p_ramp[1].Position == bpts[3], "Low ws should prefer ramp over penalized mandatory jump")
+	local p_bridge = search(bpts, blinks_only, 1, 2, bpts[1], bpts[2], nil, nil, { WalkSpeed = 24, JumpVelocity = 60 })
+	assert(p_bridge and #p_bridge == 2 and p_bridge[1].Label == "Jump1", "Penalized mandatory jump must never disconnect graph")
+
+	-- 3. Avoid-mesh hysteresis (mesh_cache.luau + mesh.luau)
+	local saved_v3 = Vector3
+	Vector3 = { new = make_vec3 }
+	load_mod("movement/pathfinding/mesh", "@s/movement/pathfinding/mesh")
+	local get_mesh = load_mod("movement/pathfinding/mesh_cache", "@s/movement/pathfinding/mesh_cache")
+	local fpos, fsize = make_vec3(0, 4, 0), make_vec3(24, 4, 24)
+	local mob = { Position = make_vec3(3, 4, 3) }
+	local avoid = { [mob] = 6 }
+	local m1 = get_mesh(fpos, fsize, avoid)
+	mob.Position = make_vec3(3.8, 4, 3.4) -- 0.89 studs (< 1.5 hysteresis)
+	local m2 = get_mesh(fpos, fsize, avoid)
+	assert(m1 == m2, "Small mob drift (<1.5 studs) must reuse cached avoid mesh")
+	mob.Position = make_vec3(6.5, 4, 3.4) -- > 1.5 studs
+	local m3 = get_mesh(fpos, fsize, avoid)
+	assert(m3 ~= m1, "Large mob movement (>1.5 studs) must invalidate and rebuild avoid mesh")
+	Vector3 = saved_v3
+
+	-- 4. Puffshroom single-pass model cache (reads live TextLabel.Text without rescanning GetDescendants)
+	local puff_mod = MODS["@s/tasks/main/14.puffshrooms"] or load_mod("tasks/main/14.puffshrooms", "@s/tasks/main/14.puffshrooms")
+	local desc_calls = 0
+	local timer_lbl = { Text = "Lvl 7 02:30", IsA = function(_, c) return c == "TextLabel" end }
+	local stem = { Position = make_vec3(0, 0, 0), IsA = function(_, c) return c == "BasePart" end }
+	local fake_puff = {
+		Name = "Epic Puffshroom",
+		FindFirstChild = function(_, n) if n == "Puffball Stem" then return stem end return nil end,
+		IsA = function(_, c) return c == "Model" end,
+		GetDescendants = function() desc_calls += 1; return { stem, timer_lbl } end,
+	}
+	local pi1 = puff_mod.ParsePuffModel(fake_puff)
+	assert(pi1 and pi1.Level == 7 and pi1.TimeLeft == 150 and desc_calls == 1, "First parse should scan descendants once")
+	timer_lbl.Text = "Lvl 7 02:15"
+	local pi2 = puff_mod.ParsePuffModel(fake_puff)
+	assert(pi2 and pi2.TimeLeft == 135 and desc_calls == 1, "Second parse within TTL must read live label text with 0 extra GetDescendants")
+end)

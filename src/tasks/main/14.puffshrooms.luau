@@ -52,24 +52,57 @@ const function parse_rarity(name: string): (string, number)
 	return "Common", 1
 end
 
-const function parse_puff_model(model: Instance): PuffInfo?
+type CachedPuffRefs = {
+	Part: BasePart?,
+	Labels: { TextLabel },
+	CachedAt: number,
+}
+
+const PUFF_CACHE_TTL = 1.0
+const model_cache: { [Instance]: CachedPuffRefs? } = setmetatable({}, { __mode = "k" }) :: any
+
+const function get_puff_refs(model: Instance): CachedPuffRefs
+	const now = os.clock()
+	const cached = model_cache[model]
+	if cached and (now - cached.CachedAt) < PUFF_CACHE_TTL then
+		return cached
+	end
+
+	local part: BasePart? = nil
 	const stem = model:FindFirstChild("Puffball Stem")
-	local pos: Vector3? = nil
 	if stem and stem:IsA("BasePart") then
-		pos = stem.Position
+		part = stem
 	elseif model:IsA("Model") and model.PrimaryPart then
-		pos = model.PrimaryPart.Position
-	else
+		part = model.PrimaryPart
+	end
+
+	const labels: { TextLabel } = {}
+	if type(model.GetDescendants) == "function" then
 		for _, desc in model:GetDescendants() do
-			if desc:IsA("BasePart") then
-				pos = desc.Position
-				break
+			if not part and desc:IsA("BasePart") then
+				part = desc
+			elseif desc:IsA("TextLabel") then
+				table.insert(labels, desc)
 			end
 		end
 	end
-	if not pos then
+
+	const refs: CachedPuffRefs = {
+		Part = part,
+		Labels = labels,
+		CachedAt = now,
+	}
+	model_cache[model] = refs
+	return refs
+end
+
+const function parse_puff_model(model: Instance): PuffInfo?
+	const refs = get_puff_refs(model)
+	const part = refs.Part
+	if not part then
 		return nil
 	end
+	const pos = part.Position
 
 	const field = FindField(pos)
 	if not field then
@@ -78,17 +111,15 @@ const function parse_puff_model(model: Instance): PuffInfo?
 
 	local level = 1
 	local time_left = 120
-	for _, desc in model:GetDescendants() do
-		if desc:IsA("TextLabel") then
-			const txt = desc.Text
-			const lvl_match = string.match(txt, "[Ll]vl%.?%s*(%d+)") or string.match(txt, "[Ll]evel%s*(%d+)")
-			if lvl_match then
-				level = tonumber(lvl_match) or level
-			end
-			const mm, ss = string.match(txt, "(%d+):(%d+)")
-			if mm and ss then
-				time_left = (tonumber(mm) or 0) * 60 + (tonumber(ss) or 0)
-			end
+	for _, label in refs.Labels do
+		const txt = label.Text
+		const lvl_match = string.match(txt, "[Ll]vl%.?%s*(%d+)") or string.match(txt, "[Ll]evel%s*(%d+)")
+		if lvl_match then
+			level = tonumber(lvl_match) or level
+		end
+		const mm, ss = string.match(txt, "(%d+):(%d+)")
+		if mm and ss then
+			time_left = (tonumber(mm) or 0) * 60 + (tonumber(ss) or 0)
 		end
 	end
 

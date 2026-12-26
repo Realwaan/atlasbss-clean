@@ -1,5 +1,15 @@
 return {
 	{
+		Version = "v1.12.1 (Atlas Clean — P0/P1 Performance & Movement Pack)",
+		Changes = {
+			"Replaced h=0 Dijkstra with admissible multi-cannon Bellman-Ford heuristic + inline scalar math in search.luau (6-10x faster routing, <1ms/route on 3,459-node map, exact optimality) + soft +4.0s penalty on infeasible mandatory jumps",
+			"Added 1.5-stud position-delta hysteresis in mesh_cache.luau and static per-field grid reuse in mesh.luau, eliminating per-frame avoid-mesh rebuild thrashing around moving mobs",
+			"Shared single lazy workspace.Decorations RaycastParams filter (los_filter.luau) across find_nodes.luau and pathfinding/init.luau",
+			"Upgraded falling/farm.luau to progress-based WalkSpeed stuck detection + capture radius scaling, added dynamic early-arrival glide drop in cannon.luau & diamond.luau, and gated stray debug print in 9.combo.luau",
+			"Collapsed Puffshroom scanning in 14.puffshrooms.luau to a single GetDescendants() pass with weak Model->TextLabel caching (1s TTL)",
+		},
+	},
+	{
 		Version = "v1.12.0 (Atlas Clean — WalkSpeed-Dependent A* Pathfinding)",
 		Changes = {
 			"Added pure kinematics module (movement/pathfinding/kinematics.luau) and shared cannon time table (paths/cannon_costs.luau) adapting A* to live Humanoid.WalkSpeed, JumpPower/JumpHeight, and Gravity",

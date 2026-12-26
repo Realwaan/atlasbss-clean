@@ -13,6 +13,7 @@ type CachedMesh = {
 }
 
 local cached: CachedMesh?
+const HYSTERESIS_SQ = 1.5 * 1.5
 
 const function matches(mesh: CachedMesh, field_pos: Vector3, field_size: Vector3, avoid: Types.AvoidMap?): boolean
 	if mesh.FieldPosition ~= field_pos or mesh.FieldSize ~= field_size then
@@ -25,11 +26,19 @@ const function matches(mesh: CachedMesh, field_pos: Vector3, field_size: Vector3
 		for target, radius in avoid do
 			count += 1
 
-			if
-				mesh.Avoid[target] ~= radius
-				or typeof(target) ~= "Vector3" and mesh.Positions[target] ~= target.Position
-			then
+			if mesh.Avoid[target] ~= radius then
 				return false
+			end
+			if typeof(target) ~= "Vector3" then
+				const old_pos = mesh.Positions[target]
+				if not old_pos then
+					return false
+				end
+				const cur_pos = target.Position
+				const dx, dy, dz = cur_pos.X - old_pos.X, cur_pos.Y - old_pos.Y, cur_pos.Z - old_pos.Z
+				if dx * dx + dy * dy + dz * dz > HYSTERESIS_SQ then
+					return false
+				end
 			end
 		end
 	end

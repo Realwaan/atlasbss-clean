@@ -39,10 +39,42 @@ const function hit(zones: { AvoidZone }, point: Vector3): boolean
 	return false
 end
 
-return function(field_pos: Vector3, field_size: Vector3, avoid: Types.AvoidMap?)
+local cached_field_pos: Vector3? = nil
+local cached_field_size: Vector3? = nil
+local cached_cols = 0
+local cached_rows = 0
+local cached_base_points: { { Vector3 } } = {}
+
+const function get_base_points(field_pos: Vector3, field_size: Vector3): (number, number, { { Vector3 } })
+	if cached_field_pos == field_pos and cached_field_size == field_size then
+		return cached_cols, cached_rows, cached_base_points
+	end
+
 	const start_x, cols = get_axis_bounds(field_pos.X, field_size.X)
 	const start_z, rows = get_axis_bounds(field_pos.Z, field_size.Z)
 	const floor_y = math.floor(field_pos.Y - field_size.Y * 0.5 + FLOOR_OFFSET)
+	const pts: { { Vector3 } } = {}
+
+	for x = 1, cols do
+		const pos_x = math.floor(start_x + SPACING * (x - 1))
+		const col: { Vector3 } = {}
+		for z = 1, rows do
+			const pos_z = math.floor(start_z + SPACING * (z - 1))
+			col[z] = Vector3.new(pos_x, floor_y, pos_z)
+		end
+		pts[x] = col
+	end
+
+	cached_field_pos = field_pos
+	cached_field_size = field_size
+	cached_cols = cols
+	cached_rows = rows
+	cached_base_points = pts
+	return cols, rows, pts
+end
+
+return function(field_pos: Vector3, field_size: Vector3, avoid: Types.AvoidMap?)
+	const cols, rows, base_points = get_base_points(field_pos, field_size)
 
 	const waypoints: Types.Waypoints = {}
 	const connections: Types.Connections = {}
@@ -67,12 +99,11 @@ return function(field_pos: Vector3, field_size: Vector3, avoid: Types.AvoidMap?)
 	local next_serial = 1
 
 	for x = 1, cols do
-		const pos_x = math.floor(start_x + SPACING * (x - 1))
+		const base_col = base_points[x]
 		const col: { number? } = {}
 
 		for z = 1, rows do
-			const pos_z = math.floor(start_z + SPACING * (z - 1))
-			const pos = Vector3.new(pos_x, floor_y, pos_z)
+			const pos = base_col[z]
 
 			if not has_avoid_zones or not hit(avoid_zones, pos) then
 				const serial = next_serial

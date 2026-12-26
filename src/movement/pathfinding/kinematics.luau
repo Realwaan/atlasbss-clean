@@ -240,6 +240,7 @@ return {
 	MAX_WALK_SPEED = MAX_WALK_SPEED,
 	DEFAULT_JUMP_VEL = DEFAULT_JUMP_VEL,
 	DEFAULT_GRAVITY = DEFAULT_GRAVITY,
+	LabelOverhead = LABEL_OVERHEAD,
 
 	ClampSpeed = ClampSpeed,
 	ReadHumanoidKinematics = ReadHumanoidKinematics,

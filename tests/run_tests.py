@@ -189,7 +189,7 @@ def run_luau_tests(args, root: str, luau_bin: str) -> int:
         "library": ("features/confirm", "show_if", "render_schema", "features/search/init", "features/search/prefabs"),
         "ui_modals/schema": ("smiley", "duped_tokens", "materials", "memory_match", "stickers", "priority_tokens", "bear_priority", "planters_rewards", "amulet", "beequips", "hive", "rbc"),
         "utils/constants": ("duped_tokens", "smiley", "priority_tokens", "bees"),
-        "movement/pathfinding": ("kinematics", "search", "nearest"),
+        "movement/pathfinding": ("kinematics", "search", "nearest", "mesh", "mesh_cache"),
         "features": ("materials", "amulets", "wind_shrine", "stickers", "beequips", "hive", "progression", "rbc"),
     }.items():
         for module in modules:

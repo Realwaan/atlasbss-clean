@@ -5,6 +5,7 @@ const StateConfig = require("@s/core/config").State
 const Search = require("@s/movement/pathfinding/search")
 const Kinematics = require("@s/movement/pathfinding/kinematics")
 const CannonCosts = require("@s/movement/pathfinding/paths/cannon_costs")
+const LosFilter = require("@s/movement/pathfinding/los_filter")
 const Blocked = require("@s/movement/pathfinding/route_rules")
 const FindNodes = require("@s/movement/pathfinding/find_nodes")
 const RunCustomPath = require("@s/movement/pathfinding/paths")
@@ -42,45 +43,15 @@ const JumpLinks = require("@s/movement/pathfinding/mesh_data/jumplinks") :: Conn
 
 local cannon_enabled = false
 local jumps_enabled = false
-local los_params: RaycastParams? = nil
 
 const MAX_REPATHS = 2
 const LOS_OFFSET = Vector3.new(0, 2.5, 0)
-
-const function get_los_params(): RaycastParams?
-	if los_params then
-		return los_params
-	end
-	if not workspace or type(workspace.FindFirstChild) ~= "function" then
-		return nil
-	end
-	const filter: { Instance } = {}
-	for _, folder_name in { "Map", "Gates", "Leaderboards" } do
-		const found = workspace:FindFirstChild(folder_name)
-		if found then
-			table.insert(filter, found)
-		end
-	end
-	const decos = workspace:FindFirstChild("Decorations")
-	if decos and type(decos.GetDescendants) == "function" then
-		for _, v in decos:GetDescendants() do
-			if v:IsA("Model") then
-				table.insert(filter, v)
-			end
-		end
-	end
-	const p = RaycastParams.new()
-	p.FilterDescendantsInstances = filter
-	p.FilterType = Enum.RaycastFilterType.Include
-	los_params = p
-	return p
-end
 
 const function can_merge_los(a: Vector3, b: Vector3): boolean
 	if not workspace or type(workspace.Raycast) ~= "function" then
 		return true
 	end
-	const p = get_los_params()
+	const p = LosFilter.GetParams()
 	if not p then
 		return true
 	end

@@ -1,6 +1,9 @@
 const Types = require("@s/types")
 const State = require("@s/state")
 const RunService = require("@s/services").RunService
+const Kinematics = require("@s/movement/pathfinding/kinematics")
+
+const STUCK_WINDOW = 0.35
 
 return function<V>(
 	context: Types.Context,
@@ -10,10 +13,11 @@ return function<V>(
 	disable_movement: boolean?
 ): boolean
 	const root, humanoid = State.Root, State.Humanoid
-	local last = root.Position
+	const base_r = math.sqrt(math.max(range_sq, 1))
 
 	const start = os.clock()
-	local stuck = 0
+	local win_dt = 0
+	local win_start_dist: number? = nil
 
 	while true do
 		if context.Cancelled or context.Cancelled2 or not bucket[target] then
@@ -24,8 +28,10 @@ return function<V>(
 		const dx = target.X - position.X
 		const dz = target.Z - position.Z
 		const distance = dx * dx + dz * dz
+		const ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+		const eff_r = base_r + math.clamp((ws - 40) * 0.04, 0, 2)
 
-		if distance < range_sq then
+		if distance < eff_r * eff_r then
 			break
 		end
 
@@ -33,16 +39,26 @@ return function<V>(
 		const dt = RunService.PreRender:Wait()
 
 		const current = root.Position
-		const step = current - last
+		const cur_dist = math.sqrt((target.X - current.X) ^ 2 + (target.Z - current.Z) ^ 2)
 
-		if os.clock() - start > 0.2 and step:Dot(step) < 0.01 then
-			stuck += dt
-			if stuck > 0.1 then
-				return true
+		if os.clock() - start > 0.2 then
+			if win_start_dist == nil then
+				win_start_dist = cur_dist
+				win_dt = 0
+			else
+				win_dt += dt
+				if win_dt >= STUCK_WINDOW then
+					const expected = math.max(1.5, ws * 0.12) * win_dt
+					if (win_start_dist - cur_dist) < expected then
+						return true
+					end
+					win_start_dist = cur_dist
+					win_dt = 0
+				end
 			end
 		else
-			last = current
-			stuck = 0
+			win_start_dist = cur_dist
+			win_dt = 0
 		end
 	end
 
