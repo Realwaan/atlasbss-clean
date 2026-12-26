@@ -190,7 +190,7 @@ def run_luau_tests(args, root: str, luau_bin: str) -> int:
         "ui_modals/schema": ("smiley", "duped_tokens", "materials", "memory_match", "stickers", "priority_tokens", "bear_priority", "planters_rewards", "amulet", "beequips", "hive", "rbc"),
         "utils/constants": ("duped_tokens", "smiley", "priority_tokens", "bees"),
         "movement/pathfinding": ("kinematics", "search", "nearest", "mesh", "mesh_cache"),
-        "features": ("materials", "amulets", "wind_shrine", "stickers", "beequips", "hive", "progression", "rbc"),
+        "features": ("boss_loot", "materials", "amulets", "wind_shrine", "stickers", "beequips", "hive", "progression", "rbc"),
     }.items():
         for module in modules:
             key = f"{folder}/{module}"
@@ -649,6 +649,7 @@ load_mod("features/beequips", "@s/features/beequips")
 load_mod("features/hive", "@s/features/hive")
 load_mod("features/progression", "@s/features/progression")
 load_mod("features/rbc", "@s/features/rbc")
+load_mod("features/boss_loot", "@s/features/boss_loot")
 local CombatMod = load_mod("tasks/main/18.combat", "@s/tasks/main/18.combat")
 local QuestsMod = load_mod("tasks/main/20.quests", "@s/tasks/main/20.quests")
 local PlantersMod = load_mod("tasks/main/22.planters", "@s/tasks/main/22.planters")

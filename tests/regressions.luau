@@ -1500,4 +1500,152 @@ check("v1.13.5: Accurate Petal & Bloom collection (Pos schema, InitPlants, Petal
 	workspace.ServerTime = saved_ws_st
 end)
 
+check("v1.13.6: BossLoot.Sweep (cave bounds, 3D Y, 2-attempt skip) & King Beetle diamond pattern", function()
+	local saved_svc = MODS["@s/services"]
+	local saved_mov = MODS["@s/movement"]
+	local saved_walk = MODS["@s/movement/walk"]
+	local saved_tween = MODS["@s/movement/tween"]
+	local saved_root = MockState.Root
+	local saved_hum = MockState.Humanoid
+	local saved_ws_find = workspace.FindFirstChild
+	local saved_v3 = Vector3
+	local saved_active = MockState.Active
+	local saved_cancel = MockState.Context.Cancelled
+
+	local function v3(x, y, z)
+		return setmetatable({ X = x, Y = y, Z = z }, {
+			__add = function(a, b) return v3(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end,
+			__sub = function(a, b)
+				local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
+				return setmetatable({ X = dx, Y = dy, Z = dz, Magnitude = math.sqrt(dx * dx + dy * dy + dz * dz) }, getmetatable(a))
+			end,
+		})
+	end
+	Vector3 = { new = v3, zero = v3(0, 0, 0) }
+	MockState.Active = true
+	MockState.Context.Cancelled = nil
+	MockState.Humanoid = { Health = 100, WalkSpeed = 32, Move = function() end }
+	MockState.Root = make_part(v3(219, 5, 150)) -- drop-in from Blue Flower node [2727]
+
+	local hb_sig = signal()
+	hb_sig.Wait = function() return 0.016 end
+	local svc = {}
+	for k, val in pairs(saved_svc) do svc[k] = val end
+	svc.RunService = { Heartbeat = hb_sig, PreRender = hb_sig }
+	MODS["@s/services"] = svc
+
+	local walked = {}
+	local moved_to = nil
+	local kb_ready = true
+	local kb_steps = 0
+	local old_is_ready = MOCK_REMOTES.IsMobReady
+	MOCK_REMOTES.IsMobReady = function(name)
+		if name == "King Beetle Cave" then return kb_ready end
+		return false
+	end
+
+	-- Create cave + outside collectibles (stuck token, valid cave tokens, Blue Flower Z=120, Clover Y=31)
+	local tok_stuck = { Name = "Stuck", Transparency = 0, Position = v3(175, 2, 190), IsA = function(_, c) return c == "BasePart" end }
+	local tok_valid1 = { Name = "Valid1", Transparency = 0, Position = v3(182, 2, 196), IsA = function(_, c) return c == "BasePart" end }
+	local tok_valid2 = { Name = "Valid2", Transparency = 0, Position = v3(185, 2, 200), IsA = function(_, c) return c == "BasePart" end }
+	local tok_blueflower = { Name = "OutsideBF", Transparency = 0, Position = v3(180, 2, 120), IsA = function(_, c) return c == "BasePart" end }
+	local tok_clover = { Name = "OutsideClover", Transparency = 0, Position = v3(180, 31, 194), IsA = function(_, c) return c == "BasePart" end }
+	local all_toks = { tok_stuck, tok_valid1, tok_valid2, tok_blueflower, tok_clover }
+	local fake_collectibles = { GetChildren = function() return all_toks end }
+	for _, tok in ipairs(all_toks) do tok.Parent = fake_collectibles end
+
+	workspace.FindFirstChild = function(self, name)
+		if name == "Collectibles" then return fake_collectibles end
+		if name == "Monsters" then return { GetChildren = function() return {} end } end
+		return saved_ws_find(self, name)
+	end
+
+	MODS["@s/movement"] = {
+		Move = function(pos)
+			moved_to = pos
+			MockState.Root.Position = pos
+			return true
+		end,
+	}
+	MODS["@s/movement/walk"] = {
+		Stopped = function(h) return h.Health == 0 or MockState.Context.Cancelled == true end,
+		WalkTo = function(_, root, goal, radius, _, next_target)
+			root.Position = goal
+			table.insert(walked, { Goal = goal, Radius = radius, Next = next_target })
+			-- Simulate collecting valid tokens on arrival, never collecting stuck token
+			if math.abs(goal.X - tok_valid1.Position.X) < 0.1 and math.abs(goal.Z - tok_valid1.Position.Z) < 0.1 then
+				tok_valid1.Parent = nil
+			elseif math.abs(goal.X - tok_valid2.Position.X) < 0.1 and math.abs(goal.Z - tok_valid2.Position.Z) < 0.1 then
+				tok_valid2.Parent = nil
+			end
+			if kb_ready then
+				kb_steps += 1
+				if kb_steps >= 4 then
+					kb_ready = false -- King Beetle dies after 1 full diamond lap
+				end
+			end
+			return true
+		end,
+	}
+	MODS["@s/movement/tween"] = {
+		TweenTo = function(goal)
+			MockState.Root.Position = goal
+			return true
+		end,
+		HoldAt = function(_, _, is_done) return is_done() end,
+	}
+
+	local boss_loot = load_mod("features/boss_loot", "@s/features/boss_loot")
+	local combat = load_mod("tasks/main/18.combat", "@s/tasks/main/18.combat")
+
+	-- 1. Diamond geometry strictly inside verified cave floor (X=121..238, Z=149..240) with >=13 stud wall margin & >=23 stud center clearance
+	local verts = combat.KingBeetleDiamond
+	assert(#verts == 4, "King Beetle diamond must have exactly 4 vertices")
+	for i, v in ipairs(verts) do
+		assert(v.X >= 134 and v.X <= 225, "Vertex " .. i .. " X too close to cave wall: " .. tostring(v.X))
+		assert(v.Z >= 162 and v.Z <= 227, "Vertex " .. i .. " Z too close to cave wall: " .. tostring(v.Z))
+		local nv = verts[(i % 4) + 1]
+		local edge_clr_sq = combat.PointToSegmentDistSq(180, 194, v.X, v.Z, nv.X, nv.Z)
+		assert(edge_clr_sq >= 23 * 23, "Diamond edge " .. i .. " passes too close to center! clr=" .. tostring(math.sqrt(edge_clr_sq)))
+	end
+
+	-- 2. ChooseNextDiamondStep advances CCW cleanly when clear, reverses when boss blocks upcoming edge, obeys hysteresis
+	local idx_clear, dir_clear = combat.ChooseNextDiamondStep(verts, 1, 1, v3(180, 4, 164), nil, 0, 10)
+	assert(idx_clear == 2 and dir_clear == 1, "Must proceed CCW 1->2 when clear")
+	local idx_avoid, dir_avoid, rev_cd = combat.ChooseNextDiamondStep(verts, 1, 1, v3(180, 4, 164), v3(160, 4, 179), 0, 10)
+	assert(idx_avoid == 4 and dir_avoid == -1 and rev_cd > 10, "Must reverse 1->4 when King Beetle blocks edge 1->2")
+	local idx_hyst, dir_hyst = combat.ChooseNextDiamondStep(verts, 4, -1, v3(218, 4, 194), v3(199, 4, 209), rev_cd, 10.5)
+	assert(idx_hyst == 3 and dir_hyst == -1, "Hysteresis cooldown must prevent instant back-and-forth flipping")
+
+	-- 3. ResolveStandY stays inside BSS <5-stud 3D sphere for low LootHeightOffset tokens
+	local kb_stand_y = boss_loot.ResolveStandY(2.0, 4.0, combat.KingBeetleBounds)
+	assert(math.abs(kb_stand_y - 2.0) <= 2.5 and kb_stand_y >= 4.0, "King Beetle stand_y invalid: " .. tostring(kb_stand_y))
+	local tb_stand_y = boss_loot.ResolveStandY(1.0, 5.0, nil)
+	assert(math.abs(tb_stand_y - 1.0) <= 2.5, "Tunnel Bear stand_y must stay within 2.5 studs of low Line token: " .. tostring(tb_stand_y))
+
+	-- 4. End-to-end RunKingBeetle: enters North vertex (not wall-clipped Z=140), runs diamond with next_target, collects cave loot ONLY
+	Config.Set("king_beetle", true, true)
+	Config.Set("tween_enabled", false, true)
+	local kb_res = combat.RunKingBeetle()
+	assert(kb_res == true, "RunKingBeetle must return true after killing King Beetle")
+	assert(moved_to and moved_to.X == 180 and moved_to.Z == 164, "Must enter King Beetle at North diamond vertex (180,4,164), not Z=140")
+	assert(walked[1] and walked[1].Next ~= nil, "Diamond legs must pass next_target for smooth cornering")
+	assert(tok_valid1.Parent == nil and tok_valid2.Parent == nil, "Must collect all reachable King Beetle cave tokens despite stuck token")
+	assert(tok_blueflower.Parent ~= nil and tok_clover.Parent ~= nil, "Must NOT leave cave to chase Blue Flower/Clover tokens")
+
+	-- Cleanup
+	Config.Set("king_beetle", false, true)
+	MOCK_REMOTES.IsMobReady = old_is_ready
+	MockState.Active = saved_active
+	MockState.Context.Cancelled = saved_cancel
+	MockState.Root = saved_root
+	MockState.Humanoid = saved_hum
+	workspace.FindFirstChild = saved_ws_find
+	Vector3 = saved_v3
+	MODS["@s/services"] = saved_svc
+	MODS["@s/movement"] = saved_mov
+	MODS["@s/movement/walk"] = saved_walk
+	MODS["@s/movement/tween"] = saved_tween
+end)
+
 print("PASS_UNITS: original suite and regression checks passed")

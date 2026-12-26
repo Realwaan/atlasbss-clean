@@ -8,6 +8,7 @@ const Items = require("@s/listeners/state").Items
 const Field = require("@s/movement/field")
 const Move = require("@s/movement").Move
 const WalkTo = require("@s/movement/walk").WalkTo
+const BossLoot = require("@s/features/boss_loot")
 
 const UP_3 = Vector3.new(0, 3, 0)
 local daily_kills = 0
@@ -177,12 +178,13 @@ Manager.Add("windy", function()
 	const deadline = os.clock() + 60
 	local angle = 0
 	local cached_root: BasePart? = nil
+	local last_pos = pos
 	while os.clock() < deadline and State.Active and not Context.Cancelled do
 		if not model.Parent then
 			sync_day()
 			daily_kills += 1
 			consecutive_defeats += 1
-			task.wait(1.0)
+			BossLoot.Sweep(last_pos, 55, 10, 1.2, nil, "Windy Bee")
 			return true
 		end
 		if not cached_root or not cached_root.Parent then
@@ -190,6 +192,7 @@ Manager.Add("windy", function()
 			cached_root = if r and r:IsA("BasePart") then r else nil
 		end
 		const center = if cached_root then cached_root.Position else pos
+		last_pos = center
 		angle += 0.9
 		const target = Vector3.new(center.X + math.cos(angle) * 16, center.Y, center.Z + math.sin(angle) * 16)
 		WalkTo(State.Humanoid, State.Root, target, 4)

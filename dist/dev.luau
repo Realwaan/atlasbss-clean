@@ -33,7 +33,7 @@ end
 _G.dev = true
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.13.5"
+return "Atlas Clean v1.13.6"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -1458,6 +1458,185 @@ return {
 	TryBuyDapperBeequips = TryBuyDapperBeequips,
 	TryDeleteBeequips = TryDeleteBeequips,
 	SyncInspectorOverlays = SyncInspectorOverlays,
+}
+end
+
+__ATLAS_MODS["@s/features/boss_loot"] = function()
+local State = __ATLAS_REQUIRE("@s/state")
+local Context = State.Context
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
+local Services = __ATLAS_REQUIRE("@s/services")
+local Tween = __ATLAS_REQUIRE("@s/movement/tween")
+local TweenTo = Tween.TweenTo
+local HoldAt = Tween.HoldAt
+local WalkTo = __ATLAS_REQUIRE("@s/movement/walk").WalkTo
+
+
+
+
+
+
+
+
+
+
+local MAX_TOKEN_ATTEMPTS = 2
+local CONFIRM_TIMEOUT = 0.32
+local QUIET_EXIT_SEC = 2.0
+local DEFAULT_MAX_DY = 12
+
+local function in_bounds(pos, center, radius_sq, bounds)
+	if bounds then
+		if
+			pos.X < bounds.MinX
+			or pos.X > bounds.MaxX
+			or pos.Z < bounds.MinZ
+			or pos.Z > bounds.MaxZ
+			or pos.Y < bounds.MinY
+			or pos.Y > bounds.MaxY
+		then
+			return false
+		end
+	elseif math.abs(pos.Y - center.Y) > DEFAULT_MAX_DY then
+		return false
+	end
+
+	local dx = pos.X - center.X
+	local dz = pos.Z - center.Z
+	return (dx * dx + dz * dz) <= radius_sq
+end
+
+local function resolve_stand_y(tok_y, center_y, bounds)
+	local floor_y = if bounds then bounds.MinY + 2 else (center_y - 3)
+	if math.abs(tok_y - center_y) <= 10 then
+		return math.min(math.max(tok_y, floor_y + 2.5), tok_y + 2.5)
+	end
+	return center_y
+end
+
+local function wait_for_pickup(is_done, timeout_sec)
+	local rs = Services.RunService
+	local hb = if rs then rs.Heartbeat else nil
+	local deadline = os.clock() + timeout_sec
+	while os.clock() < deadline and not is_done() do
+		if hb then
+			hb:Wait()
+		else
+			task.wait(0.05)
+		end
+	end
+end
+
+local function Sweep(
+	center,
+	radius,
+	max_sec,
+	settle_sec,
+	bounds,
+	label
+)
+	local collectibles = if workspace then workspace:FindFirstChild("Collectibles") else nil
+	if not collectibles or not State.Root or not State.Humanoid then
+		return 0
+	end
+
+	if label and State.Console then
+		State.Console.Status(true, `Collecting {label} Loot`)
+	end
+
+	-- Allow server LootCondensed / Line / FieldScatter waves to spawn before sweeping
+	local settle_end = os.clock() + (settle_sec or 1.2)
+	while os.clock() < settle_end and State.Active and not Context.Cancelled do
+		task.wait(0.1)
+	end
+
+	local radius_sq = radius * radius
+	local deadline = os.clock() + math.max(max_sec, 1)
+	local attempts = {}
+	local collected = 0
+	local empty_since = nil
+
+	while os.clock() < deadline and State.Active and not Context.Cancelled do
+		local root = State.Root
+		local humanoid = State.Humanoid
+		if not root or not humanoid or humanoid.Health <= 0 then
+			break
+		end
+
+		local rpos = root.Position
+		local rx, rz = rpos.X, rpos.Z
+		local best_tok = nil
+		local best_pos = nil
+		local best_dist_sq = math.huge
+
+		for _, tok in collectibles:GetChildren() do
+			if tok:IsA("BasePart") and tok.Transparency < 0.9 then
+				if (attempts[tok] or 0) >= MAX_TOKEN_ATTEMPTS then
+					continue
+				end
+				local pos = tok.Position
+				if not in_bounds(pos, center, radius_sq, bounds) then
+					continue
+				end
+				local dx = pos.X - rx
+				local dz = pos.Z - rz
+				local d_sq = dx * dx + dz * dz
+				if d_sq < best_dist_sq then
+					best_dist_sq = d_sq
+					best_tok = tok
+					best_pos = pos
+				end
+			end
+		end
+
+		if not best_tok or not best_pos then
+			local now = os.clock()
+			if not empty_since then
+				empty_since = now
+			elseif (now - empty_since) >= QUIET_EXIT_SEC then
+				break
+			end
+			task.wait(0.15)
+			continue
+		end
+
+		empty_since = nil
+		local target_tok = best_tok
+		local target_pos = best_pos
+		attempts[target_tok] = (attempts[target_tok] or 0) + 1
+
+		local target_y = resolve_stand_y(target_pos.Y, center.Y, bounds)
+		local goal = Vector3.new(target_pos.X, target_y, target_pos.Z)
+		local tok_done = function()
+			return not State.Active
+				or Context.Cancelled == true
+				or target_tok.Parent == nil
+				or target_tok.Transparency >= 0.9
+		end
+
+		if StateConfig["tween_enabled"] == true then
+			if TweenTo(goal, StateConfig["tween_speed"], false, false, tok_done) then
+				HoldAt(goal, CONFIRM_TIMEOUT, tok_done, false, target_pos)
+			end
+		else
+			WalkTo(humanoid, root, goal, 2.5, false, nil, nil, false, true)
+			if not tok_done() then
+				wait_for_pickup(tok_done, CONFIRM_TIMEOUT)
+			end
+		end
+
+		if target_tok.Parent == nil or target_tok.Transparency >= 0.9 then
+			collected += 1
+		end
+	end
+
+	return collected
+end
+
+return {
+	Sweep = Sweep,
+	ResolveStandY = resolve_stand_y,
+	InBounds = in_bounds,
 }
 end
 
@@ -22513,6 +22692,7 @@ local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 local Field = __ATLAS_REQUIRE("@s/movement/field")
 local Move = __ATLAS_REQUIRE("@s/movement").Move
 local WalkTo = __ATLAS_REQUIRE("@s/movement/walk").WalkTo
+local BossLoot = __ATLAS_REQUIRE("@s/features/boss_loot")
 
 local VICIOUS_FIELDS = {
 	"Pepper Patch",
@@ -22624,13 +22804,15 @@ Manager.Add("vicious", function()
 
 	local deadline = os.clock() + 90
 	local angle = 0
+	local last_pos = if zone and zone:IsA("BasePart") then zone.Position + UP_3 else State.Root.Position
 	while os.clock() < deadline and State.Active and not Context.Cancelled do
 		if not Items.Vicious or not info.Instance or not info.Instance.Parent then
 			last_kill_utc_day = get_utc_day()
-			task.wait(1.0)
+			BossLoot.Sweep(last_pos, 55, 10, 1.2, nil, if info.Gifted then "Gifted Vicious Bee" else "Vicious Bee")
 			return true
 		end
 		local center = if info.Root and info.Root.Parent then info.Root.Position else State.Root.Position
+		last_pos = center
 		angle += 1.0
 		local target = Vector3.new(center.X + math.cos(angle) * 18, center.Y, center.Z + math.sin(angle) * 18)
 		WalkTo(State.Humanoid, State.Root, target, 4)
@@ -22659,7 +22841,9 @@ local Player = Services.LocalPlayer
 local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 local Field = __ATLAS_REQUIRE("@s/movement/field")
 local Move = __ATLAS_REQUIRE("@s/movement").Move
+local TweenTo = __ATLAS_REQUIRE("@s/movement/tween").TweenTo
 local WalkTo = __ATLAS_REQUIRE("@s/movement/walk").WalkTo
+local BossLoot = __ATLAS_REQUIRE("@s/features/boss_loot")
 
 
 
@@ -22714,7 +22898,28 @@ local TUNNEL_START = Vector3.new(507, 5, -45)
 local TUNNEL_MID = Vector3.new(470, 5, -45)
 local TUNNEL_END = Vector3.new(410, 5, -45)
 local TUNNEL_WAYPOINTS = { TUNNEL_MID, TUNNEL_END }
-local KING_BEETLE_ARENA = Vector3.new(187, 4, 140)
+
+-- Verified King Beetle Lair floor from navmesh nodes 199..278 (X=121..238, Z=149..240, Y=2; flat, zero obstacles)
+local KING_BEETLE_ARENA = Vector3.new(180, 4, 194)
+local KING_BEETLE_BOUNDS = {
+	MinX = 124,
+	MaxX = 235,
+	MinZ = 151,
+	MaxZ = 237,
+	MinY = 0,
+	MaxY = 12,
+}
+-- Counter-clockwise diamond inside cave floor: 15-21 studs from every wall, >=23.5 studs from center
+-- (BSS King Beetle AttackRadius=17, TargetingDistance=28, AimingPeriod=2.4s, LungePower=60)
+local KING_BEETLE_DIAMOND = {
+	Vector3.new(180, 4, 164), -- North
+	Vector3.new(142, 4, 194), -- West
+	Vector3.new(180, 4, 224), -- South
+	Vector3.new(218, 4, 194), -- East
+}
+local KING_BEETLE_AVOID_SQ = 18 * 18
+local KING_BEETLE_REV_HYSTERESIS_SQ = 64
+local KING_BEETLE_REV_COOLDOWN = 1.0
 local UP_3 = Vector3.new(0, 3, 0)
 local BUFF_WL_KEYS = {
 	stingers = "stingers_wl",
@@ -22726,6 +22931,10 @@ local last_starsaw = 0
 local last_oil = 0
 local mondo_was_alive = false
 local mondo_loot_until = 0
+local snowbear_was_alive = false
+local snowbear_last_pos = nil
+local roboparty_was_alive = false
+local roboparty_last_pos = nil
 
 local function can_use_combat_buff(kind, boss_label)
 	if StateConfig[kind] ~= true then
@@ -22808,14 +23017,122 @@ local function find_field_part(field_name)
 	return nil
 end
 
-local function circle_fight(spawner, center, radius, max_sec, boss_label)
+local function point_to_segment_dist_sq(
+	px,
+	pz,
+	ax,
+	az,
+	bx,
+	bz
+)
+	local abx = bx - ax
+	local abz = bz - az
+	local ab_len_sq = abx * abx + abz * abz
+	if ab_len_sq <= 1e-6 then
+		local dx = px - ax
+		local dz = pz - az
+		return dx * dx + dz * dz
+	end
+	local t = math.clamp(((px - ax) * abx + (pz - az) * abz) / ab_len_sq, 0, 1)
+	local cx = ax + abx * t
+	local cz = az + abz * t
+	local dx = px - cx
+	local dz = pz - cz
+	return dx * dx + dz * dz
+end
+
+local function choose_next_diamond_step(
+	vertices,
+	cur_idx,
+	dir,
+	player_pos,
+	boss_pos,
+	next_rev_ok,
+	now
+)
+	local count = #vertices
+	local cand_fwd = ((cur_idx - 1 + dir) % count) + 1
+	if not boss_pos or now < next_rev_ok then
+		return cand_fwd, dir, next_rev_ok
+	end
+
+	local cand_rev = ((cur_idx - 1 - dir) % count) + 1
+	local fv = vertices[cand_fwd]
+	local rv = vertices[cand_rev]
+	local px, pz = player_pos.X, player_pos.Z
+	local bx, bz = boss_pos.X, boss_pos.Z
+	local clr_fwd = point_to_segment_dist_sq(bx, bz, px, pz, fv.X, fv.Z)
+	local clr_rev = point_to_segment_dist_sq(bx, bz, px, pz, rv.X, rv.Z)
+
+	if clr_fwd < KING_BEETLE_AVOID_SQ and clr_rev > clr_fwd + KING_BEETLE_REV_HYSTERESIS_SQ then
+		return cand_rev, -dir, now + KING_BEETLE_REV_COOLDOWN
+	end
+	return cand_fwd, dir, next_rev_ok
+end
+
+local function find_live_boss(item_key, name_substr)
+	local tracked = (Items)[item_key]
+	if tracked and tracked.Parent then
+		local root = tracked:FindFirstChild("HumanoidRootPart") or tracked:FindFirstChildWhichIsA("BasePart")
+		if root and root:IsA("BasePart") then
+			return tracked, root.Position
+		end
+		return tracked, nil
+	end
+	local monsters = if workspace then workspace:FindFirstChild("Monsters") else nil
+	if monsters then
+		for _, m in monsters:GetChildren() do
+			if string.find(m.Name, name_substr, 1, true) then
+				local target = m:FindFirstChild("Target")
+				if target and target:IsA("ObjectValue") and target.Value ~= nil and target.Value ~= Player then
+					continue
+				end
+				local root = m:FindFirstChild("HumanoidRootPart") or m:FindFirstChildWhichIsA("BasePart")
+				if root and root:IsA("BasePart") then
+					return m, root.Position
+				end
+				return m, nil
+			end
+		end
+	end
+	return nil, nil
+end
+
+local function circle_fight(
+	spawner,
+	center,
+	radius,
+	max_sec,
+	boss_label,
+	item_key
+)
 	local cx, cy, cz = center.X, center.Y, center.Z
 	local deadline = os.clock() + max_sec
 	local angle = 0
+	local saw_boss = false
+	local missing_since = nil
+	local last_boss_pos = nil
+
 	while os.clock() < deadline and State.Active and not Context.Cancelled do
 		if not Remotes.IsMobReady(spawner) then
-			task.wait(0.8)
-			return true
+			return true, last_boss_pos
+		end
+		if boss_label and item_key then
+			local live, pos = find_live_boss(item_key, boss_label)
+			if live then
+				saw_boss = true
+				missing_since = nil
+				if pos then
+					last_boss_pos = pos
+				end
+			elseif saw_boss then
+				local now = os.clock()
+				if not missing_since then
+					missing_since = now
+				elseif (now - missing_since) >= 0.5 then
+					return true, last_boss_pos
+				end
+			end
 		end
 		if boss_label then
 			maybe_use_combat_buffs(boss_label)
@@ -22825,7 +23142,100 @@ local function circle_fight(spawner, center, radius, max_sec, boss_label)
 		WalkTo(State.Humanoid, State.Root, target, 4)
 		task.wait(0.25)
 	end
-	return not Remotes.IsMobReady(spawner)
+	return not Remotes.IsMobReady(spawner), last_boss_pos
+end
+
+local function diamond_fight(
+	spawner,
+	vertices,
+	max_sec,
+	boss_label,
+	item_key
+)
+	local count = #vertices
+	local deadline = os.clock() + max_sec
+	local cur_idx = 1
+	local dir = 1
+	local next_rev_ok = 0
+	local saw_boss = false
+	local missing_since = nil
+	local last_boss_pos = nil
+
+	-- Start at the vertex closest to where the player entered, avoiding immediate wall or boss walk-through
+	if State.Root then
+		local rpos = State.Root.Position
+		local best_d_sq = math.huge
+		for i, v in vertices do
+			local dx, dz = v.X - rpos.X, v.Z - rpos.Z
+			local d_sq = dx * dx + dz * dz
+			if d_sq < best_d_sq then
+				best_d_sq = d_sq
+				cur_idx = i
+			end
+		end
+	end
+
+	while os.clock() < deadline and State.Active and not Context.Cancelled do
+		if not Remotes.IsMobReady(spawner) then
+			return true, last_boss_pos
+		end
+
+		local live, boss_pos = find_live_boss(item_key, boss_label)
+		if live then
+			saw_boss = true
+			missing_since = nil
+			if boss_pos then
+				last_boss_pos = boss_pos
+			end
+		elseif saw_boss then
+			local now = os.clock()
+			if not missing_since then
+				missing_since = now
+			elseif (now - missing_since) >= 0.5 then
+				return true, last_boss_pos
+			end
+		end
+
+		maybe_use_combat_buffs(boss_label)
+
+		local root = State.Root
+		local humanoid = State.Humanoid
+		if not root or not humanoid or humanoid.Health <= 0 then
+			break
+		end
+
+		local now = os.clock()
+		local next_idx
+		next_idx, dir, next_rev_ok = choose_next_diamond_step(
+			vertices,
+			cur_idx,
+			dir,
+			root.Position,
+			boss_pos or last_boss_pos,
+			next_rev_ok,
+			now
+		)
+		local target = vertices[next_idx]
+		local after_idx = ((next_idx - 1 + dir) % count) + 1
+		local after_target = vertices[after_idx]
+		cur_idx = next_idx
+
+		local ok
+		if StateConfig["tween_enabled"] == true then
+			local stop_fn = function()
+				return Context.Cancelled == true or not State.Active or not Remotes.IsMobReady(spawner)
+			end
+			ok = TweenTo(target, StateConfig["tween_speed"], false, false, stop_fn)
+		else
+			ok = WalkTo(humanoid, root, target, 4, false, after_target)
+		end
+
+		if not ok then
+			task.wait(0.05)
+		end
+	end
+
+	return not Remotes.IsMobReady(spawner), last_boss_pos
 end
 
 local function run_tunnel_bear()
@@ -22842,10 +23252,31 @@ local function run_tunnel_bear()
 
 	local deadline = os.clock() + 35
 	local wp_idx = 1
+	local saw_boss = false
+	local missing_since = nil
+	local last_boss_pos = nil
+	local killed = false
+
 	while os.clock() < deadline and State.Active and not Context.Cancelled do
 		if not Remotes.IsMobReady("TunnelBear") then
-			task.wait(1.2)
-			return true
+			killed = true
+			break
+		end
+		local live, boss_pos = find_live_boss("TunnelBear", "Tunnel Bear")
+		if live then
+			saw_boss = true
+			missing_since = nil
+			if boss_pos then
+				last_boss_pos = boss_pos
+			end
+		elseif saw_boss then
+			local now = os.clock()
+			if not missing_since then
+				missing_since = now
+			elseif (now - missing_since) >= 0.5 then
+				killed = true
+				break
+			end
 		end
 		maybe_use_combat_buffs("Tunnel Bear")
 		WalkTo(State.Humanoid, State.Root, TUNNEL_WAYPOINTS[wp_idx], 4)
@@ -22853,6 +23284,11 @@ local function run_tunnel_bear()
 			wp_idx += 1
 		end
 		task.wait(0.6)
+	end
+
+	if killed then
+		local fallback_pos = if State.Root then State.Root.Position else TUNNEL_END
+		BossLoot.Sweep(last_boss_pos or fallback_pos, 85, 12, 1.4, nil, "Tunnel Bear")
 	end
 	return true
 end
@@ -22865,10 +23301,14 @@ local function run_king_beetle()
 		State.Console.Status(true, "Fighting King Beetle")
 	end
 	ensure_baby_love()
-	if not Move(KING_BEETLE_ARENA, "King Beetle") then
+	if not Move(KING_BEETLE_DIAMOND[1], "King Beetle") then
 		return false
 	end
-	return circle_fight("King Beetle Cave", KING_BEETLE_ARENA, 16, 45, "King Beetle")
+	local killed, last_boss_pos = diamond_fight("King Beetle Cave", KING_BEETLE_DIAMOND, 60, "King Beetle", "KingBeetle")
+	if killed then
+		BossLoot.Sweep(last_boss_pos or KING_BEETLE_ARENA, 55, 12, 1.2, KING_BEETLE_BOUNDS, "King Beetle")
+	end
+	return killed
 end
 
 local function run_coconut_crab()
@@ -22886,7 +23326,11 @@ local function run_coconut_crab()
 	if not Move(zone.Position + Vector3.new(0, 3, 18), "Coconut Crab") then
 		return false
 	end
-	return circle_fight("CoconutCrab", zone.Position + Vector3.new(0, 3, 12), 14, 180, "Coconut Crab")
+	local killed = circle_fight("CoconutCrab", zone.Position + Vector3.new(0, 3, 12), 14, 180, "Coconut Crab", "CocoCrab")
+	if killed then
+		BossLoot.Sweep(zone.Position + UP_3, 65, 14, 1.8, nil, "Coconut Crab")
+	end
+	return killed
 end
 
 local function run_mondo_chick()
@@ -22915,12 +23359,20 @@ local function run_mondo_chick()
 			end
 		end
 	end
+	local zone = find_field_part("Mountain Top Field")
 	if mondo_alive then
 		mondo_was_alive = true
 	elseif mondo_was_alive then
 		mondo_was_alive = false
 		if StateConfig["mondo_loot"] == true then
 			mondo_loot_until = os.clock() + 14
+			if zone then
+				if State.FieldName ~= "Mountain Top Field" then
+					Field.Set("Mountain Top Field", true, true)
+				end
+				BossLoot.Sweep(zone.Position + UP_3, 65, 14, 1.8, nil, "Mondo Chick")
+				return "farm"
+			end
 		end
 	end
 
@@ -22931,14 +23383,13 @@ local function run_mondo_chick()
 		if State.Console then
 			State.Console.Status(true, "Collecting Mondo Chick Loot")
 		end
-		return true
+		return "farm"
 	end
 
 	if not mondo_alive and not (prep and now_t.min == 59) then
 		return false
 	end
 
-	local zone = find_field_part("Mountain Top Field")
 	if not zone then
 		return false
 	end
@@ -22949,10 +23400,13 @@ local function run_mondo_chick()
 	if not Move(zone.Position + Vector3.new(0, 3, 0), "Mountain Top Field") then
 		return false
 	end
+	if State.FieldName ~= "Mountain Top Field" then
+		Field.Set("Mountain Top Field", true, true)
+	end
 
 	maybe_use_combat_buffs("Mondo Chick")
-	task.wait(1)
-	return true
+	task.wait(0.25)
+	return "farm"
 end
 
 local function run_snowbear()
@@ -22973,6 +23427,11 @@ local function run_snowbear()
 		end
 	end
 	if not active_bear then
+		if snowbear_was_alive then
+			snowbear_was_alive = false
+			BossLoot.Sweep(snowbear_last_pos or (zone.Position + UP_3), 55, 10, 1.2, nil, "Snowbear")
+			snowbear_last_pos = nil
+		end
 		local toys = if workspace then workspace:FindFirstChild("Toys") else nil
 		local toy = if toys then toys:FindFirstChild("Snowbear") else nil
 		local platform = if toy then toy:FindFirstChild("Platform") else nil
@@ -22990,6 +23449,7 @@ local function run_snowbear()
 		return false
 	end
 
+	snowbear_was_alive = true
 	if State.Console then
 		State.Console.Status(true, "Fighting Snowbear")
 	end
@@ -22999,6 +23459,7 @@ local function run_snowbear()
 	maybe_use_combat_buffs("Snowbear")
 	local root = active_bear:FindFirstChild("HumanoidRootPart") or active_bear:FindFirstChildWhichIsA("BasePart")
 	local center = if root and root:IsA("BasePart") then root.Position else zone.Position
+	snowbear_last_pos = center
 	WalkTo(State.Humanoid, State.Root, center + Vector3.new(16, 0, 0), 4)
 	task.wait(0.35)
 	return true
@@ -23052,6 +23513,8 @@ local function run_robo_party()
 					elseif type(ent) == "table" and ent.Position then ent.Position
 					else nil
 				if pos then
+					roboparty_was_alive = true
+					roboparty_last_pos = pos
 					if State.Console then
 						State.Console.Status(true, `Robo Party: {spec.Name}`)
 					end
@@ -23062,6 +23525,12 @@ local function run_robo_party()
 				end
 			end
 		end
+	end
+	if roboparty_was_alive then
+		roboparty_was_alive = false
+		BossLoot.Sweep(roboparty_last_pos or (if State.Root then State.Root.Position else Vector3.zero), 45, 6, 0.9, nil, "Robo Party")
+		roboparty_last_pos = nil
+		return true
 	end
 	return false
 end
@@ -23089,7 +23558,10 @@ local function run_bug_run()
 			continue
 		end
 
-		circle_fight(bug.Spawner, zone.Position + UP_3, 12, 18, nil)
+		local killed = circle_fight(bug.Spawner, zone.Position + UP_3, 12, 18, nil)
+		if killed then
+			BossLoot.Sweep(zone.Position + UP_3, 40, 6, 0.8, nil, bug.Label)
+		end
 		return true
 	end
 	return false
@@ -23101,8 +23573,9 @@ Manager.Add("combat", function()
 		return true
 	end
 
-	if run_mondo_chick() then
-		return true
+	local mondo_res = run_mondo_chick()
+	if mondo_res then
+		return mondo_res
 	end
 	if run_snowbear() then
 		return true
@@ -23146,6 +23619,12 @@ return {
 	BugRunList = BUG_RUN_LIST,
 	AnyCombatEnabled = any_combat_enabled,
 	CanUseCombatBuff = can_use_combat_buff,
+	KingBeetleArena = KING_BEETLE_ARENA,
+	KingBeetleBounds = KING_BEETLE_BOUNDS,
+	KingBeetleDiamond = KING_BEETLE_DIAMOND,
+	PointToSegmentDistSq = point_to_segment_dist_sq,
+	ChooseNextDiamondStep = choose_next_diamond_step,
+	RunKingBeetle = run_king_beetle,
 }
 end
 
@@ -23160,6 +23639,7 @@ local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 local Field = __ATLAS_REQUIRE("@s/movement/field")
 local Move = __ATLAS_REQUIRE("@s/movement").Move
 local WalkTo = __ATLAS_REQUIRE("@s/movement/walk").WalkTo
+local BossLoot = __ATLAS_REQUIRE("@s/features/boss_loot")
 
 local UP_3 = Vector3.new(0, 3, 0)
 local daily_kills = 0
@@ -23329,12 +23809,13 @@ Manager.Add("windy", function()
 	local deadline = os.clock() + 60
 	local angle = 0
 	local cached_root = nil
+	local last_pos = pos
 	while os.clock() < deadline and State.Active and not Context.Cancelled do
 		if not model.Parent then
 			sync_day()
 			daily_kills += 1
 			consecutive_defeats += 1
-			task.wait(1.0)
+			BossLoot.Sweep(last_pos, 55, 10, 1.2, nil, "Windy Bee")
 			return true
 		end
 		if not cached_root or not cached_root.Parent then
@@ -23342,6 +23823,7 @@ Manager.Add("windy", function()
 			cached_root = if r and r:IsA("BasePart") then r else nil
 		end
 		local center = if cached_root then cached_root.Position else pos
+		last_pos = center
 		angle += 0.9
 		local target = Vector3.new(center.X + math.cos(angle) * 16, center.Y, center.Z + math.sin(angle) * 16)
 		WalkTo(State.Humanoid, State.Root, target, 4)
@@ -29440,6 +29922,14 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.13.6 (Atlas Clean — Boss Loot Collection & King Beetle Diamond Pattern)",
+		Changes = {
+			"Added shared BossLoot.Sweep (features/boss_loot.luau): waits for BSS server loot waves (Condensed/Line/FieldScatter), matches 3D <5-stud pickup height, uses TweenTo+HoldAt or precise WalkTo+confirm dwell, skips unreachable tokens after 2 attempts so one stuck token never blocks the pile, and enforces cave bounds",
+			"Wired BossLoot.Sweep across every boss & bug: King Beetle (cave-bounded X=124..235 Z=151..237 so Blue Flower/Clover tokens are never chased through walls), Tunnel Bear (85-stud Line sweep), Coconut Crab (65-stud FieldScatter), Mondo Chick (active sweep + returning 'farm' so SetField/Quests never drag player off Mountain Top), Vicious Bee, Windy Bee, Snowbear, Robo Party, and Bug Run",
+			"Fixed King Beetle arena coordinates from wall-clipped (187, 4, 140) to verified cave center (180, 4, 194) from navmesh nodes 199..278 (X=121..238, Z=149..240, Y=2) and replaced random/wall-bouncing circle path with deterministic 4-vertex counter-clockwise diamond pattern (15-21 studs wall clearance, >=23.5 studs center clearance vs AttackRadius=17, momentum turning via next_target, boss-clearance reversal with 1s hysteresis)",
+		},
+	},
 	{
 		Version = "v1.13.5 (Atlas Clean — Accurate Petal & Bloom Collection)",
 		Changes = {

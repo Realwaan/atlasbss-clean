@@ -1,5 +1,13 @@
 return {
 	{
+		Version = "v1.13.6 (Atlas Clean — Boss Loot Collection & King Beetle Diamond Pattern)",
+		Changes = {
+			"Added shared BossLoot.Sweep (features/boss_loot.luau): waits for BSS server loot waves (Condensed/Line/FieldScatter), matches 3D <5-stud pickup height, uses TweenTo+HoldAt or precise WalkTo+confirm dwell, skips unreachable tokens after 2 attempts so one stuck token never blocks the pile, and enforces cave bounds",
+			"Wired BossLoot.Sweep across every boss & bug: King Beetle (cave-bounded X=124..235 Z=151..237 so Blue Flower/Clover tokens are never chased through walls), Tunnel Bear (85-stud Line sweep), Coconut Crab (65-stud FieldScatter), Mondo Chick (active sweep + returning 'farm' so SetField/Quests never drag player off Mountain Top), Vicious Bee, Windy Bee, Snowbear, Robo Party, and Bug Run",
+			"Fixed King Beetle arena coordinates from wall-clipped (187, 4, 140) to verified cave center (180, 4, 194) from navmesh nodes 199..278 (X=121..238, Z=149..240, Y=2) and replaced random/wall-bouncing circle path with deterministic 4-vertex counter-clockwise diamond pattern (15-21 studs wall clearance, >=23.5 studs center clearance vs AttackRadius=17, momentum turning via next_target, boss-clearance reversal with 1s hysteresis)",
+		},
+	},
+	{
 		Version = "v1.13.5 (Atlas Clean — Accurate Petal & Bloom Collection)",
 		Changes = {
 			"Fixed critical Blooms schema bug in listeners/functions/blooms.luau: BSS PoppablePlant_Spawn sends `data.Pos` (not `data.Position`), plus hooked `PoppablePlant_InitPlants` and seeded existing `workspace.Happenings.PoppablePlants` models",

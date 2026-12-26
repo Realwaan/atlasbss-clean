@@ -8,6 +8,7 @@ const Items = require("@s/listeners/state").Items
 const Field = require("@s/movement/field")
 const Move = require("@s/movement").Move
 const WalkTo = require("@s/movement/walk").WalkTo
+const BossLoot = require("@s/features/boss_loot")
 
 const VICIOUS_FIELDS = {
 	"Pepper Patch",
@@ -119,13 +120,15 @@ Manager.Add("vicious", function()
 
 	const deadline = os.clock() + 90
 	local angle = 0
+	local last_pos = if zone and zone:IsA("BasePart") then zone.Position + UP_3 else State.Root.Position
 	while os.clock() < deadline and State.Active and not Context.Cancelled do
 		if not Items.Vicious or not info.Instance or not info.Instance.Parent then
 			last_kill_utc_day = get_utc_day()
-			task.wait(1.0)
+			BossLoot.Sweep(last_pos, 55, 10, 1.2, nil, if info.Gifted then "Gifted Vicious Bee" else "Vicious Bee")
 			return true
 		end
 		const center = if info.Root and info.Root.Parent then info.Root.Position else State.Root.Position
+		last_pos = center
 		angle += 1.0
 		const target = Vector3.new(center.X + math.cos(angle) * 18, center.Y, center.Z + math.sin(angle) * 18)
 		WalkTo(State.Humanoid, State.Root, target, 4)

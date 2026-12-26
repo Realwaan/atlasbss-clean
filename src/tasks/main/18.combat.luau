@@ -9,7 +9,9 @@ const Player = Services.LocalPlayer
 const Items = require("@s/listeners/state").Items
 const Field = require("@s/movement/field")
 const Move = require("@s/movement").Move
+const TweenTo = require("@s/movement/tween").TweenTo
 const WalkTo = require("@s/movement/walk").WalkTo
+const BossLoot = require("@s/features/boss_loot")
 
 type BugEntry = {
 	read ConfigKey: string,
@@ -64,7 +66,28 @@ const TUNNEL_START = Vector3.new(507, 5, -45)
 const TUNNEL_MID = Vector3.new(470, 5, -45)
 const TUNNEL_END = Vector3.new(410, 5, -45)
 const TUNNEL_WAYPOINTS = { TUNNEL_MID, TUNNEL_END }
-const KING_BEETLE_ARENA = Vector3.new(187, 4, 140)
+
+-- Verified King Beetle Lair floor from navmesh nodes 199..278 (X=121..238, Z=149..240, Y=2; flat, zero obstacles)
+const KING_BEETLE_ARENA = Vector3.new(180, 4, 194)
+const KING_BEETLE_BOUNDS: BossLoot.LootBounds = {
+	MinX = 124,
+	MaxX = 235,
+	MinZ = 151,
+	MaxZ = 237,
+	MinY = 0,
+	MaxY = 12,
+}
+-- Counter-clockwise diamond inside cave floor: 15-21 studs from every wall, >=23.5 studs from center
+-- (BSS King Beetle AttackRadius=17, TargetingDistance=28, AimingPeriod=2.4s, LungePower=60)
+const KING_BEETLE_DIAMOND: { Vector3 } = {
+	Vector3.new(180, 4, 164), -- North
+	Vector3.new(142, 4, 194), -- West
+	Vector3.new(180, 4, 224), -- South
+	Vector3.new(218, 4, 194), -- East
+}
+const KING_BEETLE_AVOID_SQ = 18 * 18
+const KING_BEETLE_REV_HYSTERESIS_SQ = 64
+const KING_BEETLE_REV_COOLDOWN = 1.0
 const UP_3 = Vector3.new(0, 3, 0)
 const BUFF_WL_KEYS: { read [string]: string } = {
 	stingers = "stingers_wl",
@@ -76,6 +99,10 @@ local last_starsaw = 0
 local last_oil = 0
 local mondo_was_alive = false
 local mondo_loot_until = 0
+local snowbear_was_alive = false
+local snowbear_last_pos: Vector3? = nil
+local roboparty_was_alive = false
+local roboparty_last_pos: Vector3? = nil
 
 const function can_use_combat_buff(kind: "stingers" | "starsaw", boss_label: string): boolean
 	if StateConfig[kind] ~= true then
@@ -158,14 +185,122 @@ const function find_field_part(field_name: string): BasePart?
 	return nil
 end
 
-const function circle_fight(spawner: string, center: Vector3, radius: number, max_sec: number, boss_label: string?): boolean
+const function point_to_segment_dist_sq(
+	px: number,
+	pz: number,
+	ax: number,
+	az: number,
+	bx: number,
+	bz: number
+): number
+	const abx = bx - ax
+	const abz = bz - az
+	const ab_len_sq = abx * abx + abz * abz
+	if ab_len_sq <= 1e-6 then
+		const dx = px - ax
+		const dz = pz - az
+		return dx * dx + dz * dz
+	end
+	const t = math.clamp(((px - ax) * abx + (pz - az) * abz) / ab_len_sq, 0, 1)
+	const cx = ax + abx * t
+	const cz = az + abz * t
+	const dx = px - cx
+	const dz = pz - cz
+	return dx * dx + dz * dz
+end
+
+const function choose_next_diamond_step(
+	vertices: { Vector3 },
+	cur_idx: number,
+	dir: number,
+	player_pos: Vector3,
+	boss_pos: Vector3?,
+	next_rev_ok: number,
+	now: number
+): (number, number, number)
+	const count = #vertices
+	const cand_fwd = ((cur_idx - 1 + dir) % count) + 1
+	if not boss_pos or now < next_rev_ok then
+		return cand_fwd, dir, next_rev_ok
+	end
+
+	const cand_rev = ((cur_idx - 1 - dir) % count) + 1
+	const fv = vertices[cand_fwd]
+	const rv = vertices[cand_rev]
+	const px, pz = player_pos.X, player_pos.Z
+	const bx, bz = boss_pos.X, boss_pos.Z
+	const clr_fwd = point_to_segment_dist_sq(bx, bz, px, pz, fv.X, fv.Z)
+	const clr_rev = point_to_segment_dist_sq(bx, bz, px, pz, rv.X, rv.Z)
+
+	if clr_fwd < KING_BEETLE_AVOID_SQ and clr_rev > clr_fwd + KING_BEETLE_REV_HYSTERESIS_SQ then
+		return cand_rev, -dir, now + KING_BEETLE_REV_COOLDOWN
+	end
+	return cand_fwd, dir, next_rev_ok
+end
+
+const function find_live_boss(item_key: string, name_substr: string): (Instance?, Vector3?)
+	const tracked = (Items :: any)[item_key]
+	if tracked and tracked.Parent then
+		const root = tracked:FindFirstChild("HumanoidRootPart") or tracked:FindFirstChildWhichIsA("BasePart")
+		if root and root:IsA("BasePart") then
+			return tracked, root.Position
+		end
+		return tracked, nil
+	end
+	const monsters = if workspace then workspace:FindFirstChild("Monsters") else nil
+	if monsters then
+		for _, m in monsters:GetChildren() do
+			if string.find(m.Name, name_substr, 1, true) then
+				const target = m:FindFirstChild("Target")
+				if target and target:IsA("ObjectValue") and target.Value ~= nil and target.Value ~= Player then
+					continue
+				end
+				const root = m:FindFirstChild("HumanoidRootPart") or m:FindFirstChildWhichIsA("BasePart")
+				if root and root:IsA("BasePart") then
+					return m, root.Position
+				end
+				return m, nil
+			end
+		end
+	end
+	return nil, nil
+end
+
+const function circle_fight(
+	spawner: string,
+	center: Vector3,
+	radius: number,
+	max_sec: number,
+	boss_label: string?,
+	item_key: string?
+): (boolean, Vector3?)
 	const cx, cy, cz = center.X, center.Y, center.Z
 	const deadline = os.clock() + max_sec
 	local angle = 0
+	local saw_boss = false
+	local missing_since: number? = nil
+	local last_boss_pos: Vector3? = nil
+
 	while os.clock() < deadline and State.Active and not Context.Cancelled do
 		if not Remotes.IsMobReady(spawner) then
-			task.wait(0.8)
-			return true
+			return true, last_boss_pos
+		end
+		if boss_label and item_key then
+			const live, pos = find_live_boss(item_key, boss_label)
+			if live then
+				saw_boss = true
+				missing_since = nil
+				if pos then
+					last_boss_pos = pos
+				end
+			elseif saw_boss then
+				const now = os.clock()
+				if not missing_since then
+					missing_since = now
+				elseif (now - missing_since) >= 0.5 then
+					return true, last_boss_pos
+				end
+			end
 		end
 		if boss_label then
 			maybe_use_combat_buffs(boss_label)
@@ -175,7 +310,100 @@ const function circle_fight(spawner: string, center: Vector3, radius: number, ma
 		WalkTo(State.Humanoid, State.Root, target, 4)
 		task.wait(0.25)
 	end
-	return not Remotes.IsMobReady(spawner)
+	return not Remotes.IsMobReady(spawner), last_boss_pos
+end
+
+const function diamond_fight(
+	spawner: string,
+	vertices: { Vector3 },
+	max_sec: number,
+	boss_label: string,
+	item_key: string
+): (boolean, Vector3?)
+	const count = #vertices
+	const deadline = os.clock() + max_sec
+	local cur_idx = 1
+	local dir = 1
+	local next_rev_ok = 0
+	local saw_boss = false
+	local missing_since: number? = nil
+	local last_boss_pos: Vector3? = nil
+
+	-- Start at the vertex closest to where the player entered, avoiding immediate wall or boss walk-through
+	if State.Root then
+		const rpos = State.Root.Position
+		local best_d_sq = math.huge
+		for i, v in vertices do
+			const dx, dz = v.X - rpos.X, v.Z - rpos.Z
+			const d_sq = dx * dx + dz * dz
+			if d_sq < best_d_sq then
+				best_d_sq = d_sq
+				cur_idx = i
+			end
+		end
+	end
+
+	while os.clock() < deadline and State.Active and not Context.Cancelled do
+		if not Remotes.IsMobReady(spawner) then
+			return true, last_boss_pos
+		end
+
+		const live, boss_pos = find_live_boss(item_key, boss_label)
+		if live then
+			saw_boss = true
+			missing_since = nil
+			if boss_pos then
+				last_boss_pos = boss_pos
+			end
+		elseif saw_boss then
+			const now = os.clock()
+			if not missing_since then
+				missing_since = now
+			elseif (now - missing_since) >= 0.5 then
+				return true, last_boss_pos
+			end
+		end
+
+		maybe_use_combat_buffs(boss_label)
+
+		const root = State.Root
+		const humanoid = State.Humanoid
+		if not root or not humanoid or humanoid.Health <= 0 then
+			break
+		end
+
+		const now = os.clock()
+		local next_idx
+		next_idx, dir, next_rev_ok = choose_next_diamond_step(
+			vertices,
+			cur_idx,
+			dir,
+			root.Position,
+			boss_pos or last_boss_pos,
+			next_rev_ok,
+			now
+		)
+		const target = vertices[next_idx]
+		const after_idx = ((next_idx - 1 + dir) % count) + 1
+		const after_target = vertices[after_idx]
+		cur_idx = next_idx
+
+		local ok: boolean
+		if StateConfig["tween_enabled"] == true then
+			const stop_fn = function(): boolean
+				return Context.Cancelled == true or not State.Active or not Remotes.IsMobReady(spawner)
+			end
+			ok = TweenTo(target, StateConfig["tween_speed"], false, false, stop_fn)
+		else
+			ok = WalkTo(humanoid, root, target, 4, false, after_target)
+		end
+
+		if not ok then
+			task.wait(0.05)
+		end
+	end
+
+	return not Remotes.IsMobReady(spawner), last_boss_pos
 end
 
 const function run_tunnel_bear(): boolean
@@ -192,10 +420,31 @@ const function run_tunnel_bear(): boolean
 
 	const deadline = os.clock() + 35
 	local wp_idx = 1
+	local saw_boss = false
+	local missing_since: number? = nil
+	local last_boss_pos: Vector3? = nil
+	local killed = false
+
 	while os.clock() < deadline and State.Active and not Context.Cancelled do
 		if not Remotes.IsMobReady("TunnelBear") then
-			task.wait(1.2)
-			return true
+			killed = true
+			break
+		end
+		const live, boss_pos = find_live_boss("TunnelBear", "Tunnel Bear")
+		if live then
+			saw_boss = true
+			missing_since = nil
+			if boss_pos then
+				last_boss_pos = boss_pos
+			end
+		elseif saw_boss then
+			const now = os.clock()
+			if not missing_since then
+				missing_since = now
+			elseif (now - missing_since) >= 0.5 then
+				killed = true
+				break
+			end
 		end
 		maybe_use_combat_buffs("Tunnel Bear")
 		WalkTo(State.Humanoid, State.Root, TUNNEL_WAYPOINTS[wp_idx], 4)
@@ -203,6 +452,11 @@ const function run_tunnel_bear(): boolean
 			wp_idx += 1
 		end
 		task.wait(0.6)
+	end
+
+	if killed then
+		const fallback_pos = if State.Root then State.Root.Position else TUNNEL_END
+		BossLoot.Sweep(last_boss_pos or fallback_pos, 85, 12, 1.4, nil, "Tunnel Bear")
 	end
 	return true
 end
@@ -215,10 +469,14 @@ const function run_king_beetle(): boolean
 		State.Console.Status(true, "Fighting King Beetle")
 	end
 	ensure_baby_love()
-	if not Move(KING_BEETLE_ARENA, "King Beetle") then
+	if not Move(KING_BEETLE_DIAMOND[1], "King Beetle") then
 		return false
 	end
-	return circle_fight("King Beetle Cave", KING_BEETLE_ARENA, 16, 45, "King Beetle")
+	const killed, last_boss_pos = diamond_fight("King Beetle Cave", KING_BEETLE_DIAMOND, 60, "King Beetle", "KingBeetle")
+	if killed then
+		BossLoot.Sweep(last_boss_pos or KING_BEETLE_ARENA, 55, 12, 1.2, KING_BEETLE_BOUNDS, "King Beetle")
+	end
+	return killed
 end
 
 const function run_coconut_crab(): boolean
@@ -236,10 +494,14 @@ const function run_coconut_crab(): boolean
 	if not Move(zone.Position + Vector3.new(0, 3, 18), "Coconut Crab") then
 		return false
 	end
-	return circle_fight("CoconutCrab", zone.Position + Vector3.new(0, 3, 12), 14, 180, "Coconut Crab")
+	const killed = circle_fight("CoconutCrab", zone.Position + Vector3.new(0, 3, 12), 14, 180, "Coconut Crab", "CocoCrab")
+	if killed then
+		BossLoot.Sweep(zone.Position + UP_3, 65, 14, 1.8, nil, "Coconut Crab")
+	end
+	return killed
 end
 
-const function run_mondo_chick(): boolean
+const function run_mondo_chick(): boolean | string
 	if StateConfig["mondo"] ~= true then
 		return false
 	end
@@ -265,12 +527,20 @@ const function run_mondo_chick(): boolean
 			end
 		end
 	end
+	const zone = find_field_part("Mountain Top Field")
 	if mondo_alive then
 		mondo_was_alive = true
 	elseif mondo_was_alive then
 		mondo_was_alive = false
 		if StateConfig["mondo_loot"] == true then
 			mondo_loot_until = os.clock() + 14
+			if zone then
+				if State.FieldName ~= "Mountain Top Field" then
+					Field.Set("Mountain Top Field", true, true)
+				end
+				BossLoot.Sweep(zone.Position + UP_3, 65, 14, 1.8, nil, "Mondo Chick")
+				return "farm"
+			end
 		end
 	end
 
@@ -281,14 +551,13 @@ const function run_mondo_chick(): boolean
 		if State.Console then
 			State.Console.Status(true, "Collecting Mondo Chick Loot")
 		end
-		return true
+		return "farm"
 	end
 
 	if not mondo_alive and not (prep and now_t.min == 59) then
 		return false
 	end
 
-	const zone = find_field_part("Mountain Top Field")
 	if not zone then
 		return false
 	end
@@ -299,10 +568,13 @@ const function run_mondo_chick(): boolean
 	if not Move(zone.Position + Vector3.new(0, 3, 0), "Mountain Top Field") then
 		return false
 	end
+	if State.FieldName ~= "Mountain Top Field" then
+		Field.Set("Mountain Top Field", true, true)
+	end
 
 	maybe_use_combat_buffs("Mondo Chick")
-	task.wait(1)
-	return true
+	task.wait(0.25)
+	return "farm"
 end
 
 const function run_snowbear(): boolean
@@ -323,6 +595,11 @@ const function run_snowbear(): boolean
 		end
 	end
 	if not active_bear then
+		if snowbear_was_alive then
+			snowbear_was_alive = false
+			BossLoot.Sweep(snowbear_last_pos or (zone.Position + UP_3), 55, 10, 1.2, nil, "Snowbear")
+			snowbear_last_pos = nil
+		end
 		const toys = if workspace then workspace:FindFirstChild("Toys") else nil
 		const toy = if toys then toys:FindFirstChild("Snowbear") else nil
 		const platform = if toy then toy:FindFirstChild("Platform") else nil
@@ -340,6 +617,7 @@ const function run_snowbear(): boolean
 		return false
 	end
 
+	snowbear_was_alive = true
 	if State.Console then
 		State.Console.Status(true, "Fighting Snowbear")
 	end
@@ -349,6 +627,7 @@ const function run_snowbear(): boolean
 	maybe_use_combat_buffs("Snowbear")
 	const root = active_bear:FindFirstChild("HumanoidRootPart") or active_bear:FindFirstChildWhichIsA("BasePart")
 	const center = if root and root:IsA("BasePart") then root.Position else zone.Position
+	snowbear_last_pos = center
 	WalkTo(State.Humanoid, State.Root, center + Vector3.new(16, 0, 0), 4)
 	task.wait(0.35)
 	return true
@@ -402,6 +681,8 @@ const function run_robo_party(): boolean
 					elseif type(ent) == "table" and ent.Position then ent.Position
 					else nil
 				if pos then
+					roboparty_was_alive = true
+					roboparty_last_pos = pos
 					if State.Console then
 						State.Console.Status(true, `Robo Party: {spec.Name}`)
 					end
@@ -412,6 +693,12 @@ const function run_robo_party(): boolean
 				end
 			end
 		end
+	end
+	if roboparty_was_alive then
+		roboparty_was_alive = false
+		BossLoot.Sweep(roboparty_last_pos or (if State.Root then State.Root.Position else Vector3.zero), 45, 6, 0.9, nil, "Robo Party")
+		roboparty_last_pos = nil
+		return true
 	end
 	return false
 end
@@ -439,7 +726,10 @@ const function run_bug_run(): boolean
 			continue
 		end
 
-		circle_fight(bug.Spawner, zone.Position + UP_3, 12, 18, nil)
+		const killed = circle_fight(bug.Spawner, zone.Position + UP_3, 12, 18, nil)
+		if killed then
+			BossLoot.Sweep(zone.Position + UP_3, 40, 6, 0.8, nil, bug.Label)
+		end
 		return true
 	end
 	return false
@@ -451,8 +741,9 @@ Manager.Add("combat", function()
 		return true
 	end
 
-	if run_mondo_chick() then
-		return true
+	const mondo_res = run_mondo_chick()
+	if mondo_res then
+		return mondo_res
 	end
 	if run_snowbear() then
 		return true
@@ -496,4 +787,10 @@ return {
 	BugRunList = BUG_RUN_LIST,
 	AnyCombatEnabled = any_combat_enabled,
 	CanUseCombatBuff = can_use_combat_buff,
+	KingBeetleArena = KING_BEETLE_ARENA,
+	KingBeetleBounds = KING_BEETLE_BOUNDS,
+	KingBeetleDiamond = KING_BEETLE_DIAMOND,
+	PointToSegmentDistSq = point_to_segment_dist_sq,
+	ChooseNextDiamondStep = choose_next_diamond_step,
+	RunKingBeetle = run_king_beetle,
 }
