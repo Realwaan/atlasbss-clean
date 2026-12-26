@@ -321,8 +321,25 @@ const CLOUD_BOOSTS = {
 	"Cloud Boost+",
 }
 const TOKEN_CONFIRM_TIMEOUT = 0.18
+const WALK_TOKEN_CONFIRM_TIMEOUT = 0.25
 const TWEEN_TOKEN_ARRIVE_XZ_SQ = 4.0 -- 2.0 studs XZ
 const TWEEN_TOKEN_ARRIVE_3D_SQ = 16.0 -- < 4.0 studs 3D (strictly inside BSS < 5.0 stud sphere)
+const WALK_TOKEN_ARRIVE_XZ_SQ = 6.25 -- 2.5 studs XZ
+const WALK_TOKEN_ARRIVE_3D_SQ = 17.64 -- 4.2 studs 3D (strictly inside BSS < 5.0 stud sphere)
+const WALK_HOLD_RECENTER_XZ_SQ = 1.5625 -- 1.25 studs XZ
+
+const function walk_move_scaled(humanoid: Humanoid, dx: number, dz: number, dist_sq: number, ws: number): number
+	if dist_sq <= 1e-4 then
+		humanoid:Move(Vector3.zero, false)
+		return 0
+	end
+	const dist = math.sqrt(dist_sq)
+	const brake_d = math.clamp(ws * 0.14, 3.0, 14.0)
+	const scale = if dist < brake_d then math.clamp(dist / brake_d, 0.2, 1.0) else 1.0
+	const inv = scale / dist
+	humanoid:Move(Vector3.new(dx * inv, 0, dz * inv), false)
+	return scale
+end
 
 const function resolve_tween_y(ty: number, player_y: number, has_bucket: boolean, is_cloud: boolean?): number
 	const field_pos = State.FieldPosition
@@ -365,6 +382,7 @@ const function FarmParticle<K, V>(
 	local win_dt = 0
 	local win_start_dist: number? = nil
 	local glide_hops = 0
+	local last_move_scale = 1.0
 	local player_pos = root.Position
 
 	while true do
@@ -421,6 +439,47 @@ const function FarmParticle<K, V>(
 				end
 				-- Return false just like walking when BSS server collects a token so run_fallback()
 				-- immediately chains to the next token instead of detouring to 34.flower
+				return false
+			end
+		elseif not use_tween and is_tracked_token then
+			const dy_tok = ty - player_pos.Y
+			const inside_3d = (distance + dy_tok * dy_tok) < WALK_TOKEN_ARRIVE_3D_SQ
+				or (distance <= 4.0 and math.abs(dy_tok) > 4.0)
+			if distance <= WALK_TOKEN_ARRIVE_XZ_SQ and inside_3d then
+				const hold_end = os.clock() + WALK_TOKEN_CONFIRM_TIMEOUT
+				local cur_p = player_pos
+				while os.clock() < hold_end do
+					if
+						Context.Cancelled
+						or Context.Cancelled2
+						or (bucket :: any)[id] == nil
+						or (tokens_id_map :: any)[id] == nil
+					then
+						break
+					end
+					local cx, cz = static_x, static_z
+					if moving then
+						const mp = (target :: any).Position
+						cx, cz = mp.X, mp.Z
+					end
+					const cdx, cdz = cx - cur_p.X, cz - cur_p.Z
+					const cd_sq = cdx * cdx + cdz * cdz
+					if cd_sq > WALK_HOLD_RECENTER_XZ_SQ then
+						const ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+						walk_move_scaled(humanoid, cdx, cdz, cd_sq, ws)
+					else
+						humanoid:Move(Vector3.zero, false)
+					end
+					PreRender:Wait()
+					cur_p = root.Position
+				end
+				pcall(function()
+					humanoid:Move(Vector3.zero, false)
+				end)
+				const b_any: any = bucket
+				if b_any[id] ~= nil then
+					b_any[id] = nil
+				end
 				return false
 			end
 		elseif distance < range_sq then
@@ -497,11 +556,16 @@ const function FarmParticle<K, V>(
 		end
 
 		walking = true
-		if distance > 0 then
+		const cur_ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+		if is_tracked_token or (not cloud and range <= 4.5) then
+			last_move_scale = walk_move_scaled(humanoid, dx, dz, distance, cur_ws)
+		elseif distance > 1e-4 then
 			const inv = 1 / math.sqrt(distance)
 			humanoid:Move(Vector3.new(dx * inv, 0, dz * inv), false)
+			last_move_scale = 1.0
 		else
 			humanoid:Move(Vector3.zero, false)
+			last_move_scale = 0
 		end
 		const dt = PreRender:Wait()
 
@@ -533,7 +597,7 @@ const function FarmParticle<K, V>(
 					const cdz = ctz - player_pos.Z
 					const cur_dist = math.sqrt(cdx * cdx + cdz * cdz)
 					const ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
-					const expected = math.max(1.5, ws * 0.12) * win_dt
+					const expected = math.max(1.0, ws * math.max(last_move_scale, 0.2) * 0.12) * win_dt
 					if (win_start_dist - cur_dist) < expected then
 						return false
 					end

@@ -18,11 +18,59 @@ const FIELD_ARRIVAL_RADIUS = 2.5
 const SKIP_RADIUS = 4
 const FIELD_SKIP_RADIUS = 0.75
 const GLIDE_IDLE_RELEASE = 0.35
+const TURN_RATE = 10.0 -- rad/s (~0.16s for 90 deg turn, frame-rate independent)
+const STEER_RATE = 14.0 -- heading blend rate across consecutive token hops
+const TIGHT_STEER_DIST = 6.0 -- lock directly onto target inside 6 studs to prevent orbiting
 
 local glide_char: Model? = nil
 local glide_parts: { [BasePart]: boolean } = {}
 local glide_stepped_conn: RBXScriptConnection? = nil
 local glide_last_active = 0
+local glide_yaw: number? = nil
+local glide_vx = 0
+local glide_vz = 0
+
+const function wrap_angle(a: number): number
+	return (a + math.pi) % (math.pi * 2) - math.pi
+end
+
+const function look_yaw(dx: number, dz: number): number
+	return math.atan2(-dx, -dz)
+end
+
+const function step_yaw(cur_yaw: number, target_yaw: number, rate: number, dt: number): number
+	const delta = wrap_angle(target_yaw - cur_yaw)
+	if math.abs(delta) <= 0.005 then
+		return target_yaw
+	end
+	const alpha = 1 - math.exp(-rate * dt)
+	return wrap_angle(cur_yaw + delta * alpha)
+end
+
+const function should_auto_rotate(): boolean
+	const uis = Services.UserInputService
+	const mb_enum = if Enum then (Enum :: any).MouseBehavior else nil
+	if uis and mb_enum and uis.MouseBehavior == mb_enum.LockCenter then
+		return false
+	end
+	const gyro = (State :: any).Gyro
+	if gyro and gyro.Parent and gyro.MaxTorque and gyro.MaxTorque.Y > 0 then
+		return false
+	end
+	return true
+end
+
+const function wait_visual_step(): number
+	const rs: any = RunService
+	const sig = if rs then (rs.PreRender or rs.RenderStepped or rs.Heartbeat) else nil
+	if sig and type(sig.Wait) == "function" then
+		const raw_dt = sig:Wait()
+		if type(raw_dt) == "number" and raw_dt > 0 then
+			return math.clamp(raw_dt, 1 / 240, 0.1)
+		end
+	end
+	return 1 / 60
+end
 
 const function set_noclip(character: Model?): { [BasePart]: boolean }
 	const saved: { [BasePart]: boolean } = {}
@@ -80,6 +128,9 @@ const function ReleaseGlide()
 	end
 	glide_char = nil
 	glide_last_active = 0
+	glide_yaw = nil
+	glide_vx = 0
+	glide_vz = 0
 end
 
 const function ensure_glide_noclip(character: Model?, root: BasePart)
@@ -133,22 +184,21 @@ const function get_root_yaw(root: BasePart): number?
 	return nil
 end
 
-const function make_goal_cf(root: BasePart, target: Vector3): CFrame
-	const ry = get_root_yaw(root)
-	if ry then
-		return CFrame.new(target) * (CFrame :: any).Angles(0, ry, 0)
+const function make_yaw_cf(pos: Vector3, yaw: number?): CFrame
+	if yaw and type((CFrame :: any).Angles) == "function" then
+		return CFrame.new(pos) * (CFrame :: any).Angles(0, yaw, 0)
 	end
-	return CFrame.new(target)
+	return CFrame.new(pos)
 end
 
-const function set_root_pos(root: BasePart, pos: Vector3, yaw_cf: CFrame?)
+const function make_goal_cf(root: BasePart, target: Vector3): CFrame
+	return make_yaw_cf(target, get_root_yaw(root))
+end
+
+const function set_root_pos_yaw(root: BasePart, pos: Vector3, yaw: number?)
 	pcall(function()
 		if typeof((root :: any).CFrame) == "CFrame" then
-			if yaw_cf then
-				root.CFrame = CFrame.new(pos) * yaw_cf
-			else
-				root.CFrame = CFrame.new(pos)
-			end
+			root.CFrame = make_yaw_cf(pos, yaw)
 		else
 			root.Position = pos
 		end
@@ -210,13 +260,17 @@ const function GlideTo(
 	const spd = math.clamp(raw_speed, MIN_TWEEN_SPEED, MAX_TWEEN_SPEED)
 	const y_spd = math.max(24, spd * 0.6)
 
+	const prev_active = glide_last_active
 	ensure_glide_noclip(character, root)
 	pcall(function()
 		humanoid:Move(Vector3.zero, false)
 	end)
 
-	const ry = get_root_yaw(root)
-	const yaw_cf = if ry then (CFrame :: any).Angles(0, ry, 0) else nil
+	if prev_active == 0 or (os.clock() - prev_active) > GLIDE_IDLE_RELEASE then
+		glide_yaw = get_root_yaw(root)
+		glide_vx = 0
+		glide_vz = 0
+	end
 
 	local cur_target = if dynamic_target then (dynamic_target() or target) else target
 	const start_pos = root.Position
@@ -251,13 +305,12 @@ const function GlideTo(
 		const dist_xz = math.sqrt(dx * dx + dz * dz)
 
 		if dist_xz <= FIELD_SKIP_RADIUS and math.abs(dy) <= 0.5 then
-			set_root_pos(root, Vector3.new(cur_target.X, goal_y, cur_target.Z), yaw_cf)
+			set_root_pos_yaw(root, Vector3.new(cur_target.X, goal_y, cur_target.Z), glide_yaw)
 			zero_velocity(root)
 			return true
 		end
 
-		const raw_dt = Heartbeat:Wait()
-		const dt = if type(raw_dt) == "number" and raw_dt > 0 then math.clamp(raw_dt, 1 / 240, 0.1) else (1 / 60)
+		const dt = wait_visual_step()
 
 		const cur_pos = root.Position
 		const cur_goal_y = resolve_glide_y(cur_target, cur_pos.Y, lock_field_y)
@@ -267,11 +320,28 @@ const function GlideTo(
 		const cdist_xz = math.sqrt(cdx * cdx + cdz * cdz)
 
 		local nx, nz = cur_target.X, cur_target.Z
+		local move_x, move_z = cdx, cdz
 		const step_xz = spd * dt
 		if cdist_xz > step_xz and cdist_xz > 1e-4 then
-			const scale = step_xz / cdist_xz
-			nx = cur_pos.X + cdx * scale
-			nz = cur_pos.Z + cdz * scale
+			const ux, uz = cdx / cdist_xz, cdz / cdist_xz
+			if glide_vx == 0 and glide_vz == 0 then
+				glide_vx, glide_vz = ux, uz
+			else
+				const steer_alpha = if cdist_xz <= TIGHT_STEER_DIST then 1 else 1 - math.exp(-STEER_RATE * dt)
+				const bx = glide_vx + (ux - glide_vx) * steer_alpha
+				const bz = glide_vz + (uz - glide_vz) * steer_alpha
+				const blen = math.sqrt(bx * bx + bz * bz)
+				if blen > 1e-4 then
+					glide_vx, glide_vz = bx / blen, bz / blen
+				else
+					glide_vx, glide_vz = ux, uz
+				end
+			end
+			move_x, move_z = glide_vx, glide_vz
+			nx = cur_pos.X + move_x * step_xz
+			nz = cur_pos.Z + move_z * step_xz
+		elseif cdist_xz > 1e-4 then
+			glide_vx, glide_vz = cdx / cdist_xz, cdz / cdist_xz
 		end
 
 		local ny = cur_goal_y
@@ -280,7 +350,15 @@ const function GlideTo(
 			ny = cur_pos.Y + (if cdy > 0 then step_y else -step_y)
 		end
 
-		set_root_pos(root, Vector3.new(nx, ny, nz), yaw_cf)
+		if should_auto_rotate() and (move_x * move_x + move_z * move_z) > 1e-6 then
+			const desired_yaw = look_yaw(move_x, move_z)
+			const base_yaw = glide_yaw or get_root_yaw(root) or desired_yaw
+			glide_yaw = step_yaw(base_yaw, desired_yaw, TURN_RATE, dt)
+		else
+			glide_yaw = get_root_yaw(root) or glide_yaw
+		end
+
+		set_root_pos_yaw(root, Vector3.new(nx, ny, nz), glide_yaw)
 		zero_velocity(root)
 	end
 
@@ -333,7 +411,12 @@ const function TweenTo(
 	end)
 	zero_velocity(root)
 
-	const goal_cf = make_goal_cf(root, target)
+	const rdx = target.X - root.Position.X
+	const rdz = target.Z - root.Position.Z
+	const goal_yaw = if should_auto_rotate() and (rdx * rdx + rdz * rdz) > 1
+		then look_yaw(rdx, rdz)
+		else get_root_yaw(root)
+	const goal_cf = make_yaw_cf(target, goal_yaw)
 	const info = TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
 	const tween = TweenService:Create(root, info, { CFrame = goal_cf })
 
@@ -420,7 +503,8 @@ const function HoldAt(
 		return true
 	end
 
-	local goal_cf = make_goal_cf(root, target)
+	const hold_yaw = if in_field and glide_yaw ~= nil then glide_yaw else get_root_yaw(root)
+	local goal_cf = make_yaw_cf(target, hold_yaw)
 	local shifted = false
 	const start = os.clock()
 	const mid = start + max_duration * 0.5
@@ -453,7 +537,7 @@ const function HoldAt(
 		if not shifted and exact_fallback and os.clock() >= mid then
 			shifted = true
 			if (root.Position - exact_fallback).Magnitude > 1.0 then
-				goal_cf = make_goal_cf(root, exact_fallback)
+				goal_cf = make_yaw_cf(exact_fallback, hold_yaw)
 			end
 		end
 
@@ -463,7 +547,7 @@ const function HoldAt(
 			end
 		end)
 		zero_velocity(root)
-		Heartbeat:Wait()
+		wait_visual_step()
 	end
 
 	return is_done()
@@ -474,4 +558,9 @@ return {
 	GlideTo = GlideTo,
 	HoldAt = HoldAt,
 	ReleaseGlide = ReleaseGlide,
+	WrapAngle = wrap_angle,
+	LookYaw = look_yaw,
+	StepYaw = step_yaw,
+	ShouldAutoRotate = should_auto_rotate,
+	WaitVisualStep = wait_visual_step,
 }

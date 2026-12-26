@@ -1,5 +1,15 @@
 return {
 	{
+		Version = "v1.14.0 (Atlas Clean — Smooth Tween Turning & Accurate WalkSpeed Tokens)",
+		Changes = {
+			"Added exponential shortest-arc body yaw turning (WrapAngle / LookYaw / StepYaw, TURN_RATE=10 rad/s) & display-locked PreRender cadence in movement/tween.luau so gliding, long-range TweenTo (native quaternion slerp), and boss stepping turn smoothly instead of sliding sideways/backwards",
+			"Added continuous heading/velocity blending across consecutive GlideTo token hops (STEER_RATE=14, tightening to 100% inside 6 studs so tokens never get orbited) and preserved HoldAt arrival yaw",
+			"Added ShiftLock & BodyGyro arbitration (ShouldAutoRotate) so face_bubbles/face_blooms/face_fires and manual ShiftLock never fight auto-rotation",
+			"Wired shared smooth yaw + WaitVisualStep into 18.combat.luau (King Beetle diamond & Tunnel Bear kite)",
+			"Fixed missed tokens on high Custom WalkSpeed: proportional Humanoid:Move deceleration inside brake distance, tight 2.5 XZ / 4.2 3D arrival gate, 0.25s server-confirm hold with momentum recentering (never deletes bucket[id] prematurely or detours to 34.flower), live re-steered arrival on duped tokens (19/20/22), and uninflated catch radius + hold recentering in falling/farm.luau",
+		},
+	},
+	{
 		Version = "v1.13.9 (Atlas Clean — Fix Follow Player)",
 		Changes = {
 			"Fixed empty Follow Player dropdown in ui_schema/2.farming.luau: added live Values callback listing sorted server players (excluding LocalPlayer)",

@@ -9,6 +9,7 @@ const Player = Services.LocalPlayer
 const Items = require("@s/listeners/state").Items
 const Field = require("@s/movement/field")
 const Move = require("@s/movement").Move
+const Tween = require("@s/movement/tween")
 const Walk = require("@s/movement/walk")
 const WalkTo = Walk.WalkTo
 const BossLoot = require("@s/features/boss_loot")
@@ -346,14 +347,17 @@ const function get_root_yaw(root: BasePart): number?
 	return nil
 end
 
+const BOSS_TURN_RATE = 10.0
+
 const function step_boss_move(
 	humanoid: Humanoid,
 	root: BasePart,
 	target: Vector3,
 	dt: number,
 	use_tween: boolean,
-	spd: number
-)
+	spd: number,
+	cur_yaw: number?
+): number?
 	const pos = root.Position
 	const dx = target.X - pos.X
 	const dz = target.Z - pos.Z
@@ -362,7 +366,7 @@ const function step_boss_move(
 		pcall(function()
 			humanoid:Move(Vector3.zero, false)
 		end)
-		return
+		return cur_yaw
 	end
 
 	if use_tween then
@@ -374,11 +378,18 @@ const function step_boss_move(
 		const nx = pos.X + dx * scale
 		const nz = pos.Z + dz * scale
 		const next_pos = Vector3.new(nx, pos.Y, nz)
+		local next_yaw = cur_yaw
+		if Tween and Tween.LookYaw and Tween.StepYaw and (not Tween.ShouldAutoRotate or Tween.ShouldAutoRotate()) then
+			const desired_yaw = Tween.LookYaw(dx, dz)
+			const base_yaw = cur_yaw or get_root_yaw(root) or desired_yaw
+			next_yaw = Tween.StepYaw(base_yaw, desired_yaw, BOSS_TURN_RATE, dt)
+		else
+			next_yaw = get_root_yaw(root) or cur_yaw
+		end
 		pcall(function()
 			if typeof((root :: any).CFrame) == "CFrame" then
-				const ry = get_root_yaw(root)
-				if ry then
-					root.CFrame = CFrame.new(next_pos) * (CFrame :: any).Angles(0, ry, 0)
+				if next_yaw and type((CFrame :: any).Angles) == "function" then
+					root.CFrame = CFrame.new(next_pos) * (CFrame :: any).Angles(0, next_yaw, 0)
 				else
 					root.CFrame = CFrame.new(next_pos)
 				end
@@ -388,13 +399,18 @@ const function step_boss_move(
 			root.AssemblyLinearVelocity = Vector3.zero
 			root.AssemblyAngularVelocity = Vector3.zero
 		end)
+		return next_yaw
 	else
 		const inv = 1 / dist
 		humanoid:Move(Vector3.new(dx * inv, 0, dz * inv), false)
+		return cur_yaw
 	end
 end
 
 const function wait_boss_step(use_tween: boolean): number
+	if use_tween and Tween and Tween.WaitVisualStep then
+		return math.clamp(Tween.WaitVisualStep(), 1 / 240, 0.08)
+	end
 	const rs = Services.RunService
 	const sig = if rs then (if use_tween then rs.Heartbeat else rs.PreRender) else nil
 	if sig then
@@ -533,6 +549,7 @@ const function diamond_fight(
 	local last_boss_pos: Vector3? = nil
 	local cached_boss: Instance? = nil
 	local cached_boss_root: BasePart? = nil
+	local boss_yaw: number? = if State.Root then get_root_yaw(State.Root) else nil
 
 	-- Start at the vertex closest to where the player entered
 	if State.Root then
@@ -604,7 +621,7 @@ const function diamond_fight(
 			next_rev_ok,
 			os.clock()
 		)
-		step_boss_move(humanoid, root, goal, dt, use_tween, spd)
+		boss_yaw = step_boss_move(humanoid, root, goal, dt, use_tween, spd, boss_yaw)
 	end
 
 	if State.Humanoid then
@@ -637,6 +654,7 @@ const function run_tunnel_bear(): boolean
 	local slip_dir = 0
 	local away_dir = -1
 	local killed = false
+	local boss_yaw: number? = if State.Root then get_root_yaw(State.Root) else nil
 
 	while os.clock() < deadline and State.Active and not Context.Cancelled do
 		if not Remotes.IsMobReady("TunnelBear") then
@@ -696,7 +714,7 @@ const function run_tunnel_bear(): boolean
 		if should_jump and Walk and Walk.Jump then
 			Walk.Jump()
 		end
-		step_boss_move(humanoid, root, goal, dt, use_tween, spd)
+		boss_yaw = step_boss_move(humanoid, root, goal, dt, use_tween, spd, boss_yaw)
 	end
 
 	if State.Humanoid then

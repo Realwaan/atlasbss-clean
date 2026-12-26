@@ -199,7 +199,7 @@ def run_luau_tests(args, root: str, luau_bin: str) -> int:
                 "tasks/main/12.rbc", "tasks/main/13.sprouts", "tasks/main/14.puffshrooms", "tasks/main/17.vicious", "tasks/main/19.windy", "tasks/main/21.ant",
                 "tasks/main/24.star_amulet", "tasks/main/26.hive", "tasks/main/27.badges", "tasks/main/28.progression", "tasks/main/30.follow", "tasks/main/39.setfield",
                 "core/listeners", "ui_config_actions/9.settings", "movement/init", "movement/field", "movement/tween", "movement/walk", "movement/pathfinding/paths/cannon_costs", "tasks/tabs/2.farming",
-                "tasks/farm/check_range", "tasks/farm/get_field", "tasks/farm/particles/21.petals", "tasks/farm/particles/27.blooms", "utils/hit",
+                "tasks/farm/check_range", "tasks/farm/get_field", "tasks/farm/duped/22.dupedtokens", "tasks/farm/falling/farm", "tasks/farm/particles/21.petals", "tasks/farm/particles/27.blooms", "utils/hit",
                 "listeners/events/clouds", "listeners/events/flowers", "listeners/events/sprouts", "listeners/functions/tokens", "listeners/functions/blooms", "listeners/functions/particles"):
         pre_files[key] = (Path(src_dir) / (key + ".luau")).read_text(encoding="utf-8")
 
@@ -438,7 +438,8 @@ MockManager = {
 
 local mock_quests_state = { List = {}, Priority = {}, Planters = {}, Puffshrooms = {} }
 local remotes_required = false
-local MODS = {
+local MODS
+MODS = {
     ["@s/types"] = {},
     ["@s/state"] = MockState,
     ["@s/core/manager"] = MockManager,
@@ -507,7 +508,25 @@ local MODS = {
         end,
     },
     ["@s/utils/autoload"] = { Redirect = function() return true, nil end },
-    ["@s/movement/tween"] = { TweenTo = function() return true end, GlideTo = function() return true end, HoldAt = function() return true end, ReleaseGlide = function() end },
+    ["@s/movement/tween"] = {
+        TweenTo = function() return true end,
+        GlideTo = function() return true end,
+        HoldAt = function() return true end,
+        ReleaseGlide = function() end,
+        WrapAngle = function(a) return (a + math.pi) % (math.pi * 2) - math.pi end,
+        LookYaw = function(dx, dz) return math.atan2(-dx, -dz) end,
+        StepYaw = function(_, target) return target end,
+        ShouldAutoRotate = function() return true end,
+        WaitVisualStep = function()
+            local rs = MODS["@s/services"] and MODS["@s/services"].RunService
+            local sig = rs and (rs.PreRender or rs.RenderStepped or rs.Heartbeat)
+            if sig and type(sig.Wait) == "function" then
+                local dt = sig:Wait()
+                if type(dt) == "number" and dt > 0 then return dt end
+            end
+            return 1 / 60
+        end,
+    },
     ["@s/remotes/secure_call"] = function(fn, _, ...) return fn(...) end,
     ["@s/tasks/main/2.menus"] = {
         Dialog = { ButtonOverlay = { MouseButton1Click = {} } },

@@ -33,7 +33,7 @@ end
 if _G.dev == nil then _G.dev = false end
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.13.9"
+return "Atlas Clean v1.14.0"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -12929,8 +12929,25 @@ local CLOUD_BOOSTS = {
 	"Cloud Boost+",
 }
 local TOKEN_CONFIRM_TIMEOUT = 0.18
+local WALK_TOKEN_CONFIRM_TIMEOUT = 0.25
 local TWEEN_TOKEN_ARRIVE_XZ_SQ = 4.0 -- 2.0 studs XZ
 local TWEEN_TOKEN_ARRIVE_3D_SQ = 16.0 -- < 4.0 studs 3D (strictly inside BSS < 5.0 stud sphere)
+local WALK_TOKEN_ARRIVE_XZ_SQ = 6.25 -- 2.5 studs XZ
+local WALK_TOKEN_ARRIVE_3D_SQ = 17.64 -- 4.2 studs 3D (strictly inside BSS < 5.0 stud sphere)
+local WALK_HOLD_RECENTER_XZ_SQ = 1.5625 -- 1.25 studs XZ
+
+local function walk_move_scaled(humanoid, dx, dz, dist_sq, ws)
+	if dist_sq <= 1e-4 then
+		humanoid:Move(Vector3.zero, false)
+		return 0
+	end
+	local dist = math.sqrt(dist_sq)
+	local brake_d = math.clamp(ws * 0.14, 3.0, 14.0)
+	local scale = if dist < brake_d then math.clamp(dist / brake_d, 0.2, 1.0) else 1.0
+	local inv = scale / dist
+	humanoid:Move(Vector3.new(dx * inv, 0, dz * inv), false)
+	return scale
+end
 
 local function resolve_tween_y(ty, player_y, has_bucket, is_cloud)
 	local field_pos = State.FieldPosition
@@ -12973,6 +12990,7 @@ local function FarmParticle(
 	local win_dt = 0
 	local win_start_dist = nil
 	local glide_hops = 0
+	local last_move_scale = 1.0
 	local player_pos = root.Position
 
 	while true do
@@ -13029,6 +13047,47 @@ local function FarmParticle(
 				end
 				-- Return false just like walking when BSS server collects a token so run_fallback()
 				-- immediately chains to the next token instead of detouring to 34.flower
+				return false
+			end
+		elseif not use_tween and is_tracked_token then
+			local dy_tok = ty - player_pos.Y
+			local inside_3d = (distance + dy_tok * dy_tok) < WALK_TOKEN_ARRIVE_3D_SQ
+				or (distance <= 4.0 and math.abs(dy_tok) > 4.0)
+			if distance <= WALK_TOKEN_ARRIVE_XZ_SQ and inside_3d then
+				local hold_end = os.clock() + WALK_TOKEN_CONFIRM_TIMEOUT
+				local cur_p = player_pos
+				while os.clock() < hold_end do
+					if
+						Context.Cancelled
+						or Context.Cancelled2
+						or (bucket)[id] == nil
+						or (tokens_id_map)[id] == nil
+					then
+						break
+					end
+					local cx, cz = static_x, static_z
+					if moving then
+						local mp = (target).Position
+						cx, cz = mp.X, mp.Z
+					end
+					local cdx, cdz = cx - cur_p.X, cz - cur_p.Z
+					local cd_sq = cdx * cdx + cdz * cdz
+					if cd_sq > WALK_HOLD_RECENTER_XZ_SQ then
+						local ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+						walk_move_scaled(humanoid, cdx, cdz, cd_sq, ws)
+					else
+						humanoid:Move(Vector3.zero, false)
+					end
+					PreRender:Wait()
+					cur_p = root.Position
+				end
+				pcall(function()
+					humanoid:Move(Vector3.zero, false)
+				end)
+				local b_any = bucket
+				if b_any[id] ~= nil then
+					b_any[id] = nil
+				end
 				return false
 			end
 		elseif distance < range_sq then
@@ -13105,11 +13164,16 @@ local function FarmParticle(
 		end
 
 		walking = true
-		if distance > 0 then
+		local cur_ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+		if is_tracked_token or (not cloud and range <= 4.5) then
+			last_move_scale = walk_move_scaled(humanoid, dx, dz, distance, cur_ws)
+		elseif distance > 1e-4 then
 			local inv = 1 / math.sqrt(distance)
 			humanoid:Move(Vector3.new(dx * inv, 0, dz * inv), false)
+			last_move_scale = 1.0
 		else
 			humanoid:Move(Vector3.zero, false)
+			last_move_scale = 0
 		end
 		local dt = PreRender:Wait()
 
@@ -13141,7 +13205,7 @@ local function FarmParticle(
 					local cdz = ctz - player_pos.Z
 					local cur_dist = math.sqrt(cdx * cdx + cdz * cdz)
 					local ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
-					local expected = math.max(1.5, ws * 0.12) * win_dt
+					local expected = math.max(1.0, ws * math.max(last_move_scale, 0.2) * 0.12) * win_dt
 					if (win_start_dist - cur_dist) < expected then
 						return false
 					end
@@ -15898,11 +15962,59 @@ local FIELD_ARRIVAL_RADIUS = 2.5
 local SKIP_RADIUS = 4
 local FIELD_SKIP_RADIUS = 0.75
 local GLIDE_IDLE_RELEASE = 0.35
+local TURN_RATE = 10.0 -- rad/s (~0.16s for 90 deg turn, frame-rate independent)
+local STEER_RATE = 14.0 -- heading blend rate across consecutive token hops
+local TIGHT_STEER_DIST = 6.0 -- lock directly onto target inside 6 studs to prevent orbiting
 
 local glide_char = nil
 local glide_parts = {}
 local glide_stepped_conn = nil
 local glide_last_active = 0
+local glide_yaw = nil
+local glide_vx = 0
+local glide_vz = 0
+
+local function wrap_angle(a)
+	return (a + math.pi) % (math.pi * 2) - math.pi
+end
+
+local function look_yaw(dx, dz)
+	return math.atan2(-dx, -dz)
+end
+
+local function step_yaw(cur_yaw, target_yaw, rate, dt)
+	local delta = wrap_angle(target_yaw - cur_yaw)
+	if math.abs(delta) <= 0.005 then
+		return target_yaw
+	end
+	local alpha = 1 - math.exp(-rate * dt)
+	return wrap_angle(cur_yaw + delta * alpha)
+end
+
+local function should_auto_rotate()
+	local uis = Services.UserInputService
+	local mb_enum = if Enum then (Enum).MouseBehavior else nil
+	if uis and mb_enum and uis.MouseBehavior == mb_enum.LockCenter then
+		return false
+	end
+	local gyro = (State).Gyro
+	if gyro and gyro.Parent and gyro.MaxTorque and gyro.MaxTorque.Y > 0 then
+		return false
+	end
+	return true
+end
+
+local function wait_visual_step()
+	local rs = RunService
+	local sig = if rs then (rs.PreRender or rs.RenderStepped or rs.Heartbeat) else nil
+	if sig and type(sig.Wait) == "function" then
+		local raw_dt = sig:Wait()
+		if type(raw_dt) == "number" and raw_dt > 0 then
+			return math.clamp(raw_dt, 1 / 240, 0.1)
+		end
+	end
+	return 1 / 60
+end
 
 local function set_noclip(character)
 	local saved = {}
@@ -15960,6 +16072,9 @@ local function ReleaseGlide()
 	end
 	glide_char = nil
 	glide_last_active = 0
+	glide_yaw = nil
+	glide_vx = 0
+	glide_vz = 0
 end
 
 local function ensure_glide_noclip(character, root)
@@ -16013,22 +16128,21 @@ local function get_root_yaw(root)
 	return nil
 end
 
-local function make_goal_cf(root, target)
-	local ry = get_root_yaw(root)
-	if ry then
-		return CFrame.new(target) * (CFrame).Angles(0, ry, 0)
+local function make_yaw_cf(pos, yaw)
+	if yaw and type((CFrame).Angles) == "function" then
+		return CFrame.new(pos) * (CFrame).Angles(0, yaw, 0)
 	end
-	return CFrame.new(target)
+	return CFrame.new(pos)
 end
 
-local function set_root_pos(root, pos, yaw_cf)
+local function make_goal_cf(root, target)
+	return make_yaw_cf(target, get_root_yaw(root))
+end
+
+local function set_root_pos_yaw(root, pos, yaw)
 	pcall(function()
 		if typeof((root).CFrame) == "CFrame" then
-			if yaw_cf then
-				root.CFrame = CFrame.new(pos) * yaw_cf
-			else
-				root.CFrame = CFrame.new(pos)
-			end
+			root.CFrame = make_yaw_cf(pos, yaw)
 		else
 			root.Position = pos
 		end
@@ -16090,13 +16204,17 @@ local function GlideTo(
 	local spd = math.clamp(raw_speed, MIN_TWEEN_SPEED, MAX_TWEEN_SPEED)
 	local y_spd = math.max(24, spd * 0.6)
 
+	local prev_active = glide_last_active
 	ensure_glide_noclip(character, root)
 	pcall(function()
 		humanoid:Move(Vector3.zero, false)
 	end)
 
-	local ry = get_root_yaw(root)
-	local yaw_cf = if ry then (CFrame).Angles(0, ry, 0) else nil
+	if prev_active == 0 or (os.clock() - prev_active) > GLIDE_IDLE_RELEASE then
+		glide_yaw = get_root_yaw(root)
+		glide_vx = 0
+		glide_vz = 0
+	end
 
 	local cur_target = if dynamic_target then (dynamic_target() or target) else target
 	local start_pos = root.Position
@@ -16131,13 +16249,12 @@ local function GlideTo(
 		local dist_xz = math.sqrt(dx * dx + dz * dz)
 
 		if dist_xz <= FIELD_SKIP_RADIUS and math.abs(dy) <= 0.5 then
-			set_root_pos(root, Vector3.new(cur_target.X, goal_y, cur_target.Z), yaw_cf)
+			set_root_pos_yaw(root, Vector3.new(cur_target.X, goal_y, cur_target.Z), glide_yaw)
 			zero_velocity(root)
 			return true
 		end
 
-		local raw_dt = Heartbeat:Wait()
-		local dt = if type(raw_dt) == "number" and raw_dt > 0 then math.clamp(raw_dt, 1 / 240, 0.1) else (1 / 60)
+		local dt = wait_visual_step()
 
 		local cur_pos = root.Position
 		local cur_goal_y = resolve_glide_y(cur_target, cur_pos.Y, lock_field_y)
@@ -16147,11 +16264,28 @@ local function GlideTo(
 		local cdist_xz = math.sqrt(cdx * cdx + cdz * cdz)
 
 		local nx, nz = cur_target.X, cur_target.Z
+		local move_x, move_z = cdx, cdz
 		local step_xz = spd * dt
 		if cdist_xz > step_xz and cdist_xz > 1e-4 then
-			local scale = step_xz / cdist_xz
-			nx = cur_pos.X + cdx * scale
-			nz = cur_pos.Z + cdz * scale
+			local ux, uz = cdx / cdist_xz, cdz / cdist_xz
+			if glide_vx == 0 and glide_vz == 0 then
+				glide_vx, glide_vz = ux, uz
+			else
+				local steer_alpha = if cdist_xz <= TIGHT_STEER_DIST then 1 else 1 - math.exp(-STEER_RATE * dt)
+				local bx = glide_vx + (ux - glide_vx) * steer_alpha
+				local bz = glide_vz + (uz - glide_vz) * steer_alpha
+				local blen = math.sqrt(bx * bx + bz * bz)
+				if blen > 1e-4 then
+					glide_vx, glide_vz = bx / blen, bz / blen
+				else
+					glide_vx, glide_vz = ux, uz
+				end
+			end
+			move_x, move_z = glide_vx, glide_vz
+			nx = cur_pos.X + move_x * step_xz
+			nz = cur_pos.Z + move_z * step_xz
+		elseif cdist_xz > 1e-4 then
+			glide_vx, glide_vz = cdx / cdist_xz, cdz / cdist_xz
 		end
 
 		local ny = cur_goal_y
@@ -16160,7 +16294,15 @@ local function GlideTo(
 			ny = cur_pos.Y + (if cdy > 0 then step_y else -step_y)
 		end
 
-		set_root_pos(root, Vector3.new(nx, ny, nz), yaw_cf)
+		if should_auto_rotate() and (move_x * move_x + move_z * move_z) > 1e-6 then
+			local desired_yaw = look_yaw(move_x, move_z)
+			local base_yaw = glide_yaw or get_root_yaw(root) or desired_yaw
+			glide_yaw = step_yaw(base_yaw, desired_yaw, TURN_RATE, dt)
+		else
+			glide_yaw = get_root_yaw(root) or glide_yaw
+		end
+
+		set_root_pos_yaw(root, Vector3.new(nx, ny, nz), glide_yaw)
 		zero_velocity(root)
 	end
 
@@ -16213,7 +16355,12 @@ local function TweenTo(
 	end)
 	zero_velocity(root)
 
-	local goal_cf = make_goal_cf(root, target)
+	local rdx = target.X - root.Position.X
+	local rdz = target.Z - root.Position.Z
+	local goal_yaw = if should_auto_rotate() and (rdx * rdx + rdz * rdz) > 1
+		then look_yaw(rdx, rdz)
+		else get_root_yaw(root)
+	local goal_cf = make_yaw_cf(target, goal_yaw)
 	local info = TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
 	local tween = TweenService:Create(root, info, { CFrame = goal_cf })
 
@@ -16300,7 +16447,8 @@ local function HoldAt(
 		return true
 	end
 
-	local goal_cf = make_goal_cf(root, target)
+	local hold_yaw = if in_field and glide_yaw ~= nil then glide_yaw else get_root_yaw(root)
+	local goal_cf = make_yaw_cf(target, hold_yaw)
 	local shifted = false
 	local start = os.clock()
 	local mid = start + max_duration * 0.5
@@ -16333,7 +16481,7 @@ local function HoldAt(
 		if not shifted and exact_fallback and os.clock() >= mid then
 			shifted = true
 			if (root.Position - exact_fallback).Magnitude > 1.0 then
-				goal_cf = make_goal_cf(root, exact_fallback)
+				goal_cf = make_yaw_cf(exact_fallback, hold_yaw)
 			end
 		end
 
@@ -16343,7 +16491,7 @@ local function HoldAt(
 			end
 		end)
 		zero_velocity(root)
-		Heartbeat:Wait()
+		wait_visual_step()
 	end
 
 	return is_done()
@@ -16354,6 +16502,11 @@ return {
 	GlideTo = GlideTo,
 	HoldAt = HoldAt,
 	ReleaseGlide = ReleaseGlide,
+	WrapAngle = wrap_angle,
+	LookYaw = look_yaw,
+	StepYaw = step_yaw,
+	ShouldAutoRotate = should_auto_rotate,
+	WaitVisualStep = wait_visual_step,
 }
 end
 
@@ -19225,12 +19378,12 @@ Manager.Add("dupedsmiley", function(context)
 				true
 			)
 		end
-	elseif mdist_sq >= 16 then
-		local inv = 1 / math.sqrt(mdist_sq)
-		local move_dir = Vector3.new(mdx * inv, 0, mdz * inv)
+	elseif mdist_sq >= 4 then
+		local tx, tz = nearest.Position.X, nearest.Position.Z
 		local start = os.clock()
 		local last = root.Position
 		local stuck = 0
+		local arrived_at = nil
 
 		while true do
 			if context.Cancelled or context.Cancelled2 or id and not Bucket[id] then
@@ -19238,21 +19391,42 @@ Manager.Add("dupedsmiley", function(context)
 			end
 
 			if nearest.ChargeStart then
+				humanoid:Move(Vector3.zero, false)
 				break
 			end
 
-			humanoid:Move(move_dir, false)
+			local cur = root.Position
+			local cdx, cdz = tx - cur.X, tz - cur.Z
+			local cd_sq = cdx * cdx + cdz * cdz
+			if cd_sq <= 4.0 then
+				humanoid:Move(Vector3.zero, false)
+				if not arrived_at then
+					arrived_at = os.clock()
+				elseif (os.clock() - arrived_at) >= 0.25 then
+					break
+				end
+				PreRender:Wait()
+				continue
+			end
+
+			arrived_at = nil
+			local dist = math.sqrt(cd_sq)
+			local ws = math.clamp(humanoid.WalkSpeed, 16, 200)
+			local brake_d = math.clamp(ws * 0.14, 3.0, 14.0)
+			local scale = if dist < brake_d then math.clamp(dist / brake_d, 0.2, 1.0) else 1.0
+			local inv = scale / dist
+			humanoid:Move(Vector3.new(cdx * inv, 0, cdz * inv), false)
 			local dt = PreRender:Wait()
 
-			local cur = root.Position
-			local ldx, ldy, ldz = cur.X - last.X, cur.Y - last.Y, cur.Z - last.Z
+			local cur_after = root.Position
+			local ldx, ldy, ldz = cur_after.X - last.X, cur_after.Y - last.Y, cur_after.Z - last.Z
 			if os.clock() - start > 0.2 and (ldx * ldx + ldy * ldy + ldz * ldz) < 0.01 then
 				stuck += dt
 				if stuck > 0.1 then
 					return true
 				end
 			else
-				last = cur
+				last = cur_after
 				stuck = 0
 			end
 		end
@@ -19366,12 +19540,12 @@ Manager.Add("dupedbear", function(context)
 				true
 			)
 		end
-	elseif mdist_sq >= 16 then
-		local inv = 1 / math.sqrt(mdist_sq)
-		local move_dir = Vector3.new(mdx * inv, 0, mdz * inv)
+	elseif mdist_sq >= 4 then
+		local tx, tz = nearest.Position.X, nearest.Position.Z
 		local start = os.clock()
 		local last = start_pos
 		local stuck = 0
+		local arrived_at = nil
 
 		while true do
 			if context.Cancelled or context.Cancelled2 or id and not Bucket[id] then
@@ -19379,21 +19553,42 @@ Manager.Add("dupedbear", function(context)
 			end
 
 			if nearest.ChargeStart then
+				humanoid:Move(Vector3.zero, false)
 				break
 			end
 
-			humanoid:Move(move_dir, false)
+			local cur = root.Position
+			local cdx, cdz = tx - cur.X, tz - cur.Z
+			local cd_sq = cdx * cdx + cdz * cdz
+			if cd_sq <= 4.0 then
+				humanoid:Move(Vector3.zero, false)
+				if not arrived_at then
+					arrived_at = os.clock()
+				elseif (os.clock() - arrived_at) >= 0.25 then
+					break
+				end
+				PreRender:Wait()
+				continue
+			end
+
+			arrived_at = nil
+			local dist = math.sqrt(cd_sq)
+			local ws = math.clamp(humanoid.WalkSpeed, 16, 200)
+			local brake_d = math.clamp(ws * 0.14, 3.0, 14.0)
+			local scale = if dist < brake_d then math.clamp(dist / brake_d, 0.2, 1.0) else 1.0
+			local inv = scale / dist
+			humanoid:Move(Vector3.new(cdx * inv, 0, cdz * inv), false)
 			local dt = PreRender:Wait()
 
-			local cur = root.Position
-			local ldx, ldy, ldz = cur.X - last.X, cur.Y - last.Y, cur.Z - last.Z
+			local cur_after = root.Position
+			local ldx, ldy, ldz = cur_after.X - last.X, cur_after.Y - last.Y, cur_after.Z - last.Z
 			if os.clock() - start > 0.2 and (ldx * ldx + ldy * ldy + ldz * ldz) < 0.01 then
 				stuck += dt
 				if stuck > 0.1 then
 					return true
 				end
 			else
-				last = cur
+				last = cur_after
 				stuck = 0
 			end
 		end
@@ -19520,12 +19715,12 @@ Manager.Add("dupedtokens", function(context)
 				true
 			)
 		end
-	elseif mdist_sq >= 16 then
-		local inv = 1 / math.sqrt(mdist_sq)
-		local move_dir = Vector3.new(mdx * inv, 0, mdz * inv)
+	elseif mdist_sq >= 4 then
+		local tx, tz = nearest.Position.X, nearest.Position.Z
 		local start = os.clock()
 		local last = start_pos
 		local stuck = 0
+		local arrived_at = nil
 
 		while true do
 			if context.Cancelled or context.Cancelled2 or id and not Bucket[id] then
@@ -19533,21 +19728,42 @@ Manager.Add("dupedtokens", function(context)
 			end
 
 			if nearest.ChargeStart then
+				humanoid:Move(Vector3.zero, false)
 				break
 			end
 
-			humanoid:Move(move_dir, false)
+			local cur = root.Position
+			local cdx, cdz = tx - cur.X, tz - cur.Z
+			local cd_sq = cdx * cdx + cdz * cdz
+			if cd_sq <= 4.0 then
+				humanoid:Move(Vector3.zero, false)
+				if not arrived_at then
+					arrived_at = os.clock()
+				elseif (os.clock() - arrived_at) >= 0.25 then
+					break
+				end
+				PreRender:Wait()
+				continue
+			end
+
+			arrived_at = nil
+			local dist = math.sqrt(cd_sq)
+			local ws = math.clamp(humanoid.WalkSpeed, 16, 200)
+			local brake_d = math.clamp(ws * 0.14, 3.0, 14.0)
+			local scale = if dist < brake_d then math.clamp(dist / brake_d, 0.2, 1.0) else 1.0
+			local inv = scale / dist
+			humanoid:Move(Vector3.new(cdx * inv, 0, cdz * inv), false)
 			local dt = PreRender:Wait()
 
-			local cur = root.Position
-			local ldx, ldy, ldz = cur.X - last.X, cur.Y - last.Y, cur.Z - last.Z
+			local cur_after = root.Position
+			local ldx, ldy, ldz = cur_after.X - last.X, cur_after.Y - last.Y, cur_after.Z - last.Z
 			if os.clock() - start > 0.2 and (ldx * ldx + ldy * ldy + ldz * ldz) < 0.01 then
 				stuck += dt
 				if stuck > 0.1 then
 					return true
 				end
 			else
-				last = cur
+				last = cur_after
 				stuck = 0
 			end
 		end
@@ -19733,13 +19949,13 @@ return function(
 )
 	local root, humanoid = State.Root, State.Humanoid
 	local base_r = math.sqrt(math.max(range_sq, 1))
+	local eff_r_sq = base_r * base_r
 	local tx, tz = target.X, target.Z
 
 	local start = os.clock()
 	local win_dt = 0
 	local win_start_dist = nil
-	local last_ws = -1
-	local eff_r_sq = base_r * base_r
+	local last_move_scale = 1.0
 	local position = root.Position
 
 	while true do
@@ -19751,11 +19967,6 @@ return function(
 		local dz = tz - position.Z
 		local distance = dx * dx + dz * dz
 		local ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
-		if ws ~= last_ws then
-			last_ws = ws
-			local eff_r = base_r + math.clamp((ws - 40) * 0.04, 0, 2)
-			eff_r_sq = eff_r * eff_r
-		end
 
 		if distance < eff_r_sq then
 			break
@@ -19779,11 +19990,16 @@ return function(
 			continue
 		end
 
-		if distance > 0 then
-			local inv = 1 / math.sqrt(distance)
+		if distance > 1e-4 then
+			local dist = math.sqrt(distance)
+			local brake_d = math.clamp(ws * 0.14, 3.0, 14.0)
+			local scale = if dist < brake_d then math.clamp(dist / brake_d, 0.2, 1.0) else 1.0
+			local inv = scale / dist
 			humanoid:Move(Vector3.new(dx * inv, 0, dz * inv), false)
+			last_move_scale = scale
 		else
 			humanoid:Move(Vector3.zero, false)
+			last_move_scale = 0
 		end
 		local dt = PreRender:Wait()
 
@@ -19800,7 +20016,7 @@ return function(
 					local cdx = tx - position.X
 					local cdz = tz - position.Z
 					local cur_dist = math.sqrt(cdx * cdx + cdz * cdz)
-					local expected = math.max(1.5, ws * 0.12) * win_dt
+					local expected = math.max(1.0, ws * math.max(last_move_scale, 0.2) * 0.12) * win_dt
 					if (win_start_dist - cur_dist) < expected then
 						return true
 					end
@@ -19815,10 +20031,22 @@ return function(
 	end
 
 	while not context.Cancelled and not context.Cancelled2 and bucket[target] do
-		if disable_movement then
+		local cur = root.Position
+		local hdx, hdz = tx - cur.X, tz - cur.Z
+		local hdist_sq = hdx * hdx + hdz * hdz
+		if hdist_sq > eff_r_sq then
+			local hdist = math.sqrt(hdist_sq)
+			local ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+			local brake_d = math.clamp(ws * 0.14, 3.0, 14.0)
+			local scale = if hdist < brake_d then math.clamp(hdist / brake_d, 0.2, 1.0) else 1.0
+			local inv = scale / hdist
+			humanoid:Move(Vector3.new(hdx * inv, 0, hdz * inv), false)
+			PreRender:Wait()
+		elseif disable_movement then
 			humanoid:Move(Vector3.zero, false)
 			PreRender:Wait()
 		else
+			humanoid:Move(Vector3.zero, false)
 			Heartbeat:Wait()
 		end
 	end
@@ -22941,6 +23169,7 @@ local Player = Services.LocalPlayer
 local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 local Field = __ATLAS_REQUIRE("@s/movement/field")
 local Move = __ATLAS_REQUIRE("@s/movement").Move
+local Tween = __ATLAS_REQUIRE("@s/movement/tween")
 local Walk = __ATLAS_REQUIRE("@s/movement/walk")
 local WalkTo = Walk.WalkTo
 local BossLoot = __ATLAS_REQUIRE("@s/features/boss_loot")
@@ -23278,13 +23507,16 @@ local function get_root_yaw(root)
 	return nil
 end
 
+local BOSS_TURN_RATE = 10.0
+
 local function step_boss_move(
 	humanoid,
 	root,
 	target,
 	dt,
 	use_tween,
-	spd
+	spd,
+	cur_yaw
 )
 	local pos = root.Position
 	local dx = target.X - pos.X
@@ -23294,7 +23526,7 @@ local function step_boss_move(
 		pcall(function()
 			humanoid:Move(Vector3.zero, false)
 		end)
-		return
+		return cur_yaw
 	end
 
 	if use_tween then
@@ -23306,11 +23538,18 @@ local function step_boss_move(
 		local nx = pos.X + dx * scale
 		local nz = pos.Z + dz * scale
 		local next_pos = Vector3.new(nx, pos.Y, nz)
+		local next_yaw = cur_yaw
+		if Tween and Tween.LookYaw and Tween.StepYaw and (not Tween.ShouldAutoRotate or Tween.ShouldAutoRotate()) then
+			local desired_yaw = Tween.LookYaw(dx, dz)
+			local base_yaw = cur_yaw or get_root_yaw(root) or desired_yaw
+			next_yaw = Tween.StepYaw(base_yaw, desired_yaw, BOSS_TURN_RATE, dt)
+		else
+			next_yaw = get_root_yaw(root) or cur_yaw
+		end
 		pcall(function()
 			if typeof((root).CFrame) == "CFrame" then
-				local ry = get_root_yaw(root)
-				if ry then
-					root.CFrame = CFrame.new(next_pos) * (CFrame).Angles(0, ry, 0)
+				if next_yaw and type((CFrame).Angles) == "function" then
+					root.CFrame = CFrame.new(next_pos) * (CFrame).Angles(0, next_yaw, 0)
 				else
 					root.CFrame = CFrame.new(next_pos)
 				end
@@ -23320,13 +23559,18 @@ local function step_boss_move(
 			root.AssemblyLinearVelocity = Vector3.zero
 			root.AssemblyAngularVelocity = Vector3.zero
 		end)
+		return next_yaw
 	else
 		local inv = 1 / dist
 		humanoid:Move(Vector3.new(dx * inv, 0, dz * inv), false)
+		return cur_yaw
 	end
 end
 
 local function wait_boss_step(use_tween)
+	if use_tween and Tween and Tween.WaitVisualStep then
+		return math.clamp(Tween.WaitVisualStep(), 1 / 240, 0.08)
+	end
 	local rs = Services.RunService
 	local sig = if rs then (if use_tween then rs.Heartbeat else rs.PreRender) else nil
 	if sig then
@@ -23465,6 +23709,7 @@ local function diamond_fight(
 	local last_boss_pos = nil
 	local cached_boss = nil
 	local cached_boss_root = nil
+	local boss_yaw = if State.Root then get_root_yaw(State.Root) else nil
 
 	-- Start at the vertex closest to where the player entered
 	if State.Root then
@@ -23536,7 +23781,7 @@ local function diamond_fight(
 			next_rev_ok,
 			os.clock()
 		)
-		step_boss_move(humanoid, root, goal, dt, use_tween, spd)
+		boss_yaw = step_boss_move(humanoid, root, goal, dt, use_tween, spd, boss_yaw)
 	end
 
 	if State.Humanoid then
@@ -23569,6 +23814,7 @@ local function run_tunnel_bear()
 	local slip_dir = 0
 	local away_dir = -1
 	local killed = false
+	local boss_yaw = if State.Root then get_root_yaw(State.Root) else nil
 
 	while os.clock() < deadline and State.Active and not Context.Cancelled do
 		if not Remotes.IsMobReady("TunnelBear") then
@@ -23628,7 +23874,7 @@ local function run_tunnel_bear()
 		if should_jump and Walk and Walk.Jump then
 			Walk.Jump()
 		end
-		step_boss_move(humanoid, root, goal, dt, use_tween, spd)
+		boss_yaw = step_boss_move(humanoid, root, goal, dt, use_tween, spd, boss_yaw)
 	end
 
 	if State.Humanoid then
@@ -30218,6 +30464,16 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.14.0 (Atlas Clean — Smooth Tween Turning & Accurate WalkSpeed Tokens)",
+		Changes = {
+			"Added exponential shortest-arc body yaw turning (WrapAngle / LookYaw / StepYaw, TURN_RATE=10 rad/s) & display-locked PreRender cadence in movement/tween.luau so gliding, long-range TweenTo (native quaternion slerp), and boss stepping turn smoothly instead of sliding sideways/backwards",
+			"Added continuous heading/velocity blending across consecutive GlideTo token hops (STEER_RATE=14, tightening to 100% inside 6 studs so tokens never get orbited) and preserved HoldAt arrival yaw",
+			"Added ShiftLock & BodyGyro arbitration (ShouldAutoRotate) so face_bubbles/face_blooms/face_fires and manual ShiftLock never fight auto-rotation",
+			"Wired shared smooth yaw + WaitVisualStep into 18.combat.luau (King Beetle diamond & Tunnel Bear kite)",
+			"Fixed missed tokens on high Custom WalkSpeed: proportional Humanoid:Move deceleration inside brake distance, tight 2.5 XZ / 4.2 3D arrival gate, 0.25s server-confirm hold with momentum recentering (never deletes bucket[id] prematurely or detours to 34.flower), live re-steered arrival on duped tokens (19/20/22), and uninflated catch radius + hold recentering in falling/farm.luau",
+		},
+	},
 	{
 		Version = "v1.13.9 (Atlas Clean — Fix Follow Player)",
 		Changes = {

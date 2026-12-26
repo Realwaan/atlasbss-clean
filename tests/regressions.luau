@@ -350,6 +350,8 @@ end)
 
 check("Mock TweenTo checks duration, endpoint, final collision flag and pre-cancellation", function()
 	local services = MODS["@s/services"]
+	local saved_tween_mod = MODS["@s/movement/tween"]
+	local saved_rs = services.RunService
 	Vector3.zero = Vector3.new(0, 0, 0)
 	local old_v3_new = Vector3.new
 	Vector3.new = function(x, y, z)
@@ -419,6 +421,8 @@ check("Mock TweenTo checks duration, endpoint, final collision flag and pre-canc
 	Config.Set("tween_enabled", false, true)
 	settings.RestoreVisuals()
 	Vector3.new = old_v3_new
+	services.RunService = saved_rs
+	MODS["@s/movement/tween"] = saved_tween_mod
 end)
 
 check("Mock Heartbeat checks WalkSpeed update and restoration", function()
@@ -1165,8 +1169,7 @@ check("v1.13.4: Accurate tween token collection (tight in-field radius, HoldAt s
 		if on_hb_wait then on_hb_wait(hb_waits) end
 		return 0.016
 	end
-	local pre_sig = signal()
-	pre_sig.Wait = function() return 0.016 end
+	local pre_sig = hb_sig
 
 	local svc = {}
 	for k, val in pairs(saved_svc) do svc[k] = val end
@@ -2032,6 +2035,463 @@ check("v1.13.9: Follow Player dropdown populates server players & 30.follow trac
 	MODS["@s/services"] = saved_svc
 	MODS["@s/tasks/main/30.follow"] = saved_follow_mod
 	workspace.FindFirstChild = saved_ws_find
+end)
+
+check("v1.14.0: Smooth yaw turning, PreRender cadence, ShiftLock/Gyro arbitration, curved GlideTo & boss yaw", function()
+	local saved_svc = MODS["@s/services"]
+	local saved_v3 = Vector3
+	local saved_cf = CFrame
+	local saved_enum = Enum
+	local saved_active = MockState.Active
+	local saved_cancel = MockState.Context.Cancelled
+	local saved_cancel2 = MockState.Context.Cancelled2
+	local saved_root = MockState.Root
+	local saved_hum = MockState.Humanoid
+	local saved_char = MockState.Character
+	local saved_fpos = MockState.FieldPosition
+	local saved_fsize = MockState.FieldSize
+	local saved_gyro = MockState.Gyro
+	local saved_tween_mod = MODS["@s/movement/tween"]
+	local saved_walk = MODS["@s/movement/walk"]
+
+	local function make_v3(x, y, z)
+		return setmetatable({ X = x, Y = y, Z = z }, {
+			__sub = function(a, b)
+				local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
+				return setmetatable({ X = dx, Y = dy, Z = dz, Magnitude = math.sqrt(dx * dx + dy * dy + dz * dz) }, {})
+			end,
+		})
+	end
+	local v3_zero = make_v3(0, 0, 0)
+	Vector3 = { new = make_v3, zero = v3_zero }
+
+	local function make_cf(pos, yaw)
+		local y = yaw or 0
+		return setmetatable({
+			Position = pos,
+			Yaw = y,
+			ToOrientation = function(self)
+				return 0, self.Yaw, 0
+			end,
+		}, {
+			__mul = function(a, b)
+				return make_cf(a.Position, (a.Yaw or 0) + (b.Yaw or 0))
+			end,
+		})
+	end
+	local old_typeof = typeof
+	local function mock_typeof(v)
+		if type(v) == "table" and v.ToOrientation ~= nil and v.Position ~= nil then
+			return "CFrame"
+		end
+		return old_typeof(v)
+	end
+	local function load_mod_cf(key, modname)
+		local fn, err = loadstring("local typeof = select(1, ...)\n" .. FILES[key], "=" .. modname)
+		assert(fn, "Compile failed " .. modname .. ": " .. tostring(err))
+		local res = fn(mock_typeof)
+		MODS[modname] = res
+		return res
+	end
+	CFrame = {
+		new = function(pos)
+			return make_cf(pos, 0)
+		end,
+		Angles = function(_, yaw, _)
+			return make_cf(v3_zero, yaw)
+		end,
+	}
+	typeof = mock_typeof
+	Enum = {
+		MouseBehavior = { LockCenter = 1, Default = 0 },
+		EasingStyle = { Linear = 1 },
+		EasingDirection = { Out = 1 },
+	}
+	TweenInfo = { new = function(dur, style, dir) return { Time = dur, EasingStyle = style, EasingDirection = dir } end }
+
+	local prerender_waits = 0
+	local hb_waits = 0
+	local step_dt = 0.05
+	local prerender_sig = {
+		Wait = function()
+			prerender_waits += 1
+			return step_dt
+		end,
+		Connect = function() return { Disconnect = function() end } end,
+	}
+	local hb_sig = {
+		Wait = function()
+			hb_waits += 1
+			return step_dt
+		end,
+		Connect = function() return { Disconnect = function() end } end,
+	}
+	local stepped_sig = {
+		Connect = function() return { Disconnect = function() end } end,
+	}
+	local uis = { MouseBehavior = 0 }
+	local last_goal_cf = nil
+	local svc = {}
+	for k, val in pairs(saved_svc) do svc[k] = val end
+	svc.UserInputService = uis
+	svc.RunService = { PreRender = prerender_sig, Heartbeat = hb_sig, Stepped = stepped_sig }
+	svc.TweenService = {
+		Create = function(_, inst, _, props)
+			last_goal_cf = props.CFrame
+			local done_cb
+			return {
+				Completed = { Connect = function(_, fn) done_cb = fn; return { Disconnect = function() end } end },
+				Play = function()
+					inst.CFrame = props.CFrame
+					inst.Position = props.CFrame.Position
+					if done_cb then done_cb() end
+				end,
+				Cancel = function() end,
+			}
+		end,
+	}
+	MODS["@s/services"] = svc
+	MODS["@s/movement/walk"] = { Stopped = function(h) return h.Health == 0 or MockState.Context.Cancelled == true end }
+
+	local tween = load_mod_cf("movement/tween", "@s/movement/tween")
+
+	-- 1. LookYaw matches Roblox -Z forward convention & WrapAngle takes shortest arc
+	assert(math.abs(tween.LookYaw(0, -1) - 0) < 1e-6, "-Z forward must be yaw 0")
+	assert(math.abs(tween.LookYaw(1, 0) - (-math.pi / 2)) < 1e-6, "+X east must be yaw -pi/2")
+	assert(math.abs(math.abs(tween.LookYaw(0, 1)) - math.pi) < 1e-6, "+Z south must be yaw +-pi")
+	assert(math.abs(tween.LookYaw(-1, 0) - (math.pi / 2)) < 1e-6, "-X west must be yaw +pi/2")
+	local wrap_delta = tween.WrapAngle(math.rad(-170) - math.rad(170))
+	assert(math.abs(wrap_delta - math.rad(20)) < 1e-6, "WrapAngle must choose +20 deg shortest arc across +-180")
+
+	-- 2. StepYaw is frame-rate independent (2 x 0.05s == 1 x 0.10s) with zero overshoot
+	local y_two = tween.StepYaw(tween.StepYaw(0, -math.pi / 2, 10.0, 0.05), -math.pi / 2, 10.0, 0.05)
+	local y_one = tween.StepYaw(0, -math.pi / 2, 10.0, 0.10)
+	assert(math.abs(y_two - y_one) < 1e-5, "StepYaw must be frame-rate independent")
+	assert(y_one < 0 and y_one > -math.pi / 2, "StepYaw must approach target smoothly without overshoot")
+
+	-- 3. ShouldAutoRotate defers to ShiftLock and active BodyGyro
+	uis.MouseBehavior = Enum.MouseBehavior.Default
+	MockState.Gyro = nil
+	assert(tween.ShouldAutoRotate() == true, "Auto-rotate should run in normal third-person")
+	uis.MouseBehavior = Enum.MouseBehavior.LockCenter
+	assert(tween.ShouldAutoRotate() == false, "Auto-rotate must yield to ShiftLock (LockCenter)")
+	uis.MouseBehavior = Enum.MouseBehavior.Default
+	MockState.Gyro = { Parent = {}, MaxTorque = make_v3(0, 4000, 0) }
+	assert(tween.ShouldAutoRotate() == false, "Auto-rotate must yield to active BodyGyro")
+	MockState.Gyro = nil
+
+	-- 4. Curved GlideTo multi-hop: hop1 (+X) -> hop2 (+Z) curves smoothly, converges cleanly, resets on ReleaseGlide
+	local root_data = {
+		Position = make_v3(0, 7, 0),
+		CFrame = make_cf(make_v3(0, 7, 0), 0),
+		AssemblyLinearVelocity = v3_zero,
+		AssemblyAngularVelocity = v3_zero,
+	}
+	local root = setmetatable({}, {
+		__index = root_data,
+		__newindex = function(_, k, v)
+			root_data[k] = v
+			if k == "CFrame" then
+				root_data.Position = v.Position
+			end
+		end,
+	})
+	MockState.Active = true
+	MockState.Context.Cancelled = nil
+	MockState.Context.Cancelled2 = nil
+	MockState.FieldPosition = make_v3(0, 4, 0)
+	MockState.FieldSize = make_v3(80, 1, 80)
+	MockState.Root = root
+	MockState.Humanoid = { Health = 100, WalkSpeed = 32, Move = function() end }
+	MockState.Character = { GetDescendants = function() return {} end }
+	Config.Set("tween_enabled", true, true)
+	Config.Set("tween_farm", true, true)
+	Config.Set("tween_speed", 40, true) -- 2 studs/step at dt=0.05
+
+	step_dt = 0.05
+	prerender_waits = 0
+	assert(tween.GlideTo(make_v3(10, 7, 0), 40) == true)
+	assert(prerender_waits > 0 and hb_waits == 0, "GlideTo must use PreRender cadence before Heartbeat")
+	local yaw_after_east = root.CFrame.Yaw
+	assert(yaw_after_east < -1.0, "GlideTo east should rotate yaw toward -pi/2, got " .. tostring(yaw_after_east))
+
+	-- Hop 2 turns 90 deg south (+Z > 6 studs away): frame 1 keeps positive X drift (curve), then converges dead-center
+	local start_x2, start_z2 = root.Position.X, root.Position.Z
+	local first_step_x = nil
+	local first_step_yaw = nil
+	local prev_wait = prerender_sig.Wait
+	local hop2_steps = 0
+	prerender_sig.Wait = function()
+		if hop2_steps == 1 then
+			first_step_x = root.Position.X
+			first_step_yaw = root.CFrame.Yaw
+		end
+		hop2_steps += 1
+		prerender_waits += 1
+		return step_dt
+	end
+	assert(tween.GlideTo(make_v3(start_x2, 7, start_z2 + 20), 40) == true)
+	prerender_sig.Wait = prev_wait
+	assert(first_step_x and first_step_x > start_x2 + 0.1,
+		"Curved GlideTo frame 1 after +X->+Z turn must retain +X momentum (got dx=" .. tostring((first_step_x or start_x2) - start_x2) .. ")")
+	assert(first_step_yaw and first_step_yaw < yaw_after_east,
+		"GlideTo must smoothly sweep yaw from east (-pi/2) toward south (-pi) without snapping")
+	assert(math.abs(root.Position.X - start_x2) < 0.05 and math.abs(root.Position.Z - (start_z2 + 20)) < 0.05,
+		"Curved GlideTo must lock tight inside 6 studs and finish dead-center without orbiting")
+
+	-- ReleaseGlide clears persistent heading/velocity so next hop starts crisp
+	tween.ReleaseGlide()
+	local saved_x = root.Position.X
+	local saved_z = root.Position.Z
+	assert(tween.GlideTo(make_v3(saved_x - 10, 7, saved_z), 40) == true)
+	assert(root.CFrame.Yaw > 1.0, "Post-ReleaseGlide hop west should smoothly face +pi/2")
+
+	-- 5. Long-range TweenTo sets destination quaternion yaw facing travel direction
+	last_goal_cf = nil
+	assert(tween.TweenTo(make_v3(saved_x - 10, 7, saved_z - 50), 50, true) == true)
+	assert(last_goal_cf and math.abs(last_goal_cf.Yaw - 0) < 1e-4, "TweenTo north (-Z) goal CFrame must face yaw 0")
+
+	-- 6. Boss combat smooth yaw uses tween.LookYaw/StepYaw & PreRender cadence
+	MODS["@s/movement/tween"] = tween
+	MODS["@s/movement"] = { Move = function() return true end }
+	local combat = load_mod_cf("tasks/main/18.combat", "@s/tasks/main/18.combat")
+	local kb_ready = true
+	local kb_steps = 0
+	local kb_yaws = {}
+	local kb_boss_root = { Position = make_v3(180, 4, 210), Parent = {}, IsA = function(_, c) return c == "BasePart" end }
+	local kb_model = {
+		Name = "King Beetle",
+		Parent = {},
+		FindFirstChild = function(_, n) if n == "HumanoidRootPart" then return kb_boss_root end return nil end,
+		FindFirstChildWhichIsA = function(_, c) if c == "BasePart" then return kb_boss_root end return nil end,
+	}
+	local saved_ws_find = workspace.FindFirstChild
+	local old_is_ready = MOCK_REMOTES.IsMobReady
+	workspace.FindFirstChild = function(self, name)
+		if name == "Monsters" then return { GetChildren = function() return if kb_ready then { kb_model } else {} end } end
+		if name == "Collectibles" then return { GetChildren = function() return {} end } end
+		return saved_ws_find(self, name)
+	end
+	MOCK_REMOTES.IsMobReady = function(name) return name == "King Beetle Cave" and kb_ready end
+	prerender_sig.Wait = function()
+		kb_steps += 1
+		table.insert(kb_yaws, root.CFrame.Yaw)
+		if kb_steps >= 4 then kb_ready = false end
+		return 0.05
+	end
+	root.CFrame = make_cf(make_v3(180, 4, 164), 0)
+	Config.Set("king_beetle", true, true)
+	Config.Set("tween_enabled", true, true)
+	Config.Set("tween_speed", 60, true)
+	combat.RunKingBeetle()
+	assert(kb_steps >= 4 and #kb_yaws >= 4, "King Beetle fight must step on PreRender cadence under tween mode")
+	assert(kb_yaws[2] ~= 0 and kb_yaws[4] ~= kb_yaws[2],
+		"King Beetle boss stepping must smoothly rotate yaw each frame instead of freezing at 0")
+
+	Config.Set("king_beetle", false, true)
+	Config.Set("tween_enabled", false, true)
+	Config.Set("tween_farm", false, true)
+	workspace.FindFirstChild = saved_ws_find
+	MOCK_REMOTES.IsMobReady = old_is_ready
+	typeof = old_typeof
+	Vector3 = saved_v3
+	CFrame = saved_cf
+	Enum = saved_enum
+	MODS["@s/services"] = saved_svc
+	MODS["@s/movement/tween"] = saved_tween_mod
+	MODS["@s/movement/walk"] = saved_walk
+	MockState.Active = saved_active
+	MockState.Context.Cancelled = saved_cancel
+	MockState.Context.Cancelled2 = saved_cancel2
+	MockState.Root = saved_root
+	MockState.Humanoid = saved_hum
+	MockState.Character = saved_char
+	MockState.FieldPosition = saved_fpos
+	MockState.FieldSize = saved_fsize
+	MockState.Gyro = saved_gyro
+end)
+
+check("v1.14.0: High WalkSpeed token collection (proportional brake, 3D sphere, server confirm + recenter, duped & falling)", function()
+	local saved_svc = MODS["@s/services"]
+	local saved_mov = MODS["@s/movement"]
+	local saved_v3 = Vector3
+	local saved_root = MockState.Root
+	local saved_hum = MockState.Humanoid
+	local saved_fpos = MockState.FieldPosition
+	local saved_fname = MockState.FieldName
+	local saved_cancel = MockState.Context.Cancelled
+	local saved_cancel2 = MockState.Context.Cancelled2
+	local saved_rp = RaycastParams
+	local saved_cave = workspace.Cave
+	local saved_enum = Enum
+	local saved_get_field = MODS["@s/tasks/farm/get_field"]
+	local saved_duped_task = registered_tasks.dupedtokens
+
+	local function v3(x, y, z)
+		return setmetatable({ X = x, Y = y, Z = z }, {
+			__add = function(a, b) return v3(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end,
+			__sub = function(a, b)
+				local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
+				return setmetatable({ X = dx, Y = dy, Z = dz, Magnitude = math.sqrt(dx * dx + dy * dy + dz * dz) }, getmetatable(a))
+			end,
+		})
+	end
+	Vector3 = { new = v3, zero = v3(0, 0, 0) }
+	RaycastParams = { new = function() return {} end }
+	workspace.Cave = {}
+	Enum = { RaycastFilterType = { Include = 1 }, EasingStyle = { Linear = 1 }, EasingDirection = { Out = 1 } }
+
+	local move_calls = {}
+	local step_hook = nil
+	local pre_sig = signal()
+	pre_sig.Wait = function()
+		if step_hook then step_hook() end
+		return 0.016
+	end
+	local hb_sig = signal()
+	hb_sig.Wait = function()
+		if step_hook then step_hook() end
+		return 0.016
+	end
+	local svc = {}
+	for k, val in pairs(saved_svc) do svc[k] = val end
+	svc.RunService = { PreRender = pre_sig, Heartbeat = hb_sig, Stepped = signal() }
+	MODS["@s/services"] = svc
+
+	local root = make_part(v3(0, 7, 0))
+	local hum = {
+		Health = 100,
+		WalkSpeed = 100,
+		Move = function(_, vec)
+			table.insert(move_calls, vec)
+		end,
+	}
+	MockState.Root = root
+	MockState.Humanoid = hum
+	MockState.FieldPosition = v3(0, 4, 0)
+	MockState.FieldName = "Rose Field"
+	MockState.Context.Cancelled = nil
+	MockState.Context.Cancelled2 = nil
+	Config.Set("tween_enabled", false, true)
+	Config.Set("tween_farm", false, true)
+
+	local mov = load_mod("movement/init", "@s/movement")
+	local items = MODS["@s/listeners/state"].Items
+	items.TokensIdMap = items.TokensIdMap or {}
+
+	-- 1. Tracked token at (10, 7, 0): at 3.5 studs must NOT delete token prematurely; brakes proportionally;
+	--    on arrival (<=2.5 XZ, <4.2 3D) holds with Move(0,0,0), recenters if drifted >1.25, exits on Collect, returns false
+	local tok_bucket = { [404] = v3(10, 7, 0) }
+	items.TokensIdMap[404] = { End = os.clock() + 10, Bucket1 = tok_bucket }
+	root.Position = v3(6.5, 7, 0) -- 3.5 studs away (old code deleted token here!)
+	move_calls = {}
+	local tick = 0
+	step_hook = function()
+		tick += 1
+		if tick == 1 then
+			-- Simulate braking approach moving into (8.5, 7, 0) -> 1.5 studs from token
+			root.Position = v3(8.5, 7, 0)
+		elseif tick == 2 then
+			-- Momentum overshoot to (12.0, 7, 0) -> 2.0 studs past token (> 1.25 recenter threshold!)
+			root.Position = v3(12.0, 7, 0)
+		elseif tick == 3 then
+			-- Pull back to center and server fires CollectibleEvent("Collect")
+			root.Position = v3(10.0, 7, 0)
+			tok_bucket[404] = nil
+			items.TokensIdMap[404] = nil
+		end
+	end
+	local fp_res = mov.FarmParticle(v3(10, 7, 0), 4, tok_bucket, 404, true)
+	step_hook = nil
+	assert(fp_res == false, "WalkSpeed tracked token must return false so run_fallback() chains to next token")
+	assert(#move_calls >= 3, "Expected approach + hold + recenter Move calls, got " .. tostring(#move_calls))
+	local c1 = move_calls[1]
+	assert(c1.X > 0 and c1.X < 0.5, "At 3.5 studs w/ WS=100 (brake_d=14), Move X must brake smoothly (got " .. tostring(c1.X) .. ")")
+	local saw_recenter_west = false
+	for _, mc in ipairs(move_calls) do
+		if mc.X < 0 then saw_recenter_west = true end
+	end
+	assert(saw_recenter_west, "Hold loop must steer back (-X) when high-WS momentum overshoots past 1.25 studs")
+
+	-- 2. Duped token walk (22.dupedtokens): live re-steer when player drifts perpendicular + stop inside 2.0 studs
+	items.DupedTokens = items.DupedTokens or {}
+	table.clear(items.DupedTokens)
+	local duped_tok = { Position = v3(10, 7, 0), IconId = "rbxassetid://1", End = os.clock() + 10 }
+	items.DupedTokens[1] = duped_tok
+	Config.Values["duped_tokens_wl"] = { ["rbxassetid://1"] = true }
+	MODS["@s/tasks/farm/get_field"] = function() return "Rose Field" end
+	load_mod("utils/constants/duped_tokens", "@s/utils/constants/duped_tokens")
+	load_mod("tasks/farm/duped/22.dupedtokens", "@s/tasks/farm/duped/22.dupedtokens")
+	root.Position = v3(0, 7, 0)
+	move_calls = {}
+	tick = 0
+	step_hook = function()
+		tick += 1
+		if tick == 1 then
+			-- Simulate lateral overshoot (+Z drift): next Move MUST steer -Z (old frozen move_dir stayed Z=0!)
+			root.Position = v3(6, 7, 5)
+		elseif tick == 2 then
+			root.Position = v3(9.5, 7, 0.5)
+		elseif tick == 3 then
+			duped_tok.ChargeStart = os.clock() - 2 -- finish hold after stopping at center
+		end
+	end
+	registered_tasks.dupedtokens(MockState.Context)
+	step_hook = nil
+	local saw_z_correction = false
+	local saw_stop = false
+	for _, mc in ipairs(move_calls) do
+		if mc.Z < -0.1 then saw_z_correction = true end
+		if mc.X == 0 and mc.Z == 0 then saw_stop = true end
+	end
+	assert(saw_z_correction, "dupedtokens walk must re-steer dynamically (-Z) instead of freezing initial move_dir")
+	assert(saw_stop, "dupedtokens walk must brake to Move(0,0,0) on arrival instead of running past")
+	table.clear(items.DupedTokens)
+
+	-- 3. falling/farm.luau at WS=120: must NOT inflate radius 5.0 -> 7.0 & must steer back inside circle if drifted
+	local falling_farm = load_mod("tasks/farm/falling/farm", "@s/tasks/farm/falling/farm")
+	hum.WalkSpeed = 120
+	local fall_tgt = v3(10, 4, 0)
+	local fall_bucket = { [fall_tgt] = { End = os.clock() + 5 } }
+	root.Position = v3(4.2, 7, 0) -- 5.8 studs away (old code inflated 5.0->7.0 and stopped outside!)
+	move_calls = {}
+	tick = 0
+	step_hook = function()
+		tick += 1
+		if tick == 1 then
+			root.Position = v3(8.0, 7, 0) -- inside 5.0
+		elseif tick == 2 then
+			root.Position = v3(16.0, 7, 0) -- drifted outside 5.0 during hold!
+		elseif tick == 3 then
+			fall_bucket[fall_tgt] = nil
+		end
+	end
+	local ff_ok = falling_farm(MockState.Context, fall_bucket, fall_tgt, 25, false)
+	step_hook = nil
+	assert(ff_ok == true)
+	assert(move_calls[1] and move_calls[1].X > 0 and move_calls[1].X < 0.6,
+		"falling/farm must keep moving at 5.8 studs (no radius inflation past 5.0) and brake smoothly")
+	local saw_hold_back = false
+	for _, mc in ipairs(move_calls) do
+		if mc.X < -0.1 then saw_hold_back = true end
+	end
+	assert(saw_hold_back, "falling/farm hold must steer back inside circle if momentum drifted player out")
+
+	Config.Values["duped_tokens_wl"] = {}
+	registered_tasks.dupedtokens = saved_duped_task
+	MODS["@s/tasks/farm/get_field"] = saved_get_field
+	MODS["@s/services"] = saved_svc
+	MODS["@s/movement"] = saved_mov
+	Vector3 = saved_v3
+	RaycastParams = saved_rp
+	workspace.Cave = saved_cave
+	Enum = saved_enum
+	MockState.Root = saved_root
+	MockState.Humanoid = saved_hum
+	MockState.FieldPosition = saved_fpos
+	MockState.FieldName = saved_fname
+	MockState.Context.Cancelled = saved_cancel
+	MockState.Context.Cancelled2 = saved_cancel2
 end)
 
 print("PASS_UNITS: original suite and regression checks passed")

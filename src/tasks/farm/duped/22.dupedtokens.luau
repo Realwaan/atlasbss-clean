@@ -104,12 +104,12 @@ Manager.Add("dupedtokens", function(context)
 				true
 			)
 		end
-	elseif mdist_sq >= 16 then
-		const inv = 1 / math.sqrt(mdist_sq)
-		const move_dir = Vector3.new(mdx * inv, 0, mdz * inv)
+	elseif mdist_sq >= 4 then
+		const tx, tz = nearest.Position.X, nearest.Position.Z
 		const start = os.clock()
 		local last = start_pos
 		local stuck = 0
+		local arrived_at: number? = nil
 
 		while true do
 			if context.Cancelled or context.Cancelled2 or id and not Bucket[id] then
@@ -117,21 +117,42 @@ Manager.Add("dupedtokens", function(context)
 			end
 
 			if nearest.ChargeStart then
+				humanoid:Move(Vector3.zero, false)
 				break
 			end
 
-			humanoid:Move(move_dir, false)
+			const cur = root.Position
+			const cdx, cdz = tx - cur.X, tz - cur.Z
+			const cd_sq = cdx * cdx + cdz * cdz
+			if cd_sq <= 4.0 then
+				humanoid:Move(Vector3.zero, false)
+				if not arrived_at then
+					arrived_at = os.clock()
+				elseif (os.clock() - arrived_at) >= 0.25 then
+					break
+				end
+				PreRender:Wait()
+				continue
+			end
+
+			arrived_at = nil
+			const dist = math.sqrt(cd_sq)
+			const ws = math.clamp(humanoid.WalkSpeed, 16, 200)
+			const brake_d = math.clamp(ws * 0.14, 3.0, 14.0)
+			const scale = if dist < brake_d then math.clamp(dist / brake_d, 0.2, 1.0) else 1.0
+			const inv = scale / dist
+			humanoid:Move(Vector3.new(cdx * inv, 0, cdz * inv), false)
 			const dt = PreRender:Wait()
 
-			const cur = root.Position
-			const ldx, ldy, ldz = cur.X - last.X, cur.Y - last.Y, cur.Z - last.Z
+			const cur_after = root.Position
+			const ldx, ldy, ldz = cur_after.X - last.X, cur_after.Y - last.Y, cur_after.Z - last.Z
 			if os.clock() - start > 0.2 and (ldx * ldx + ldy * ldy + ldz * ldz) < 0.01 then
 				stuck += dt
 				if stuck > 0.1 then
 					return true
 				end
 			else
-				last = cur
+				last = cur_after
 				stuck = 0
 			end
 		end

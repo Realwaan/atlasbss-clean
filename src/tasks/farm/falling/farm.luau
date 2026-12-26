@@ -18,13 +18,13 @@ return function<V>(
 ): boolean
 	const root, humanoid = State.Root, State.Humanoid
 	const base_r = math.sqrt(math.max(range_sq, 1))
+	const eff_r_sq = base_r * base_r
 	const tx, tz = target.X, target.Z
 
 	const start = os.clock()
 	local win_dt = 0
 	local win_start_dist: number? = nil
-	local last_ws = -1
-	local eff_r_sq = base_r * base_r
+	local last_move_scale = 1.0
 	local position = root.Position
 
 	while true do
@@ -36,11 +36,6 @@ return function<V>(
 		const dz = tz - position.Z
 		const distance = dx * dx + dz * dz
 		const ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
-		if ws ~= last_ws then
-			last_ws = ws
-			const eff_r = base_r + math.clamp((ws - 40) * 0.04, 0, 2)
-			eff_r_sq = eff_r * eff_r
-		end
 
 		if distance < eff_r_sq then
 			break
@@ -64,11 +59,16 @@ return function<V>(
 			continue
 		end
 
-		if distance > 0 then
-			const inv = 1 / math.sqrt(distance)
+		if distance > 1e-4 then
+			const dist = math.sqrt(distance)
+			const brake_d = math.clamp(ws * 0.14, 3.0, 14.0)
+			const scale = if dist < brake_d then math.clamp(dist / brake_d, 0.2, 1.0) else 1.0
+			const inv = scale / dist
 			humanoid:Move(Vector3.new(dx * inv, 0, dz * inv), false)
+			last_move_scale = scale
 		else
 			humanoid:Move(Vector3.zero, false)
+			last_move_scale = 0
 		end
 		const dt = PreRender:Wait()
 
@@ -85,7 +85,7 @@ return function<V>(
 					const cdx = tx - position.X
 					const cdz = tz - position.Z
 					const cur_dist = math.sqrt(cdx * cdx + cdz * cdz)
-					const expected = math.max(1.5, ws * 0.12) * win_dt
+					const expected = math.max(1.0, ws * math.max(last_move_scale, 0.2) * 0.12) * win_dt
 					if (win_start_dist - cur_dist) < expected then
 						return true
 					end
@@ -100,10 +100,22 @@ return function<V>(
 	end
 
 	while not context.Cancelled and not context.Cancelled2 and bucket[target] do
-		if disable_movement then
+		const cur = root.Position
+		const hdx, hdz = tx - cur.X, tz - cur.Z
+		const hdist_sq = hdx * hdx + hdz * hdz
+		if hdist_sq > eff_r_sq then
+			const hdist = math.sqrt(hdist_sq)
+			const ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+			const brake_d = math.clamp(ws * 0.14, 3.0, 14.0)
+			const scale = if hdist < brake_d then math.clamp(hdist / brake_d, 0.2, 1.0) else 1.0
+			const inv = scale / hdist
+			humanoid:Move(Vector3.new(hdx * inv, 0, hdz * inv), false)
+			PreRender:Wait()
+		elseif disable_movement then
 			humanoid:Move(Vector3.zero, false)
 			PreRender:Wait()
 		else
+			humanoid:Move(Vector3.zero, false)
 			Heartbeat:Wait()
 		end
 	end
