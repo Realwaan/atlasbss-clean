@@ -1,5 +1,13 @@
 return {
 	{
+		Version = "v1.13.1 (Atlas Clean — Auto Progression & Auto Quest Priority Fixes)",
+		Changes = {
+			"Fixed Auto Progression (features/progression.luau): wired real BSS ReplicatedStorage.ItemPackages (PlayerHas, GetCost, CanPurchase/CheckRequirements), array+dict ownership detection across Accessories/Backpacks/Collectors, real cache.UnlockedCells slot count, fixed AceShop -> BadgeBearersGuild & Coconut Canister RefreshingVial, exact itemToPack Purchase + Auto-Equip payload, and 60s failed-purchase backoff eliminating infinite shop loops",
+			"Overhauled Auto Quest prioritization (features/quests.luau + 20.quests.luau): attached NPC & ProgressRatio to all task buckets, fixed substring bear rank matching for Beesmas bears ('Bee Bear 2025/2026'), sorted Priority queue by Xmas -> Bear Rank -> Progress, integrated Rage into farm field scoring so it is never overwritten, and added multi-quest field overlap, color-to-field synergy, completion-proximity, and sticky hysteresis scoring",
+			"Added cache-busting (?t=os.time()) and local-override warning to dist/loader.luau so stale local or CDN copies never silently mask updates",
+		},
+	},
+	{
 		Version = "v1.13.0 (Atlas Clean — Navmesh Packing & Runtime Hot-Path Optimization)",
 		Changes = {
 			"Packed 3,459-node navmesh waypoints & 22,153 connection edges with lossless VLQ-64 delta + symmetric/directed split encoding (scripts/pack_navmesh.py --verify): 460 KB -> 42.7 KB (-90.7%), cutting dist/script.luau by ~390 KB (-30%) and navmesh cold load by ~12.8x",

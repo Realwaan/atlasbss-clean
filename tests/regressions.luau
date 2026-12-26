@@ -827,4 +827,138 @@ check("v1.13.0: HiveCells O(1) lookup parity, Planters readiness-before-smoking 
 	assert(dialog_attempts == 2, "Attempted NPC claim must not be throttled out on synchronous retry, got " .. tostring(dialog_attempts))
 end)
 
+check("v1.13.1: Auto Progression ItemPackages/array ownership/backoff & Auto Quest overlap/bear/Rage priority", function()
+	-- 1. Auto Progression: real BSS array ownership (Collectors, Backpacks, Accessories), UnlockedCells, BadgeBearersGuild, backoff & auto-equip
+	local prog = load_mod("features/progression", "@s/features/progression")
+	prog.ResetRoute()
+	local shops = MODS["@s/movement/shops"]
+	assert(prog.ResolveShopPos("AceShop") == shops.BadgeBearersGuild, "AceShop alias must resolve to BadgeBearersGuild")
+	local owned_cache = {
+		UnlockedCells = 38,
+		Collectors = { "Porcelain Dipper" },
+		Backpacks = { "Porcelain Port-O-Hive" },
+		Accessories = { "Honeycomb Belt", "Cobalt Guard" },
+		Eggs = { RedExtract = 100, Stinger = 100, Oil = 50, Glitter = 25 },
+	}
+	local step, missing, next_slot = prog.EvaluateNextStep(owned_cache)
+	assert(step and step.Name == "Crimson Guard", "Array ownership must skip Dipper/Port-O-Hive/Belt/Cobalt, got " .. tostring(step and step.Name))
+	assert(next_slot == 39, "Next hive slot must use cache.UnlockedCells + 1, got " .. tostring(next_slot))
+
+	-- Live ItemPackages.CanPurchase == false blocks purchase cleanly
+	local rs = MODS["@s/services"].ReplicatedStorage
+	rs.ItemPackages = {
+		PlayerHas = function(pack, c)
+			return pack.Type == "Porcelain Dipper"
+		end,
+		CanPurchase = function() return false end,
+		GetCost = function() return { Category = "Honey", Amount = 10 } end,
+	}
+	local blocked_step, blocked_missing = prog.EvaluateNextStep({ UnlockedCells = 30, Eggs = {} })
+	assert(blocked_step and blocked_step.Name == "Porcelain Port-O-Hive" and #blocked_missing >= 1,
+		"Unmet ItemPackages.CanPurchase must append missing prerequisite")
+
+	-- Purchase rejection triggers 60s backoff (no infinite shop loop); confirmed purchase triggers Equip
+	local pkg_calls = {}
+	local saved_pkg = MOCK_REMOTES.Event.ItemPackageEvent
+	local saved_honey = MockPlayer.CoreStats.Honey.Value
+	local saved_prog_cfg = Config.Values.prog
+	MockPlayer.CoreStats.Honey.Value = 500_000_000
+	Config.Values.prog = true
+	rs.ItemPackages = {
+		PlayerHas = function() return false end,
+		CanPurchase = function() return true end,
+		GetCost = function() return { Category = "Honey", Amount = 100 } end,
+	}
+	MOCK_REMOTES.Event.ItemPackageEvent = function(action, pack)
+		table.insert(pkg_calls, { action = action, pack = pack })
+		return false -- rejected
+	end
+	prog.ClearBackoff()
+	assert(prog.TryStepProgression({ UnlockedCells = 30, Eggs = {} }) == false and #pkg_calls == 1)
+	assert(prog.TryStepProgression({ UnlockedCells = 30, Eggs = {} }) == false and #pkg_calls == 1,
+		"Rejected purchase must enter 60s backoff and not re-fire ItemPackageEvent immediately")
+
+	-- Confirmed purchase calls Equip right after Purchase
+	pkg_calls = {}
+	prog.ClearBackoff()
+	MOCK_REMOTES.Event.ItemPackageEvent = function(action, pack)
+		table.insert(pkg_calls, { action = action, pack = pack })
+		return true
+	end
+	assert(prog.TryStepProgression({ UnlockedCells = 30, Eggs = {} }) == true)
+	assert(#pkg_calls == 2 and pkg_calls[1].action == "Purchase" and pkg_calls[2].action == "Equip" and pkg_calls[1].pack.Amount == nil,
+		"Confirmed gear purchase must use itemToPack payload (no Amount) and auto-equip")
+
+	rs.ItemPackages = nil
+	MOCK_REMOTES.Event.ItemPackageEvent = saved_pkg
+	MockPlayer.CoreStats.Honey.Value = saved_honey
+	Config.Values.prog = saved_prog_cfg
+	prog.ClearBackoff()
+
+	-- 2. Auto Quest prioritization: substring Beesmas rank, multi-quest overlap, Bear Priority override, completion proximity, Rage
+	local qm = load_mod("tasks/main/20.quests", "@s/tasks/main/20.quests")
+	local fld = MODS["@s/movement/field"]
+	fld.FieldNames["Sunflower Field"] = true
+	fld.FieldNames["Rose Field"] = true
+	fld.FieldNames["Spider Field"] = true
+	fld.FieldNames["Pine Tree Forest"] = true
+
+	-- Substring Beesmas NPC rank matching
+	Config.Set("quest_bear_priority", true, true)
+	Config.Set("quest_bear_prio_beebear", 1, true)
+	Config.Set("quest_bear_prio_blackbear", 8, true)
+	assert(qm.GetBearRank("Bee Bear 2026") == 1, "Substring match must give 'Bee Bear 2026' rank 1")
+	assert(qm.GetBearRank("Black Bear") == 8)
+
+	-- With Bear Priority OFF: multi-quest overlap picks Rose Field (3 quests: 1 Rose + 2 Red) over solo Sunflower
+	Config.Set("quest_bear_priority", false, true)
+	Config.Set("quest_xmas_prio", false, true)
+	Config.Set("quest_rage_tokens", true, true)
+	qm.ResetQuestSelection()
+	mock_quests_state.List = {
+		{ Type = "Farm", Type2 = "Field", Field = "Sunflower Field", NPC = "Black Bear", Title = "Solo Sun", Description = "D", ProgressRatio = 0.2 },
+		{ Type = "Farm", Type2 = "Color", Color = "Red", NPC = "Riley Bee", Title = "Red 1", Description = "D", ProgressRatio = 0.3 },
+		{ Type = "Farm", Type2 = "Field", Field = "Rose Field", NPC = "Spirit Bear", Title = "Rose Quest", Description = "D", ProgressRatio = 0.4 },
+		{ Type = "Farm", Type2 = "Color", Color = "Red", NPC = "Panda Bear", Title = "Red 2", Description = "D", ProgressRatio = 0.5 },
+	}
+	mock_quests_state.Priority = {}
+	local picked_ov, field_ov, ov_count = qm.PickFarmQuest()
+	assert(picked_ov and field_ov == "Rose Field" and ov_count == 3,
+		"Overlap scoring must choose Rose Field (3x overlap), got " .. tostring(field_ov) .. " ov=" .. tostring(ov_count))
+
+	-- With Bear Priority ON: Black Bear (#1) beats Rose Field overlap (#8)
+	Config.Set("quest_bear_priority", true, true)
+	Config.Set("quest_bear_prio_blackbear", 1, true)
+	Config.Set("quest_bear_prio_spiritbear", 8, true)
+	Config.Set("quest_bear_prio_rileybee", 9, true)
+	Config.Set("quest_bear_prio_pandabear", 10, true)
+	qm.ResetQuestSelection()
+	local picked_bp, field_bp = qm.PickFarmQuest()
+	assert(picked_bp and field_bp == "Sunflower Field", "Bear Priority ON must put rank #1 bear first, got " .. tostring(field_bp))
+
+	-- Completion proximity breaks ties when overlap & bear rank match (0.92 beats 0.10)
+	Config.Set("quest_bear_priority", false, true)
+	qm.ResetQuestSelection()
+	mock_quests_state.List = {
+		{ Type = "Farm", Type2 = "Field", Field = "Sunflower Field", NPC = "Black Bear", Title = "Early", Description = "D", ProgressRatio = 0.10 },
+		{ Type = "Farm", Type2 = "Field", Field = "Pine Tree Forest", NPC = "Bucko Bee", Title = "Almost Done", Description = "D", ProgressRatio = 0.92 },
+	}
+	local picked_pr, field_pr = qm.PickFarmQuest()
+	assert(picked_pr and field_pr == "Pine Tree Forest", "Completion proximity must finish 92% quest over 10% quest")
+
+	-- Rage quest participates in PickFarmQuest cleanly (never overwritten)
+	qm.ResetQuestSelection()
+	mock_quests_state.List = {}
+	mock_quests_state.Priority = {
+		{ Type = "Rage", NPC = "Panda Bear", Title = "Rage Quest", Description = "D", ProgressRatio = 0.5 },
+	}
+	local picked_rage, field_rage = qm.PickFarmQuest()
+	assert(picked_rage and picked_rage.Type == "Rage" and (field_rage == "Spider Field" or field_rage == "Rose Field"),
+		"Rage quest must resolve cleanly in PickFarmQuest, got " .. tostring(field_rage))
+
+	mock_quests_state.List = {}
+	mock_quests_state.Priority = {}
+	qm.ResetQuestSelection()
+end)
+
 print("PASS_UNITS: original suite and regression checks passed")

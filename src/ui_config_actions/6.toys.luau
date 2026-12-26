@@ -139,6 +139,9 @@ end)
 
 OnChange("prog", function(value)
 	Manager.Cancel("progression", value == true, State.Task1, "Cancelled", true)
+	if value == true then
+		Progression.ClearBackoff()
+	end
 	const ok, cache = pcall(Remotes.Cache)
 	if ok and type(cache) == "table" then
 		Progression.RefreshLabels(cache)

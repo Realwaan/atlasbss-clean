@@ -33,7 +33,7 @@ end
 _G.dev = true
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.13.0"
+return "Atlas Clean v1.13.1"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -2559,27 +2559,95 @@ local FormatNum = __ATLAS_REQUIRE("@s/utils/format").FormatNum
 
 
 
--- Default Blue Hive progression milestones
+
+-- Default Blue Hive progression milestones (Categories & Shops verified against live BSS ItemPackages + shops.luau)
 local DEFAULT_BLUE_ROUTE = {
 	{ Name = "Porcelain Dipper", Shop = "Mountaintop", Category = "Collector", Honey = 150_000_000 },
 	{ Name = "Porcelain Port-O-Hive", Shop = "Mountaintop", Category = "Accessory", Honey = 250_000_000 },
-	{ Name = "Honeycomb Belt", Shop = "AceShop", Category = "Accessory", Honey = 75_000_000, Materials = { Enzymes = 50, Glue = 50, Oil = 25 } },
+	{ Name = "Honeycomb Belt", Shop = "BadgeBearersGuild", Category = "Accessory", Honey = 75_000_000, Materials = { Enzymes = 50, Glue = 50, Oil = 25 } },
 	{ Name = "Cobalt Guard", Shop = "BlueHQ", Category = "Accessory", Honey = 200_000_000, Materials = { BlueExtract = 100, Stinger = 100, Enzymes = 50, Glitter = 25 } },
 	{ Name = "Crimson Guard", Shop = "RedHQ", Category = "Accessory", Honey = 200_000_000, Materials = { RedExtract = 100, Stinger = 100, Oil = 50, Glitter = 25 } },
 	{ Name = "Bubble Mask", Shop = "BlueHQ", Category = "Accessory", Honey = 100_000_000, Materials = { Blueberry = 500, BlueExtract = 25, Glitter = 15, Oil = 15 } },
 	{ Name = "Petal Wand", Shop = "Petal Shop", Category = "Collector", Honey = 1_500_000_000, Materials = { SpiritPetal = 1, StarJelly = 10, Glitter = 25, Enzymes = 75 } },
 	{ Name = "Diamond Mask", Shop = "DiamondMaskShop", Category = "Accessory", Honey = 5_000_000_000, Materials = { BlueExtract = 250, Oil = 150, Glitter = 100, Diamond = 5 } },
-	{ Name = "Coconut Canister", Shop = "CoconutShop", Category = "Accessory", Honey = 25_000_000_000, Materials = { TropicalDrink = 150, Coconut = 250, RedExtract = 150, BlueExtract = 150 } },
+	{ Name = "Coconut Canister", Shop = "CoconutShop", Category = "Accessory", Honey = 25_000_000_000, Materials = { TropicalDrink = 150, Coconut = 250, RedExtract = 150, BlueExtract = 150, RefreshingVial = 2 } },
 	{ Name = "Coconut Clogs", Shop = "CoconutShop", Category = "Accessory", Honey = 10_000_000_000, Materials = { Coconut = 150, TropicalDrink = 50, Glue = 100, Oil = 100 } },
 	{ Name = "Gummy Boots", Shop = "GummyBearShop", Category = "Accessory", Honey = 100_000_000_000, Materials = { Glue = 999, Glitter = 250, RedExtract = 250, BlueExtract = 250 } },
 	{ Name = "Tide Popper", Shop = "BlueHQ", Category = "Collector", Honey = 2_500_000_000_000, Materials = { BlueExtract = 1500, Stinger = 150, TropicalDrink = 150, SwirledWax = 75, SuperSmoothie = 50 } },
 }
 
+local SHOP_ALIASES = {
+	AceShop = "BadgeBearersGuild",
+	["Ace Shop"] = "BadgeBearersGuild",
+	MountainTop = "Mountaintop",
+	["Mountain Top"] = "Mountaintop",
+	["Blue HQ"] = "BlueHQ",
+	["Red HQ"] = "RedHQ",
+}
+
+local EQUIPPABLE_CATEGORIES = {
+	Accessory = true,
+	Backpack = true,
+	Collector = true,
+	Parachute = true,
+}
+
+local RETRY_BACKOFF = 60
 local EMPTY_TABLE = {}
 local active_route = table.clone(DEFAULT_BLUE_ROUTE)
+local failed_until = {}
+
+local function get_item_packages()
+	local rs = Services.ReplicatedStorage
+	if not rs then
+		return nil
+	end
+	local obj = if type(rs.FindFirstChild) == "function"
+		then rs:FindFirstChild("ItemPackages")
+		else (rs).ItemPackages
+	if not obj then
+		return nil
+	end
+	if type(obj) == "table" and type(obj.PlayerHas) == "function" then
+		return obj
+	end
+	local ok, mod = pcall(require, obj)
+	return if ok and type(mod) == "table" then mod else nil
+end
+
+local function make_pack(step)
+	local pack = {
+		Category = step.Category,
+		Type = step.Name,
+	}
+	if step.Category == "Eggs" or step.Category == "HiveSlot" then
+		pack.Amount = step.Amount or 1
+	end
+	return pack
+end
+
+local function resolve_shop_pos(shop_name)
+	if type(shop_name) == "string" then
+		local direct = (Shops)[shop_name]
+		if direct then
+			return direct
+		end
+		local alias = SHOP_ALIASES[shop_name]
+		if alias and (Shops)[alias] then
+			return (Shops)[alias]
+		end
+	end
+	return Shops.Mountaintop
+end
 
 local function count_hive_slots(cache)
-	if type(cache) ~= "table" or type(cache.Honeycomb) ~= "table" then
+	if type(cache) ~= "table" then
+		return 25
+	end
+	if type(cache.UnlockedCells) == "number" and cache.UnlockedCells > 0 then
+		return cache.UnlockedCells
+	end
+	if type(cache.Honeycomb) ~= "table" then
 		return 25
 	end
 	local n = 0
@@ -2590,22 +2658,108 @@ local function count_hive_slots(cache)
 			end
 		end
 	end
-	return n
+	return if n > 0 then n else 25
 end
 
-local function has_owned(cache, step)
+local function list_contains(tbl, name)
+	if type(tbl) ~= "table" then
+		return false
+	end
+	if tbl[name] == true then
+		return true
+	end
+	for _, v in ipairs(tbl) do
+		if v == name then
+			return true
+		end
+	end
+	return false
+end
+
+local function has_owned(cache, step, ip_override)
 	if type(cache) ~= "table" then
 		return false
 	end
-	local bags = cache.OwnedAccessories or cache.Accessories
-	if type(bags) == "table" and bags[step.Name] then
-		return true
+	if step.Category == "HiveSlot" then
+		local target_slots = step.TargetSlots or 50
+		return count_hive_slots(cache) >= target_slots
 	end
-	local cols = cache.OwnedCollectors or cache.Collectors
-	if type(cols) == "table" and cols[step.Name] then
-		return true
+
+	local ip = if ip_override ~= nil then ip_override else get_item_packages()
+	local pack = make_pack(step)
+	if ip and type(ip.PlayerHas) == "function" then
+		local ok, owned = pcall(ip.PlayerHas, pack, cache)
+		if ok and owned == true then
+			return true
+		end
+		if step.Category == "Accessory" and step.Name == "Porcelain Port-O-Hive" then
+			local ok_b, owned_b = pcall(ip.PlayerHas, { Category = "Backpack", Type = step.Name }, cache)
+			if ok_b and owned_b == true then
+				return true
+			end
+		end
 	end
-	return false
+
+	return list_contains(cache.Accessories, step.Name)
+		or list_contains(cache.OwnedAccessories, step.Name)
+		or list_contains(cache.Backpacks, step.Name)
+		or list_contains(cache.Collectors, step.Name)
+		or list_contains(cache.OwnedCollectors, step.Name)
+end
+
+local function append_cost_missing(cost, honey, eggs, missing)
+	if type(cost) ~= "table" then
+		return false
+	end
+	if type(cost.Category) == "string" then
+		if cost.Category == "Honey" and type(cost.Amount) == "number" then
+			if honey < cost.Amount then
+				table.insert(missing, `Honey: {FormatNum(cost.Amount - honey)}`)
+			end
+			return true
+		elseif cost.Category == "Eggs" and type(cost.Type) == "string" and type(cost.Amount) == "number" then
+			local have = eggs[cost.Type] or 0
+			if have < cost.Amount then
+				table.insert(missing, `{cost.Type}: {have}/{cost.Amount}`)
+			end
+			return true
+		end
+		return false
+	end
+
+	local parsed_any = false
+	for _, entry in ipairs(cost) do
+		if append_cost_missing(entry, honey, eggs, missing) then
+			parsed_any = true
+		end
+	end
+	return parsed_any
+end
+
+local function check_prerequisites(cache, step, ip)
+	if not ip then
+		return nil
+	end
+	local pack = make_pack(step)
+	if type(ip.CanPurchase) == "function" then
+		local ok, can = pcall(ip.CanPurchase, pack, cache)
+		if ok and can == false then
+			return "Prerequisite unmet"
+		end
+	end
+	if type(ip.CheckRequirements) == "function" then
+		local ok, req_ok = pcall(ip.CheckRequirements, pack, cache)
+		if ok and req_ok == false then
+			return "Requirements unmet"
+		end
+	end
+	if type(ip.PurchaseRequirements) == "function" then
+		local ok, req_text = pcall(ip.PurchaseRequirements, pack, cache)
+		if ok and type(req_text) == "string" and req_text ~= "" then
+			return req_text
+		end
+	end
+	return nil
 end
 
 local function EvaluateNextStep(cache)
@@ -2613,29 +2767,47 @@ local function EvaluateNextStep(cache)
 	local next_slot = math.min(50, slots + 1)
 	local honey = if Player and Player.CoreStats and Player.CoreStats.Honey then Player.CoreStats.Honey.Value else 0
 	local eggs = if type(cache) == "table" and type(cache.Eggs) == "table" then cache.Eggs else EMPTY_TABLE
+	local ip = get_item_packages()
 
 	for _, step in active_route do
-		if has_owned(cache, step) then
+		if has_owned(cache, step, ip) then
 			continue
 		end
+
 		local missing = {}
-		if honey < step.Honey then
-			table.insert(missing, `Honey: {FormatNum(step.Honey - honey)}`)
+		local used_live_cost = false
+		if ip and type(ip.GetCost) == "function" then
+			local ok, live_cost = pcall(ip.GetCost, make_pack(step), cache)
+			if ok and live_cost ~= nil then
+				used_live_cost = append_cost_missing(live_cost, honey, eggs, missing)
+			end
 		end
-		if type(step.Materials) == "table" then
-			for mat, need in step.Materials do
-				local have = eggs[mat] or 0
-				if have < need then
-					table.insert(missing, `{mat}: {have}/{need}`)
+
+		if not used_live_cost then
+			if honey < step.Honey then
+				table.insert(missing, `Honey: {FormatNum(step.Honey - honey)}`)
+			end
+			if type(step.Materials) == "table" then
+				for mat, need in step.Materials do
+					local have = eggs[mat] or 0
+					if have < need then
+						table.insert(missing, `{mat}: {have}/{need}`)
+					end
 				end
 			end
 		end
+
+		local prereq = check_prerequisites(cache, step, ip)
+		if prereq then
+			table.insert(missing, prereq)
+		end
+
 		return step, missing, next_slot
 	end
 	return nil, {}, next_slot
 end
 
-local function update_labels(step, missing, next_slot)
+local function update_labels(step, missing, next_slot, extra_note)
 	local upd_slot = GetUpdateEvent("prog_next_slot")
 	local upd_item = GetUpdateEvent("prog_next_item")
 	local upd_reqs = GetUpdateEvent("prog_reqs")
@@ -2646,7 +2818,11 @@ local function update_labels(step, missing, next_slot)
 		upd_item(`Next item: {if step then step.Name else "Complete!"}`)
 	end
 	if upd_reqs then
-		local req_txt = if not step then "All steps owned" elseif #missing == 0 then "Ready to purchase!" else table.concat(missing, ", ")
+		local req_txt = if extra_note
+			then extra_note
+			elseif not step then "All steps owned"
+			elseif #missing == 0 then "Ready to purchase!"
+			else table.concat(missing, ", ")
 		upd_reqs(`Requirements: {req_txt}`)
 	end
 end
@@ -2654,6 +2830,10 @@ end
 local function RefreshLabels(cache)
 	local step, missing, next_slot = EvaluateNextStep(cache)
 	update_labels(step, missing, next_slot)
+end
+
+local function ClearBackoff()
+	table.clear(failed_until)
 end
 
 local function ImportRoute(raw)
@@ -2674,10 +2854,13 @@ local function ImportRoute(raw)
 			Shop = if type(entry.Shop) == "string" then entry.Shop else "Mountaintop",
 			Category = if type(entry.Category) == "string" then entry.Category else "Accessory",
 			Honey = entry.Honey,
+			Amount = if type(entry.Amount) == "number" then entry.Amount else nil,
+			TargetSlots = if type(entry.TargetSlots) == "number" then entry.TargetSlots else nil,
 			Materials = if type(entry.Materials) == "table" then entry.Materials else nil,
 		})
 	end
 	active_route = validated
+	ClearBackoff()
 	return true, `Loaded {#validated} progression step(s)`
 end
 
@@ -2688,6 +2871,7 @@ end
 
 local function ResetRoute()
 	active_route = table.clone(DEFAULT_BLUE_ROUTE)
+	ClearBackoff()
 end
 
 local function TryStepProgression(cache)
@@ -2695,31 +2879,65 @@ local function TryStepProgression(cache)
 		return false
 	end
 	local step, missing, next_slot = EvaluateNextStep(cache)
-	update_labels(step, missing, next_slot)
 	if not step or #missing > 0 then
+		update_labels(step, missing, next_slot)
 		return false
 	end
-	local shop_pos = (Shops)[step.Shop] or Shops.Mountaintop
+
+	local now = os.clock()
+	local retry_at = failed_until[step.Name]
+	if retry_at and retry_at > now then
+		update_labels(step, missing, next_slot, `Purchase backoff ({math.ceil(retry_at - now)}s)`)
+		return false
+	end
+
+	update_labels(step, missing, next_slot)
+	local shop_pos = resolve_shop_pos(step.Shop)
 	if State.Console then
 		State.Console.Status(true, `Auto Progression: Buying {step.Name}`)
 	end
-	if Move(shop_pos, step.Name) then
-		task.wait(0.25)
-		pcall(Remotes.Event.ItemPackageEvent, "Purchase", {
-			Category = step.Category,
-			Type = step.Name,
-			Amount = 1,
-		})
-		task.wait(0.8)
+	if not Move(shop_pos, step.Name) then
+		failed_until[step.Name] = os.clock() + 15
+		return false
+	end
+
+	task.wait(0.25)
+	local pack = make_pack(step)
+	local ok_buy, buy_res = pcall(Remotes.Event.ItemPackageEvent, "Purchase", pack)
+	task.wait(0.6)
+
+	local ok_ref, refreshed = pcall(Remotes.Cache)
+	local post_cache = if ok_ref and type(refreshed) == "table" then refreshed else cache
+	local confirmed = (ok_buy and buy_res == true) or has_owned(post_cache, step)
+
+	if confirmed then
+		failed_until[step.Name] = nil
+		if EQUIPPABLE_CATEGORIES[step.Category] then
+			pcall(Remotes.Event.ItemPackageEvent, "Equip", pack)
+			task.wait(0.25)
+		end
+		if State.Console then
+			State.Console.Log(`Auto Progression: Purchased {step.Name}`)
+		end
+		RefreshLabels(post_cache)
 		return true
 	end
+
+	failed_until[step.Name] = os.clock() + RETRY_BACKOFF
+	if State.Console then
+		State.Console.Warn(`Auto Progression: Purchase rejected for {step.Name}; backing off {RETRY_BACKOFF}s`)
+	end
+	update_labels(step, missing, next_slot, `Purchase rejected (retry in {RETRY_BACKOFF}s)`)
 	return false
 end
 
 return {
 	DefaultBlueRoute = DEFAULT_BLUE_ROUTE,
+	HasOwned = has_owned,
+	ResolveShopPos = resolve_shop_pos,
 	EvaluateNextStep = EvaluateNextStep,
 	RefreshLabels = RefreshLabels,
+	ClearBackoff = ClearBackoff,
 	ImportRoute = ImportRoute,
 	ExportRoute = ExportRoute,
 	ResetRoute = ResetRoute,
@@ -2738,6 +2956,7 @@ local ReplicatedStorage = __ATLAS_REQUIRE("@s/services").ReplicatedStorage
 
 local Remotes = __ATLAS_REQUIRE("@s/remotes")
 local Cache = Remotes.Cache
+
 
 
 
@@ -2985,11 +3204,16 @@ local function Refresh(cache, prefetched_progress)
 						break
 					end
 
+					local ratio = if type(task_prog) == "table" and type(task_prog[1]) == "number"
+						then math.clamp(task_prog[1], 0, 1)
+						else 0
 					local quest = {
 						Type = quest_type,
 						Title = resolved_display_name or quest_data.Name,
 						Description = description,
 						Theme = quest_data.Theme,
+						NPC = quest_data.NPC,
+						ProgressRatio = ratio,
 					}
 
 					if quest_type == "Farm" or quest_type == "Goo" then
@@ -22538,6 +22762,40 @@ local BEAR_KEY_BY_NPC = {
 	["Honey Bee"] = "honeybee",
 }
 
+local BEAR_SUBSTR_KEYS = {
+	{ Match = "Bee Bear", Key = "beebear" },
+	{ Match = "Gummy Bear", Key = "gummybear" },
+	{ Match = "Spirit Bear", Key = "spiritbear" },
+	{ Match = "Dapper Bear", Key = "dapperbear" },
+	{ Match = "Science Bear", Key = "sciencebear" },
+	{ Match = "Black Bear", Key = "blackbear" },
+	{ Match = "Mother Bear", Key = "motherbear" },
+	{ Match = "Panda Bear", Key = "pandabear" },
+	{ Match = "Brown Bear", Key = "brownbear" },
+	{ Match = "Polar Bear", Key = "polarbear" },
+	{ Match = "Bucko Bee", Key = "buckobee" },
+	{ Match = "Riley Bee", Key = "rileybee" },
+	{ Match = "Honey Bee", Key = "honeybee" },
+	{ Match = "Onett", Key = "onett" },
+}
+
+local FIELD_PRIMARY_COLOR = {
+	["Pine Tree Forest"] = "Blue",
+	["Blue Flower Field"] = "Blue",
+	["Bamboo Field"] = "Blue",
+	["Stump Field"] = "Blue",
+	["Rose Field"] = "Red",
+	["Pepper Patch"] = "Red",
+	["Strawberry Field"] = "Red",
+	["Mushroom Field"] = "Red",
+	["Spider Field"] = "White",
+	["Pumpkin Patch"] = "White",
+	["Pineapple Patch"] = "White",
+	["Dandelion Field"] = "White",
+	["Sunflower Field"] = "White",
+	["Coconut Field"] = "White",
+}
+
 -- Rare/Mythic/Event bees are never overwritten by automatic quest Royal Jelly
 local PROTECTED_BEES = {
 	Fuzzy = true, Buoyant = true, Precise = true, Spicy = true, Tadpole = true, Vector = true,
@@ -22556,6 +22814,30 @@ local last_claim_check = -math.huge
 local last_gumdrop_use = 0
 local last_priority_step = 0
 local last_priority_scan = -math.huge
+local active_quest_field = nil
+
+local function field_matches_color(field_name, color)
+	if type(field_name) ~= "string" or type(color) ~= "string" then
+		return false
+	end
+	if color == "Blue" and type(Field.ListBlue) == "function" then
+		local list = Field.ListBlue()
+		if type(list) == "table" and #list > 0 then
+			return table.find(list, field_name) ~= nil
+		end
+	elseif color == "Red" and type(Field.ListRed) == "function" then
+		local list = Field.ListRed()
+		if type(list) == "table" and #list > 0 then
+			return table.find(list, field_name) ~= nil
+		end
+	elseif color == "White" and type(Field.ListWhite) == "function" then
+		local list = Field.ListWhite()
+		if type(list) == "table" and #list > 0 then
+			return table.find(list, field_name) ~= nil
+		end
+	end
+	return FIELD_PRIMARY_COLOR[field_name] == color
+end
 
 local function has_any_true(tbl)
 	if type(tbl) ~= "table" then
@@ -22701,6 +22983,7 @@ local function try_claim_completed_quests(cache_override, progress_out)
 		end
 		last_refresh = 0
 		last_claim_check = -math.huge
+		active_quest_field = nil
 		return true
 	end
 
@@ -22712,6 +22995,14 @@ local function get_bear_rank(npc)
 		return 100
 	end
 	local key = BEAR_KEY_BY_NPC[npc]
+	if not key then
+		for _, entry in BEAR_SUBSTR_KEYS do
+			if string.find(npc, entry.Match, 1, true) then
+				key = entry.Key
+				break
+			end
+		end
+	end
 	if not key then
 		return 100
 	end
@@ -22790,7 +23081,28 @@ local function try_priority_quests(cache_override)
 		return toys_folder
 	end
 
-	for _, q in StateQuests.Priority do
+	local ordered = {}
+	local prio_xmas = StateConfig.quest_xmas_prio == true
+	for idx, q in StateQuests.Priority do
+		if q.Type ~= "Rage" then
+			table.insert(ordered, {
+				q = q,
+				idx = idx,
+				xmas = if prio_xmas and q.Theme == "Xmas" then 0 else 1,
+				rank = get_bear_rank(q.NPC),
+				prog = if type(q.ProgressRatio) == "number" then q.ProgressRatio else 0,
+			})
+		end
+	end
+	table.sort(ordered, function(a, b)
+		if a.xmas ~= b.xmas then return a.xmas < b.xmas end
+		if a.rank ~= b.rank then return a.rank < b.rank end
+		if math.abs(a.prog - b.prog) > 1e-4 then return a.prog > b.prog end
+		return a.idx < b.idx
+	end)
+
+	for _, entry in ordered do
+		local q = entry.q
 		if Context.Cancelled or not State.Active then
 			return false
 		end
@@ -22963,41 +23275,146 @@ local function try_priority_quests(cache_override)
 					return true
 				end
 			end
-		elseif q.Type == "Rage" and StateConfig.quest_rage_tokens == true then
-			for _, field_name in RAGE_FIELDS do
-				if Field.FieldNames[field_name] then
-					if State.FieldName ~= field_name then
-						Field.Set(field_name, true, true)
-					end
-					break
-				end
-			end
 		end
 	end
 
 	return false
 end
 
+local function count_field_overlap(field_name)
+	local count = 0
+	for _, q in StateQuests.List do
+		if q.Type == "Farm" or q.Type == "Goo" or q.Type == "Blooms" or q.Type == "Duped" then
+			if type(q.Field) == "string" and q.Field == field_name then
+				count += 1
+			elseif type(q.Field) ~= "string" and type(q.Color) == "string" and field_matches_color(field_name, q.Color) then
+				count += 1
+			end
+		end
+	end
+	if StateConfig.quest_rage_tokens == true and table.find(RAGE_FIELDS, field_name) ~= nil then
+		for _, q in StateQuests.Priority do
+			if q.Type == "Rage" then
+				count += 1
+				break
+			end
+		end
+	end
+	return count
+end
+
+local function resolve_synergy_field(quest)
+	if quest.Type == "Rage" then
+		local best_rf = nil
+		local best_ov = -1
+		for _, field_name in RAGE_FIELDS do
+			if Field.FieldNames[field_name] then
+				local ov = count_field_overlap(field_name)
+				if ov > best_ov then
+					best_ov = ov
+					best_rf = field_name
+				end
+			end
+		end
+		return best_rf
+	end
+
+	if type(quest.Field) == "string" and Field.FieldNames[quest.Field] then
+		return quest.Field
+	end
+
+	if type(quest.Color) == "string" then
+		-- Prefer a specific active quest field of the same color so both quests advance simultaneously
+		local best_syn = nil
+		local best_ov = 0
+		for _, other in StateQuests.List do
+			if type(other.Field) == "string" and Field.FieldNames[other.Field] and field_matches_color(other.Field, quest.Color) then
+				local ov = count_field_overlap(other.Field)
+				if ov > best_ov then
+					best_ov = ov
+					best_syn = other.Field
+				end
+			end
+		end
+		if best_syn then
+			return best_syn
+		end
+	end
+
+	return resolve_quest_field(quest)
+end
+
+local function score_farm_candidate(q, target_field, overlap)
+	local score = 0
+	if StateConfig.quest_xmas_prio == true and q.Theme == "Xmas" then
+		score += 100000
+	end
+	if StateConfig.quest_bear_priority == true then
+		score += (100 - math.clamp(get_bear_rank(q.NPC), 1, 100)) * 1000
+	end
+	score += overlap * 250
+	if q.Type2 == "Field" or (type(q.Field) == "string" and q.Field ~= "") then
+		score += 60
+	elseif q.Type == "Rage" then
+		score += 30
+	end
+	local prog = if type(q.ProgressRatio) == "number"
+		then math.clamp(q.ProgressRatio, 0, 1)
+		elseif type(q.Progress) == "table" and type(q.Progress[1]) == "number" then math.clamp(q.Progress[1], 0, 1)
+		else 0
+	score += prog * 150
+	if active_quest_field ~= nil and target_field == active_quest_field then
+		score += 40
+	end
+	return score
+end
+
 local function pick_farm_quest()
 	local best = nil
-	local best_rank = math.huge
-	local prio_xmas = StateConfig.quest_xmas_prio == true
+	local best_field = nil
+	local best_overlap = 0
+	local best_score = -math.huge
 
 	for _, q in StateQuests.List do
 		if q.Type == "Farm" or q.Type == "Goo" or q.Type == "Blooms" or q.Type == "Duped" then
-			if resolve_quest_field(q) then
-				local rank = get_bear_rank(q.NPC)
-				if prio_xmas and q.Theme == "Xmas" then
-					rank -= 1000
-				end
-				if not best or rank < best_rank then
+			local tf = resolve_synergy_field(q)
+			if tf then
+				local ov = math.max(1, count_field_overlap(tf))
+				local sc = score_farm_candidate(q, tf, ov)
+				if sc > best_score then
+					best_score = sc
 					best = q
-					best_rank = rank
+					best_field = tf
+					best_overlap = ov
 				end
 			end
 		end
 	end
-	return best
+
+	if StateConfig.quest_rage_tokens == true then
+		for _, q in StateQuests.Priority do
+			if q.Type == "Rage" then
+				local tf = resolve_synergy_field(q)
+				if tf then
+					local ov = math.max(1, count_field_overlap(tf))
+					local sc = score_farm_candidate(q, tf, ov)
+					if sc > best_score then
+						best_score = sc
+						best = q
+						best_field = tf
+						best_overlap = ov
+					end
+				end
+			end
+		end
+	end
+
+	active_quest_field = best_field
+	return best, best_field, best_overlap
+end
+
+local function reset_quest_selection()
+	active_quest_field = nil
 end
 
 Manager.Add("quests", function()
@@ -23060,13 +23477,13 @@ Manager.Add("quests", function()
 		last_priority_scan = now
 	end
 
-	-- 3. Override farming field for active Farm/Goo/Blooms/Duped quest objective
-	local quest = pick_farm_quest()
+	-- 3. Override farming field for active Farm/Goo/Blooms/Duped/Rage quest objective
+	local quest, resolved_field, overlap = pick_farm_quest()
 	if not quest then
 		return true
 	end
 
-	local target_field = resolve_quest_field(quest)
+	local target_field = resolved_field or resolve_quest_field(quest)
 	if not target_field then
 		return true
 	end
@@ -23086,7 +23503,9 @@ Manager.Add("quests", function()
 	end
 
 	if State.Console then
-		State.Console.Status(true, `Quest: {quest.Title} ({target_field})`)
+		local pct = math.floor(math.clamp(quest.ProgressRatio or 0, 0, 1) * 100 + 0.5)
+		local ov_txt = if overlap > 1 then `{overlap}x overlap, ` else ""
+		State.Console.Status(true, `Quest: {quest.Title} -> {target_field} ({ov_txt}{pct}%)`)
 	end
 	return "farm"
 end)
@@ -23099,6 +23518,7 @@ return {
 	ResolveQuestField = resolve_quest_field,
 	IsQuestComplete = is_quest_complete,
 	PickFarmQuest = pick_farm_quest,
+	ResetQuestSelection = reset_quest_selection,
 	IsBeeRJAllowed = is_bee_rj_allowed,
 	GetBearRank = get_bear_rank,
 	TryPriorityQuests = try_priority_quests,
@@ -26198,6 +26618,9 @@ end)
 
 OnChange("prog", function(value)
 	Manager.Cancel("progression", value == true, State.Task1, "Cancelled", true)
+	if value == true then
+		Progression.ClearBackoff()
+	end
 	local ok, cache = pcall(Remotes.Cache)
 	if ok and type(cache) == "table" then
 		Progression.RefreshLabels(cache)
@@ -28126,6 +28549,14 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.13.1 (Atlas Clean — Auto Progression & Auto Quest Priority Fixes)",
+		Changes = {
+			"Fixed Auto Progression (features/progression.luau): wired real BSS ReplicatedStorage.ItemPackages (PlayerHas, GetCost, CanPurchase/CheckRequirements), array+dict ownership detection across Accessories/Backpacks/Collectors, real cache.UnlockedCells slot count, fixed AceShop -> BadgeBearersGuild & Coconut Canister RefreshingVial, exact itemToPack Purchase + Auto-Equip payload, and 60s failed-purchase backoff eliminating infinite shop loops",
+			"Overhauled Auto Quest prioritization (features/quests.luau + 20.quests.luau): attached NPC & ProgressRatio to all task buckets, fixed substring bear rank matching for Beesmas bears ('Bee Bear 2025/2026'), sorted Priority queue by Xmas -> Bear Rank -> Progress, integrated Rage into farm field scoring so it is never overwritten, and added multi-quest field overlap, color-to-field synergy, completion-proximity, and sticky hysteresis scoring",
+			"Added cache-busting (?t=os.time()) and local-override warning to dist/loader.luau so stale local or CDN copies never silently mask updates",
+		},
+	},
 	{
 		Version = "v1.13.0 (Atlas Clean — Navmesh Packing & Runtime Hot-Path Optimization)",
 		Changes = {

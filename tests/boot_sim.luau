@@ -261,6 +261,11 @@ local rs = make_inst("ReplicatedStorage", "ReplicatedStorage", {
 	}),
 	make_inst("Folder", "ShopTools", { make_mod("CyclingShopTools", { GetCache = function() return {} end }) }),
 	make_mod("Badges", {}),
+	make_mod("ItemPackages", {
+		PlayerHas = function() return false end,
+		CanPurchase = function() return true end,
+		GetCost = function() return nil end,
+	}),
 	make_mod("LocalNectarCondenser", {}),
 	make_mod("HoneycombTools", {}),
 	make_mod("LocalPuffshrooms", {}),

@@ -16,6 +16,7 @@ export type QuestData = {
 
 	Type: string,
 	Progress: { number }?,
+	ProgressRatio: number?,
 	Amount: number?,
 	NPC: string?,
 	Field: string?,
@@ -255,11 +256,16 @@ const function Refresh(cache: Types.ClientStatCache?, prefetched_progress: { [st
 						break
 					end
 
+					const ratio = if type(task_prog) == "table" and type(task_prog[1]) == "number"
+						then math.clamp(task_prog[1], 0, 1)
+						else 0
 					const quest: QuestData = {
 						Type = quest_type,
 						Title = resolved_display_name or quest_data.Name,
 						Description = description,
 						Theme = quest_data.Theme,
+						NPC = quest_data.NPC,
+						ProgressRatio = ratio,
 					}
 
 					if quest_type == "Farm" or quest_type == "Goo" then

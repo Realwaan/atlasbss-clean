@@ -63,6 +63,40 @@ const BEAR_KEY_BY_NPC: { [string]: string } = {
 	["Honey Bee"] = "honeybee",
 }
 
+const BEAR_SUBSTR_KEYS: { { Match: string, Key: string } } = {
+	{ Match = "Bee Bear", Key = "beebear" },
+	{ Match = "Gummy Bear", Key = "gummybear" },
+	{ Match = "Spirit Bear", Key = "spiritbear" },
+	{ Match = "Dapper Bear", Key = "dapperbear" },
+	{ Match = "Science Bear", Key = "sciencebear" },
+	{ Match = "Black Bear", Key = "blackbear" },
+	{ Match = "Mother Bear", Key = "motherbear" },
+	{ Match = "Panda Bear", Key = "pandabear" },
+	{ Match = "Brown Bear", Key = "brownbear" },
+	{ Match = "Polar Bear", Key = "polarbear" },
+	{ Match = "Bucko Bee", Key = "buckobee" },
+	{ Match = "Riley Bee", Key = "rileybee" },
+	{ Match = "Honey Bee", Key = "honeybee" },
+	{ Match = "Onett", Key = "onett" },
+}
+
+const FIELD_PRIMARY_COLOR: { [string]: string } = {
+	["Pine Tree Forest"] = "Blue",
+	["Blue Flower Field"] = "Blue",
+	["Bamboo Field"] = "Blue",
+	["Stump Field"] = "Blue",
+	["Rose Field"] = "Red",
+	["Pepper Patch"] = "Red",
+	["Strawberry Field"] = "Red",
+	["Mushroom Field"] = "Red",
+	["Spider Field"] = "White",
+	["Pumpkin Patch"] = "White",
+	["Pineapple Patch"] = "White",
+	["Dandelion Field"] = "White",
+	["Sunflower Field"] = "White",
+	["Coconut Field"] = "White",
+}
+
 -- Rare/Mythic/Event bees are never overwritten by automatic quest Royal Jelly
 const PROTECTED_BEES: { [string]: boolean } = {
 	Fuzzy = true, Buoyant = true, Precise = true, Spicy = true, Tadpole = true, Vector = true,
@@ -81,6 +115,30 @@ local last_claim_check = -math.huge
 local last_gumdrop_use = 0
 local last_priority_step = 0
 local last_priority_scan = -math.huge
+local active_quest_field: string? = nil
+
+const function field_matches_color(field_name: string, color: string): boolean
+	if type(field_name) ~= "string" or type(color) ~= "string" then
+		return false
+	end
+	if color == "Blue" and type(Field.ListBlue) == "function" then
+		const list = Field.ListBlue()
+		if type(list) == "table" and #list > 0 then
+			return table.find(list, field_name) ~= nil
+		end
+	elseif color == "Red" and type(Field.ListRed) == "function" then
+		const list = Field.ListRed()
+		if type(list) == "table" and #list > 0 then
+			return table.find(list, field_name) ~= nil
+		end
+	elseif color == "White" and type(Field.ListWhite) == "function" then
+		const list = Field.ListWhite()
+		if type(list) == "table" and #list > 0 then
+			return table.find(list, field_name) ~= nil
+		end
+	end
+	return FIELD_PRIMARY_COLOR[field_name] == color
+end
 
 const function has_any_true(tbl: any): boolean
 	if type(tbl) ~= "table" then
@@ -226,6 +284,7 @@ const function try_claim_completed_quests(cache_override: any?, progress_out: { 
 		end
 		last_refresh = 0
 		last_claim_check = -math.huge
+		active_quest_field = nil
 		return true
 	end
 
@@ -236,7 +295,15 @@ const function get_bear_rank(npc: string?): number
 	if StateConfig.quest_bear_priority ~= true or type(npc) ~= "string" then
 		return 100
 	end
-	const key = BEAR_KEY_BY_NPC[npc]
+	local key: string? = BEAR_KEY_BY_NPC[npc]
+	if not key then
+		for _, entry in BEAR_SUBSTR_KEYS do
+			if string.find(npc, entry.Match, 1, true) then
+				key = entry.Key
+				break
+			end
+		end
+	end
 	if not key then
 		return 100
 	end
@@ -315,7 +382,28 @@ const function try_priority_quests(cache_override: any?): boolean
 		return toys_folder
 	end
 
-	for _, q in StateQuests.Priority do
+	const ordered: { { q: Quests.QuestData, idx: number, xmas: number, rank: number, prog: number } } = {}
+	const prio_xmas = StateConfig.quest_xmas_prio == true
+	for idx, q in StateQuests.Priority do
+		if q.Type ~= "Rage" then
+			table.insert(ordered, {
+				q = q,
+				idx = idx,
+				xmas = if prio_xmas and q.Theme == "Xmas" then 0 else 1,
+				rank = get_bear_rank(q.NPC),
+				prog = if type(q.ProgressRatio) == "number" then q.ProgressRatio else 0,
+			})
+		end
+	end
+	table.sort(ordered, function(a, b)
+		if a.xmas ~= b.xmas then return a.xmas < b.xmas end
+		if a.rank ~= b.rank then return a.rank < b.rank end
+		if math.abs(a.prog - b.prog) > 1e-4 then return a.prog > b.prog end
+		return a.idx < b.idx
+	end)
+
+	for _, entry in ordered do
+		const q = entry.q
 		if Context.Cancelled or not State.Active then
 			return false
 		end
@@ -488,41 +576,146 @@ const function try_priority_quests(cache_override: any?): boolean
 					return true
 				end
 			end
-		elseif q.Type == "Rage" and StateConfig.quest_rage_tokens == true then
-			for _, field_name in RAGE_FIELDS do
-				if Field.FieldNames[field_name] then
-					if State.FieldName ~= field_name then
-						Field.Set(field_name, true, true)
-					end
-					break
-				end
-			end
 		end
 	end
 
 	return false
 end
 
-const function pick_farm_quest(): Quests.QuestData?
+const function count_field_overlap(field_name: string): number
+	local count = 0
+	for _, q in StateQuests.List do
+		if q.Type == "Farm" or q.Type == "Goo" or q.Type == "Blooms" or q.Type == "Duped" then
+			if type(q.Field) == "string" and q.Field == field_name then
+				count += 1
+			elseif type(q.Field) ~= "string" and type(q.Color) == "string" and field_matches_color(field_name, q.Color) then
+				count += 1
+			end
+		end
+	end
+	if StateConfig.quest_rage_tokens == true and table.find(RAGE_FIELDS, field_name) ~= nil then
+		for _, q in StateQuests.Priority do
+			if q.Type == "Rage" then
+				count += 1
+				break
+			end
+		end
+	end
+	return count
+end
+
+const function resolve_synergy_field(quest: Quests.QuestData): string?
+	if quest.Type == "Rage" then
+		local best_rf: string? = nil
+		local best_ov = -1
+		for _, field_name in RAGE_FIELDS do
+			if Field.FieldNames[field_name] then
+				const ov = count_field_overlap(field_name)
+				if ov > best_ov then
+					best_ov = ov
+					best_rf = field_name
+				end
+			end
+		end
+		return best_rf
+	end
+
+	if type(quest.Field) == "string" and Field.FieldNames[quest.Field] then
+		return quest.Field
+	end
+
+	if type(quest.Color) == "string" then
+		-- Prefer a specific active quest field of the same color so both quests advance simultaneously
+		local best_syn: string? = nil
+		local best_ov = 0
+		for _, other in StateQuests.List do
+			if type(other.Field) == "string" and Field.FieldNames[other.Field] and field_matches_color(other.Field, quest.Color) then
+				const ov = count_field_overlap(other.Field)
+				if ov > best_ov then
+					best_ov = ov
+					best_syn = other.Field
+				end
+			end
+		end
+		if best_syn then
+			return best_syn
+		end
+	end
+
+	return resolve_quest_field(quest)
+end
+
+const function score_farm_candidate(q: Quests.QuestData, target_field: string, overlap: number): number
+	local score = 0
+	if StateConfig.quest_xmas_prio == true and q.Theme == "Xmas" then
+		score += 100000
+	end
+	if StateConfig.quest_bear_priority == true then
+		score += (100 - math.clamp(get_bear_rank(q.NPC), 1, 100)) * 1000
+	end
+	score += overlap * 250
+	if q.Type2 == "Field" or (type(q.Field) == "string" and q.Field ~= "") then
+		score += 60
+	elseif q.Type == "Rage" then
+		score += 30
+	end
+	const prog = if type(q.ProgressRatio) == "number"
+		then math.clamp(q.ProgressRatio, 0, 1)
+		elseif type(q.Progress) == "table" and type(q.Progress[1]) == "number" then math.clamp(q.Progress[1], 0, 1)
+		else 0
+	score += prog * 150
+	if active_quest_field ~= nil and target_field == active_quest_field then
+		score += 40
+	end
+	return score
+end
+
+const function pick_farm_quest(): (Quests.QuestData?, string?, number)
 	local best: Quests.QuestData? = nil
-	local best_rank = math.huge
-	const prio_xmas = StateConfig.quest_xmas_prio == true
+	local best_field: string? = nil
+	local best_overlap = 0
+	local best_score = -math.huge
 
 	for _, q in StateQuests.List do
 		if q.Type == "Farm" or q.Type == "Goo" or q.Type == "Blooms" or q.Type == "Duped" then
-			if resolve_quest_field(q) then
-				local rank = get_bear_rank(q.NPC)
-				if prio_xmas and q.Theme == "Xmas" then
-					rank -= 1000
-				end
-				if not best or rank < best_rank then
+			const tf = resolve_synergy_field(q)
+			if tf then
+				const ov = math.max(1, count_field_overlap(tf))
+				const sc = score_farm_candidate(q, tf, ov)
+				if sc > best_score then
+					best_score = sc
 					best = q
-					best_rank = rank
+					best_field = tf
+					best_overlap = ov
 				end
 			end
 		end
 	end
-	return best
+
+	if StateConfig.quest_rage_tokens == true then
+		for _, q in StateQuests.Priority do
+			if q.Type == "Rage" then
+				const tf = resolve_synergy_field(q)
+				if tf then
+					const ov = math.max(1, count_field_overlap(tf))
+					const sc = score_farm_candidate(q, tf, ov)
+					if sc > best_score then
+						best_score = sc
+						best = q
+						best_field = tf
+						best_overlap = ov
+					end
+				end
+			end
+		end
+	end
+
+	active_quest_field = best_field
+	return best, best_field, best_overlap
+end
+
+const function reset_quest_selection()
+	active_quest_field = nil
 end
 
 Manager.Add("quests", function()
@@ -585,13 +778,13 @@ Manager.Add("quests", function()
 		last_priority_scan = now
 	end
 
-	-- 3. Override farming field for active Farm/Goo/Blooms/Duped quest objective
-	const quest = pick_farm_quest()
+	-- 3. Override farming field for active Farm/Goo/Blooms/Duped/Rage quest objective
+	const quest, resolved_field, overlap = pick_farm_quest()
 	if not quest then
 		return true
 	end
 
-	const target_field = resolve_quest_field(quest)
+	const target_field = resolved_field or resolve_quest_field(quest)
 	if not target_field then
 		return true
 	end
@@ -611,7 +804,9 @@ Manager.Add("quests", function()
 	end
 
 	if State.Console then
-		State.Console.Status(true, `Quest: {quest.Title} ({target_field})`)
+		const pct = math.floor(math.clamp(quest.ProgressRatio or 0, 0, 1) * 100 + 0.5)
+		const ov_txt = if overlap > 1 then `{overlap}x overlap, ` else ""
+		State.Console.Status(true, `Quest: {quest.Title} -> {target_field} ({ov_txt}{pct}%)`)
 	end
 	return "farm"
 end)
@@ -624,6 +819,7 @@ return {
 	ResolveQuestField = resolve_quest_field,
 	IsQuestComplete = is_quest_complete,
 	PickFarmQuest = pick_farm_quest,
+	ResetQuestSelection = reset_quest_selection,
 	IsBeeRJAllowed = is_bee_rj_allowed,
 	GetBearRank = get_bear_rank,
 	TryPriorityQuests = try_priority_quests,

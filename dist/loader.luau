@@ -22,6 +22,7 @@ local function load_source()
 		if exists_ok and exists then
 			local ok, data = pcall(readfile, LOCAL_PATH)
 			if ok and type(data) == "string" and #data > 0 then
+				warn("[Atlas Clean] Loading LOCAL override workspace/" .. LOCAL_PATH .. " — delete it to fetch latest GitHub build")
 				return data, "local:" .. LOCAL_PATH
 			end
 		end
@@ -31,8 +32,9 @@ local function load_source()
 		return nil, "REMOTE_URL must use https://"
 	end
 
+	local bust_url = REMOTE_URL .. "?t=" .. tostring(os.time())
 	local ok, data = pcall(function()
-		return game:HttpGet(REMOTE_URL)
+		return game:HttpGet(bust_url)
 	end)
 	if ok and type(data) == "string" and #data > 0 then
 		return data, "remote:" .. REMOTE_URL
