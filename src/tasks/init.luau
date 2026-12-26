@@ -10,6 +10,7 @@ const Queue = Manager.Queue
 const Fallback = Manager.Fallback
 
 const IsPlayerFrozen = require("@s/remotes").IsPlayerFrozen
+const Field = require("@s/movement/field")
 const Tasks = require("@s/core/tasks")
 
 const Services = require("@s/services")
@@ -23,6 +24,11 @@ const CORE_TASKS: { [string]: boolean? } = {
 	movetofield = true,
 	convert = true,
 	setfield = true,
+}
+const EXCLUSIVE_FARM_TASKS: { [string]: boolean? } = {
+	rbc = true,
+	puffshrooms = true,
+	guiding = true,
 }
 const last_task_error: { [string]: number? } = {}
 const task_error_streak: { [string]: { Count: number, Last: number }? } = {}
@@ -157,6 +163,8 @@ const function Start()
 
 			if running() then
 				table.clear(Context)
+				local farm_task: Types.Task? = nil
+				local farm_field: string? = nil
 
 				for _, data in Queue do
 					if not running() then
@@ -170,7 +178,17 @@ const function Start()
 					then
 						-- stylua: ignore start
 						const result = run_task(data, false)
-						if result == "farm" then run_fallback() end
+						if result == "farm" then
+							if EXCLUSIVE_FARM_TASKS[data.Name] then
+								run_fallback()
+								State.Task1 = nil
+								break
+							elseif not farm_task then
+								farm_task = data
+								farm_field = State.FieldName
+								;(Context :: any).FarmClaimed = true
+							end
+						end
 						State.Task1 = nil
 						-- stylua: ignore end
 
@@ -178,6 +196,15 @@ const function Start()
 							break
 						end
 					end
+				end
+
+				if farm_task and running() and not Context.Cancelled then
+					if farm_field and State.FieldName ~= farm_field then
+						Field.Set(farm_field, true, true)
+					end
+					State.Task1 = farm_task
+					run_fallback()
+					State.Task1 = nil
 				end
 			else
 				task.wait(0.05)

@@ -1100,4 +1100,23 @@ check("v1.13.2: Gummy Bear / Glue Dispenser lair routing, statue climb target & 
 	items.GummyBee = nil
 end)
 
+check("v1.13.3: Context.FarmClaimed prevents 39.setfield & lower farm tasks from overwriting 20.quests field", function()
+	load_mod("tasks/main/39.setfield", "@s/tasks/main/39.setfield")
+	local fld = MODS["@s/movement/field"]
+	fld.FieldNames["Spider Field"] = true
+	fld.FieldNames["Pumpkin Patch"] = true
+
+	Config.Set("field", "Pumpkin Patch", true)
+	MockState.FieldName = "Spider Field"
+	MockState.Context.FarmClaimed = true
+	local res_claimed = registered_tasks.setfield(MockState.Context)
+	assert(res_claimed == true and MockState.FieldName == "Spider Field",
+		"39.setfield must NOT overwrite Quest field when Context.FarmClaimed is set! got " .. tostring(MockState.FieldName))
+
+	MockState.Context.FarmClaimed = nil
+	local res_free = registered_tasks.setfield(MockState.Context)
+	assert(res_free == "farm" and MockState.FieldName == "Pumpkin Patch",
+		"39.setfield must farm default field when no higher task claimed the farm turn")
+end)
+
 print("PASS_UNITS: original suite and regression checks passed")

@@ -202,7 +202,7 @@ Manager.Add("badges", function()
 		)
 
 	if not need_claim and not need_pick then
-		if farm_on and last_badge_field then
+		if farm_on and last_badge_field and not (State.Context :: any).FarmClaimed then
 			if last_badge_field ~= State.FieldName then
 				Field.Set(last_badge_field, true, true)
 			end
@@ -221,7 +221,7 @@ Manager.Add("badges", function()
 		claimed = claim_collectible_badges(cache)
 	end
 
-	if not farm_on then
+	if not farm_on or (State.Context :: any).FarmClaimed then
 		return true
 	end
 

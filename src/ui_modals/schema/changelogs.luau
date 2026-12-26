@@ -1,5 +1,13 @@
 return {
 	{
+		Version = "v1.13.3 (Atlas Clean — Fix Quest / SetField Ping-Pong Scheduler Bug)",
+		Changes = {
+			"Fixed critical scheduler bug in tasks/init.luau: previously when 20.quests (or combat/planters/toys/badges/follow) returned 'farm', the main Queue loop continued straight into 39.setfield and overwrote State.FieldName back to the default field on every single tick, causing infinite ping-pong",
+			"Added Context.FarmClaimed deferred farm-turn ownership in tasks/init.luau (rbc/puffshrooms/guiding break immediately; quests/combat/planters/toys/badges/follow claim the single farming turn while still letting discrete Planters/Toys/Hive/Progression maintenance run unstarved before farming the winning field)",
+			"Fixed 25.toys.luau boost_field returning true on the second tick (which previously let 39.setfield kick the character out of a boosted/Winds field)",
+		},
+	},
+	{
 		Version = "v1.13.2 (Atlas Clean — Gummy Bear / Glue Dispenser Lair Entry Fix)",
 		Changes = {
 			"Fixed MoveToGlueDispenser in movement/init.luau: actively jumps and climbs onto the Gummy Bee statue part (up to 4 attempts) instead of jumping in place beneath it, waits out Gumdrops 2s cooldown before jumping, and adds a live PlayerGui.ScreenGui.Alerts fallback listener",

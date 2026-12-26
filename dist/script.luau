@@ -33,7 +33,7 @@ end
 if _G.dev == nil then _G.dev = false end
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.13.2"
+return "Atlas Clean v1.13.3"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -16746,6 +16746,7 @@ local Queue = Manager.Queue
 local Fallback = Manager.Fallback
 
 local IsPlayerFrozen = __ATLAS_REQUIRE("@s/remotes").IsPlayerFrozen
+local Field = __ATLAS_REQUIRE("@s/movement/field")
 local Tasks = __ATLAS_REQUIRE("@s/core/tasks")
 
 local Services = __ATLAS_REQUIRE("@s/services")
@@ -16759,6 +16760,11 @@ local CORE_TASKS = {
 	movetofield = true,
 	convert = true,
 	setfield = true,
+}
+local EXCLUSIVE_FARM_TASKS = {
+	rbc = true,
+	puffshrooms = true,
+	guiding = true,
 }
 local last_task_error = {}
 local task_error_streak = {}
@@ -16893,6 +16899,8 @@ local function Start()
 
 			if running() then
 				table.clear(Context)
+				local farm_task = nil
+				local farm_field = nil
 
 				for _, data in Queue do
 					if not running() then
@@ -16906,7 +16914,17 @@ local function Start()
 					then
 						-- stylua: ignore start
 						local result = run_task(data, false)
-						if result == "farm" then run_fallback() end
+						if result == "farm" then
+							if EXCLUSIVE_FARM_TASKS[data.Name] then
+								run_fallback()
+								State.Task1 = nil
+								break
+							elseif not farm_task then
+								farm_task = data
+								farm_field = State.FieldName
+								;(Context).FarmClaimed = true
+							end
+						end
 						State.Task1 = nil
 						-- stylua: ignore end
 
@@ -16914,6 +16932,15 @@ local function Start()
 							break
 						end
 					end
+				end
+
+				if farm_task and running() and not Context.Cancelled then
+					if farm_field and State.FieldName ~= farm_field then
+						Field.Set(farm_field, true, true)
+					end
+					State.Task1 = farm_task
+					run_fallback()
+					State.Task1 = nil
 				end
 			else
 				task.wait(0.05)
@@ -23487,6 +23514,9 @@ Manager.Add("quests", function()
 	end
 
 	-- 3. Override farming field for active Farm/Goo/Blooms/Duped/Rage quest objective
+	if (Context).FarmClaimed then
+		return true
+	end
 	local quest, resolved_field, overlap = pick_farm_quest()
 	if not quest then
 		return true
@@ -24351,7 +24381,7 @@ Manager.Add("planters", function(_context)
 
 	local now_clk = os.clock()
 	if last_poll_method == method and (now_clk - last_planter_poll) < PLANTER_POLL_INTERVAL then
-		if want_farm_field and active_farm_field then
+		if want_farm_field and active_farm_field and not (Context).FarmClaimed then
 			if active_farm_field ~= State.FieldName then
 				Field.Set(active_farm_field, true, true)
 			end
@@ -24437,7 +24467,7 @@ Manager.Add("planters", function(_context)
 	end
 
 	-- Optional: actively farm inside a growing planter's field to speed up growth
-	if want_farm_field then
+	if want_farm_field and not (Context).FarmClaimed then
 		for _, planter in refreshed do
 			if planter.Pos and (type(planter.GrowthPercent) ~= "number" or planter.GrowthPercent < 1) then
 				local fname = FindField(planter.Pos)
@@ -25077,10 +25107,14 @@ Manager.Add("toys", function(_context)
 	end
 
 	-- Optional boosted / Winds / Gummy Beacon field focus
-	local boost_field = try_field_boosters(cache) or WindShrine.FindBestWindsField() or try_gummy_beacon()
-	if boost_field and boost_field ~= State.FieldName then
-		Field.Set(boost_field, true, true)
-		return "farm"
+	if not (Context).FarmClaimed then
+		local boost_field = try_field_boosters(cache) or WindShrine.FindBestWindsField() or try_gummy_beacon()
+		if boost_field then
+			if boost_field ~= State.FieldName then
+				Field.Set(boost_field, true, true)
+			end
+			return "farm"
+		end
 	end
 
 	return true
@@ -25360,7 +25394,7 @@ Manager.Add("badges", function()
 		)
 
 	if not need_claim and not need_pick then
-		if farm_on and last_badge_field then
+		if farm_on and last_badge_field and not (State.Context).FarmClaimed then
 			if last_badge_field ~= State.FieldName then
 				Field.Set(last_badge_field, true, true)
 			end
@@ -25379,7 +25413,7 @@ Manager.Add("badges", function()
 		claimed = claim_collectible_badges(cache)
 	end
 
-	if not farm_on then
+	if not farm_on or (State.Context).FarmClaimed then
 		return true
 	end
 
@@ -25465,6 +25499,9 @@ local StateFollow
  = {}
 
 Manager.Add("follow", function(context)
+	if (context).FarmClaimed then
+		return true
+	end
 	if not StateFollow.Field or not StateFollow.Following then
 		local player = workspace:FindFirstChild(StateConfig.follow)
 		local root = if player then player:FindFirstChild("HumanoidRootPart") else nil
@@ -25503,7 +25540,10 @@ local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 local Field = __ATLAS_REQUIRE("@s/movement/field")
 local State = __ATLAS_REQUIRE("@s/state")
 
-Manager.Add("setfield", function()
+Manager.Add("setfield", function(context)
+	if (context).FarmClaimed then
+		return true
+	end
 	local field = StateConfig.field
 
 	if field ~= State.FieldName then
@@ -28403,6 +28443,14 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.13.3 (Atlas Clean — Fix Quest / SetField Ping-Pong Scheduler Bug)",
+		Changes = {
+			"Fixed critical scheduler bug in tasks/init.luau: previously when 20.quests (or combat/planters/toys/badges/follow) returned 'farm', the main Queue loop continued straight into 39.setfield and overwrote State.FieldName back to the default field on every single tick, causing infinite ping-pong",
+			"Added Context.FarmClaimed deferred farm-turn ownership in tasks/init.luau (rbc/puffshrooms/guiding break immediately; quests/combat/planters/toys/badges/follow claim the single farming turn while still letting discrete Planters/Toys/Hive/Progression maintenance run unstarved before farming the winning field)",
+			"Fixed 25.toys.luau boost_field returning true on the second tick (which previously let 39.setfield kick the character out of a boosted/Winds field)",
+		},
+	},
 	{
 		Version = "v1.13.2 (Atlas Clean — Gummy Bear / Glue Dispenser Lair Entry Fix)",
 		Changes = {

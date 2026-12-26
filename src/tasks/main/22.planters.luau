@@ -666,7 +666,7 @@ Manager.Add("planters", function(_context)
 
 	const now_clk = os.clock()
 	if last_poll_method == method and (now_clk - last_planter_poll) < PLANTER_POLL_INTERVAL then
-		if want_farm_field and active_farm_field then
+		if want_farm_field and active_farm_field and not (Context :: any).FarmClaimed then
 			if active_farm_field ~= State.FieldName then
 				Field.Set(active_farm_field, true, true)
 			end
@@ -752,7 +752,7 @@ Manager.Add("planters", function(_context)
 	end
 
 	-- Optional: actively farm inside a growing planter's field to speed up growth
-	if want_farm_field then
+	if want_farm_field and not (Context :: any).FarmClaimed then
 		for _, planter in refreshed do
 			if planter.Pos and (type(planter.GrowthPercent) ~= "number" or planter.GrowthPercent < 1) then
 				const fname = FindField(planter.Pos)

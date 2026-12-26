@@ -3,7 +3,10 @@ const StateConfig = require("@s/core/config").State
 const Field = require("@s/movement/field")
 const State = require("@s/state")
 
-Manager.Add("setfield", function()
+Manager.Add("setfield", function(context)
+	if (context :: any).FarmClaimed then
+		return true
+	end
 	const field = StateConfig.field
 
 	if field ~= State.FieldName then

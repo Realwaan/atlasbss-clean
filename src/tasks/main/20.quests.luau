@@ -779,6 +779,9 @@ Manager.Add("quests", function()
 	end
 
 	-- 3. Override farming field for active Farm/Goo/Blooms/Duped/Rage quest objective
+	if (Context :: any).FarmClaimed then
+		return true
+	end
 	const quest, resolved_field, overlap = pick_farm_quest()
 	if not quest then
 		return true

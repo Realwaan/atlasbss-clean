@@ -431,10 +431,14 @@ Manager.Add("toys", function(_context)
 	end
 
 	-- Optional boosted / Winds / Gummy Beacon field focus
-	const boost_field = try_field_boosters(cache) or WindShrine.FindBestWindsField() or try_gummy_beacon()
-	if boost_field and boost_field ~= State.FieldName then
-		Field.Set(boost_field, true, true)
-		return "farm"
+	if not (Context :: any).FarmClaimed then
+		const boost_field = try_field_boosters(cache) or WindShrine.FindBestWindsField() or try_gummy_beacon()
+		if boost_field then
+			if boost_field ~= State.FieldName then
+				Field.Set(boost_field, true, true)
+			end
+			return "farm"
+		end
 	end
 
 	return true

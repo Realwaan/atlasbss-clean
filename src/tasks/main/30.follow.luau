@@ -10,6 +10,9 @@ const StateFollow: {
 } = {}
 
 Manager.Add("follow", function(context)
+	if (context :: any).FarmClaimed then
+		return true
+	end
 	if not StateFollow.Field or not StateFollow.Following then
 		const player = workspace:FindFirstChild(StateConfig.follow)
 		const root = if player then player:FindFirstChild("HumanoidRootPart") else nil
