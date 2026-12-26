@@ -507,7 +507,7 @@ local MODS = {
         end,
     },
     ["@s/utils/autoload"] = { Redirect = function() return true, nil end },
-    ["@s/movement/tween"] = { TweenTo = function() return true end, HoldAt = function() return true end },
+    ["@s/movement/tween"] = { TweenTo = function() return true end, GlideTo = function() return true end, HoldAt = function() return true end, ReleaseGlide = function() end },
     ["@s/remotes/secure_call"] = function(fn, _, ...) return fn(...) end,
     ["@s/tasks/main/2.menus"] = {
         Dialog = { ButtonOverlay = { MouseButton1Click = {} } },

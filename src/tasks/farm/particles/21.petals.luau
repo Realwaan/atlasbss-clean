@@ -9,7 +9,7 @@ const Bucket = Items.Field
 const Movement = require("@s/movement")
 const FarmParticle = Movement.FarmParticle
 const Tween = require("@s/movement/tween")
-const TweenTo = Tween.TweenTo
+const GlideTo = Tween.GlideTo
 const HoldAt = Tween.HoldAt
 
 const Services = require("@s/services")
@@ -122,9 +122,11 @@ Manager.Add("petals", function(context)
 			or (best_id ~= nil and Items.PetalsIdMap ~= nil and Items.PetalsIdMap[best_id] == nil)
 	end
 
-	-- 1. Move dead-center to landing GoalPos WITHOUT deleting the petal prematurely
+	-- 1. Glide flat to landing GoalPos WITHOUT deleting the petal prematurely
 	if use_tween then
-		TweenTo(catch_pos, speed, false, true, is_done)
+		if GlideTo then
+			GlideTo(catch_pos, speed, is_done, nil, true)
+		end
 	else
 		FarmParticle(best_pos, CATCH_RADIUS, bucket, best_key, false)
 	end

@@ -1,5 +1,13 @@
 return {
 	{
+		Version = "v1.13.7 (Atlas Clean — Continuous Flat In-Field Glide)",
+		Changes = {
+			"Added GlideTo + ReleaseGlide in movement/tween.luau: replaces start-stop TweenService:Create + per-token noclip toggling with continuous Heartbeat CFrame gliding at constant speed, upright yaw lock, zero object churn, and cached noclip with 0.35s idle auto-restore (also released immediately on disable/RestoreVisuals)",
+			"Locked in-field glide height flat to FieldPosition.Y + 3.0 across normal field tokens (ResolveTweenY & resolve_glide_y only dip if a token sits >3.5 studs below field plane) and removed vertical mid-hold dipping during token confirm dwell (0.18s max, instant exit on server Collect)",
+			"Switched all in-field tween callers (FarmParticle with live dynamic_target tracking for clouds/fuzzbombs, falling/farm.luau, duped/{19,20,22}, 21.petals.luau, 25.toys.luau, 1.convert.luau) to GlideTo while keeping TweenTo for long-range travel",
+		},
+	},
+	{
 		Version = "v1.13.6 (Atlas Clean — Boss Loot Collection & King Beetle Diamond Pattern)",
 		Changes = {
 			"Added shared BossLoot.Sweep (features/boss_loot.luau): waits for BSS server loot waves (Condensed/Line/FieldScatter), matches 3D <5-stud pickup height, uses TweenTo+HoldAt or precise WalkTo+confirm dwell, skips unreachable tokens after 2 attempts so one stuck token never blocks the pile, and enforces cave bounds",

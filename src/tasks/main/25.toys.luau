@@ -10,7 +10,7 @@ const Lighting = Services.Lighting
 const Field = require("@s/movement/field")
 const Move = require("@s/movement").Move
 const Tween = require("@s/movement/tween")
-const TweenTo = Tween.TweenTo
+const GlideTo = Tween.GlideTo
 const HoldAt = Tween.HoldAt
 const WalkTo = require("@s/movement/walk").WalkTo
 const DoMemoryMatch = require("@s/features/memory_match")
@@ -81,7 +81,7 @@ const function sweep_nearby_toy_loot(origin: Vector3, duration_sec: number)
 				const tok_done = function(): boolean
 					return Context.Cancelled == true or target_tok.Parent == nil or target_tok.Transparency >= 0.9
 				end
-				if TweenTo(best_pos, StateConfig["tween_speed"], false, true, tok_done) then
+				if GlideTo(best_pos, StateConfig["tween_speed"], tok_done, nil, false) then
 					HoldAt(best_pos, 0.25, tok_done, true)
 				end
 			else

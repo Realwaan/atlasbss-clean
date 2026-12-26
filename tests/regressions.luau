@@ -245,7 +245,7 @@ check("Visual toggles preserve original visibility and clean up respawn listener
 	end
 	MockScreenGui.Enabled = false
 	MockScreenGui.IsA = function(_, kind) return kind == "ScreenGui" end
-	MODS["@s/movement/tween"] = MODS["@s/movement/tween"] or { TweenTo = function() return true end, HoldAt = function() return true end }
+	MODS["@s/movement/tween"] = MODS["@s/movement/tween"] or { TweenTo = function() return true end, GlideTo = function() return true end, HoldAt = function() return true end, ReleaseGlide = function() end }
 	local listeners = load_mod("core/listeners", "@s/core/listeners")
 	local settings = load_mod("ui_config_actions/9.settings", "@s/ui_config_actions/9.settings")
 	settings.RestoreVisuals()
@@ -1248,9 +1248,9 @@ check("v1.13.4: Accurate tween token collection (tight in-field radius, HoldAt s
 	local farm_res = mov.FarmParticle(v3(7.0, 6.5, 0), 4, tok_bucket, 77, true)
 	on_hb_wait = nil
 	assert(farm_res == false, "Tracked token pickup must return false so run_fallback() chains tokens instead of detouring to 34.flower")
-	assert(tween_plays == 1 and math.abs(MockState.Root.Position.X - 7.0) < 0.01,
-		"FarmParticle must tween onto close 3.5-stud token instead of skipping it")
-	assert(hb_waits == 2, "HoldAt must exit immediately when server clears bucket[id] (got waits=" .. tostring(hb_waits) .. ")")
+	assert(tween_plays == 0 and MockState.Root.Position.X >= 6.5 and MockState.Root.Position.X <= 7.01 and math.abs(MockState.Root.Position.Y - 7.0) < 0.01,
+		"FarmParticle must glide flat onto token via GlideTo and exit immediately on server Collect! plays=" .. tostring(tween_plays) .. " x=" .. tostring(MockState.Root.Position.X) .. " y=" .. tostring(MockState.Root.Position.Y))
+	assert(hb_waits == 2, "Must exit on Heartbeat #2 immediately when server clears bucket[id] (got waits=" .. tostring(hb_waits) .. ")")
 
 	-- 5. Non-token target (sprinkler/flower, bucket=nil) still returns true on arrival
 	MockState.Root.Position = v3(0, 7, 0)
@@ -1423,6 +1423,11 @@ check("v1.13.5: Accurate Petal & Bloom collection (Pos schema, InitPlants, Petal
 	}
 	MODS["@s/movement/tween"] = {
 		TweenTo = function(pos)
+			moved_to = pos
+			MockState.Root.Position = pos
+			return true
+		end,
+		GlideTo = function(pos)
 			moved_to = pos
 			MockState.Root.Position = pos
 			return true
@@ -1646,6 +1651,129 @@ check("v1.13.6: BossLoot.Sweep (cave bounds, 3D Y, 2-attempt skip) & King Beetle
 	MODS["@s/movement"] = saved_mov
 	MODS["@s/movement/walk"] = saved_walk
 	MODS["@s/movement/tween"] = saved_tween
+end)
+
+check("v1.13.7: Continuous flat in-field GlideTo (no TweenService churn, cached noclip, flat field Y, live target tracking)", function()
+	local saved_svc = MODS["@s/services"]
+	local saved_tween = MODS["@s/movement/tween"]
+	local saved_mov = MODS["@s/movement"]
+	local saved_root = MockState.Root
+	local saved_hum = MockState.Humanoid
+	local saved_char = MockState.Character
+	local saved_fpos = MockState.FieldPosition
+	local saved_fsize = MockState.FieldSize
+	local saved_v3 = Vector3
+	local saved_cf = CFrame
+	local saved_enum = Enum
+	local saved_rp = RaycastParams
+	local saved_cave = workspace.Cave
+	local saved_active = MockState.Active
+	local saved_cancel = MockState.Context.Cancelled
+	local saved_cancel2 = MockState.Context.Cancelled2
+
+	local function v3(x, y, z)
+		return setmetatable({ X = x, Y = y, Z = z }, {
+			__add = function(a, b) return v3(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end,
+			__sub = function(a, b)
+				local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
+				return setmetatable({ X = dx, Y = dy, Z = dz, Magnitude = math.sqrt(dx * dx + dy * dy + dz * dz) }, getmetatable(a))
+			end,
+		})
+	end
+	Vector3 = { new = v3, zero = v3(0, 0, 0) }
+	CFrame = { new = function(v) return { Position = v } end }
+	Enum = { EasingStyle = { Linear = 1 }, EasingDirection = { Out = 1 }, RaycastFilterType = { Include = 1 } }
+	RaycastParams = { new = function() return {} end }
+	workspace.Cave = {}
+
+	local tween_creates = 0
+	local desc_calls = 0
+	local hb_sig = signal()
+	local stepped_sig = signal()
+	hb_sig.Wait = function() return 0.1 end
+
+	local svc = {}
+	for k, val in pairs(saved_svc) do svc[k] = val end
+	svc.RunService = { Heartbeat = hb_sig, PreRender = hb_sig, Stepped = stepped_sig }
+	svc.TweenService = {
+		Create = function()
+			tween_creates += 1
+			error("GlideTo must not allocate TweenService objects!")
+		end,
+	}
+	MODS["@s/services"] = svc
+
+	local char_part = { Parent = {}, CanCollide = true, IsA = function(_, c) return c == "BasePart" end }
+	MockState.Character = {
+		GetDescendants = function()
+			desc_calls += 1
+			return { char_part }
+		end,
+	}
+	MockState.Humanoid = { Health = 100, WalkSpeed = 28, Move = function() end }
+	MockState.Root = make_part(v3(0, 7, 0))
+	MockState.FieldPosition = v3(0, 4, 0) -- stand_y = 7.0
+	MockState.FieldSize = v3(80, 0, 80)
+	MockState.Active = true
+	MockState.Context.Cancelled = nil
+	MockState.Context.Cancelled2 = nil
+
+	local tween_mod = load_mod("movement/tween", "@s/movement/tween")
+	MODS["@s/movement/tween"] = tween_mod
+	local mov = load_mod("movement/init", "@s/movement")
+	MODS["@s/movement"] = mov
+
+	Config.Set("tween_enabled", true, true)
+	Config.Set("tween_farm", true, true)
+	Config.Set("tween_speed", 100, true)
+
+	-- 1. Flat continuous glide across 25 studs (token slightly lower at Y=5.2 -> stays flat at Y=7.0!)
+	assert(tween_mod.GlideTo(v3(25, 5.2, 0), 100, nil, nil, true) == true)
+	assert(tween_creates == 0, "GlideTo must not create TweenService objects")
+	assert(math.abs(MockState.Root.Position.X - 25) < 0.01 and math.abs(MockState.Root.Position.Y - 7.0) < 0.01,
+		"GlideTo must arrive flat on stand_y=7.0! got " .. tostring(MockState.Root.Position.X) .. "," .. tostring(MockState.Root.Position.Y))
+	assert(desc_calls == 1 and char_part.CanCollide == false, "GlideTo must cache noclip parts continuously across hops")
+
+	-- 2. Second consecutive hop reuses cached noclip (zero extra GetDescendants call!)
+	assert(tween_mod.GlideTo(v3(25, 8.5, 20), 100, nil, nil, true) == true)
+	assert(desc_calls == 1, "Second glide hop must reuse cached noclip without calling GetDescendants()")
+	assert(math.abs(MockState.Root.Position.Y - 7.0) < 0.01, "Second glide hop must remain flat at stand_y=7.0")
+
+	-- 3. Dynamic target tracking follows moving cloud/fuzzbomb without restarting
+	local dyn_x = 30
+	assert(tween_mod.GlideTo(v3(25, 7, 20), 100, nil, function()
+		if dyn_x < 40 then dyn_x += 5 end
+		return v3(dyn_x, 22, 20)
+	end, true) == true)
+	assert(math.abs(MockState.Root.Position.X - 40) < 0.01, "GlideTo must follow moving target smoothly to X=40")
+
+	-- 4. ReleaseGlide immediately restores original CanCollide
+	tween_mod.ReleaseGlide()
+	assert(char_part.CanCollide == true, "ReleaseGlide must restore original CanCollide=true")
+
+	-- 5. ResolveTweenY keeps flat plane for normal tokens (5.0..9.0) and only dips for sunken tokens (3.0 -> 6.0)
+	assert(mov.ResolveTweenY(5.0, 7.0, true, false) == 7.0)
+	assert(mov.ResolveTweenY(9.0, 7.0, true, false) == 7.0)
+	assert(mov.ResolveTweenY(3.0, 7.0, true, false) == 6.0)
+
+	Config.Set("tween_farm", false, true)
+	Config.Set("tween_enabled", false, true)
+	MockState.Active = saved_active
+	MockState.Context.Cancelled = saved_cancel
+	MockState.Context.Cancelled2 = saved_cancel2
+	MockState.Root = saved_root
+	MockState.Humanoid = saved_hum
+	MockState.Character = saved_char
+	MockState.FieldPosition = saved_fpos
+	MockState.FieldSize = saved_fsize
+	Vector3 = saved_v3
+	CFrame = saved_cf
+	Enum = saved_enum
+	RaycastParams = saved_rp
+	workspace.Cave = saved_cave
+	MODS["@s/services"] = saved_svc
+	MODS["@s/movement/tween"] = saved_tween
+	MODS["@s/movement"] = saved_mov
 end)
 
 print("PASS_UNITS: original suite and regression checks passed")

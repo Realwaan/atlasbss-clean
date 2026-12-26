@@ -33,7 +33,7 @@ end
 _G.dev = true
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.13.6"
+return "Atlas Clean v1.13.7"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -12627,6 +12627,7 @@ local Pathfind = __ATLAS_REQUIRE("@s/movement/pathfinding").Pathfind
 local Kinematics = __ATLAS_REQUIRE("@s/movement/pathfinding/kinematics")
 local Tween = __ATLAS_REQUIRE("@s/movement/tween")
 local TweenTo = Tween.TweenTo
+local GlideTo = Tween.GlideTo
 local HoldAt = Tween.HoldAt
 local Walk = __ATLAS_REQUIRE("@s/movement/walk")
 local Stopped = Walk.Stopped
@@ -12927,28 +12928,23 @@ local CLOUD_BOOSTS = {
 	"Cloud Boost",
 	"Cloud Boost+",
 }
-local TOKEN_CONFIRM_TIMEOUT = 0.28
+local TOKEN_CONFIRM_TIMEOUT = 0.18
 local TWEEN_TOKEN_ARRIVE_XZ_SQ = 4.0 -- 2.0 studs XZ
 local TWEEN_TOKEN_ARRIVE_3D_SQ = 16.0 -- < 4.0 studs 3D (strictly inside BSS < 5.0 stud sphere)
-local MOVING_DRIFT_SQ = 12.25 -- 3.5 studs
 
 local function resolve_tween_y(ty, player_y, has_bucket, is_cloud)
 	local field_pos = State.FieldPosition
-	local stand_y = if field_pos then field_pos.Y + 3.0 else player_y
-	if is_cloud or not has_bucket or ty == 0 then
-		if field_pos and math.abs(stand_y - player_y) <= 12 then
+	if field_pos then
+		local stand_y = field_pos.Y + 3.0
+		if math.abs(stand_y - player_y) <= 12 and (is_cloud or not has_bucket or ty == 0 or math.abs(ty - stand_y) <= 10) then
+			-- Keep a flat glide across the field plane; only dip if a token sits >3.5 studs below it
+			if ty > 0 and has_bucket and not is_cloud and (stand_y - ty) > 3.5 then
+				return ty + 3.0
+			end
 			return stand_y
 		end
-		return player_y
 	end
-	if math.abs(ty - stand_y) > 10 then
-		return if field_pos and math.abs(stand_y - player_y) <= 12 then stand_y else player_y
-	end
-	local floor_safe = math.max(ty, stand_y - 0.5)
-	if floor_safe - ty > 2.5 then
-		return ty + 2.5
-	end
-	return floor_safe
+	return player_y
 end
 
 local function FarmParticle(
@@ -12971,12 +12967,12 @@ local function FarmParticle(
 	local static_y = if static_pos then static_pos.Y else 0
 	local static_z = if static_pos then static_pos.Z else 0
 	local tokens_id_map = Items.TokensIdMap
-	local max_tween_hops = if moving then 8 else 4
+	local max_glide_hops = if moving then 6 else 3
 
 	local walking = nil
 	local win_dt = 0
 	local win_start_dist = nil
-	local tween_hops = 0
+	local glide_hops = 0
 	local player_pos = root.Position
 
 	while true do
@@ -13013,7 +13009,6 @@ local function FarmParticle(
 				and dy_goal <= 1.5
 				and (distance + dy_tok * dy_tok) < TWEEN_TOKEN_ARRIVE_3D_SQ
 			then
-				local exact_pos = Vector3.new(tx, ty, tz)
 				local hold_pos = Vector3.new(tx, target_y, tz)
 				local is_collected = function()
 					return Context.Cancelled == true
@@ -13023,7 +13018,7 @@ local function FarmParticle(
 				end
 
 				if HoldAt then
-					HoldAt(hold_pos, TOKEN_CONFIRM_TIMEOUT, is_collected, true, exact_pos)
+					HoldAt(hold_pos, TOKEN_CONFIRM_TIMEOUT, is_collected, true)
 				else
 					Heartbeat:Wait()
 				end
@@ -13070,8 +13065,8 @@ local function FarmParticle(
 		end
 
 		if use_tween then
-			tween_hops += 1
-			if tween_hops > max_tween_hops then
+			glide_hops += 1
+			if glide_hops > max_glide_hops then
 				if remove and bucket and id then
 					local b_any = bucket
 					b_any[id] = nil
@@ -13080,35 +13075,28 @@ local function FarmParticle(
 			end
 
 			local target_y = resolve_tween_y(ty, player_pos.Y, bucket ~= nil, cloud)
-			local aim_x, aim_z = tx, tz
-			local drifted = false
-			local should_abort = if moving or (bucket ~= nil and id ~= nil)
+			local should_abort = if bucket ~= nil and id ~= nil
 				then function()
-					if bucket and id and not (bucket)[id] then
+					if not (bucket)[id] then
 						return true
 					end
 					if is_tracked_token and (tokens_id_map)[id] == nil then
 						return true
 					end
-					if moving then
-						local cur = (target).Position
-						local mx = cur.X - aim_x
-						local mz = cur.Z - aim_z
-						if mx * mx + mz * mz > MOVING_DRIFT_SQ then
-							drifted = true
-							return true
-						end
-					end
 					return false
 				end
 				else nil
-
-			local ok = TweenTo(Vector3.new(tx, target_y, tz), StateConfig["tween_speed"], false, true, should_abort)
-			if not ok then
-				if drifted and not Context.Cancelled and not Context.Cancelled2 and (not bucket or not id or (bucket)[id]) then
-					player_pos = root.Position
-					continue
+			local dyn_target = if moving
+				then function()
+					return (target).Position
 				end
+				else nil
+
+			local goal = Vector3.new(tx, target_y, tz)
+			local ok = if GlideTo
+				then GlideTo(goal, StateConfig["tween_speed"], should_abort, dyn_target, true)
+				else TweenTo(goal, StateConfig["tween_speed"], false, true, should_abort)
+			if not ok then
 				return false
 			end
 			walking = true
@@ -16021,6 +16009,12 @@ local ARRIVAL_RADIUS = 12
 local FIELD_ARRIVAL_RADIUS = 2.5
 local SKIP_RADIUS = 4
 local FIELD_SKIP_RADIUS = 0.75
+local GLIDE_IDLE_RELEASE = 0.35
+
+local glide_char = nil
+local glide_parts = {}
+local glide_stepped_conn = nil
+local glide_last_active = 0
 
 local function set_noclip(character)
 	local saved = {}
@@ -16065,7 +16059,59 @@ local function zero_velocity(root)
 	end)
 end
 
-local function make_goal_cf(root, target)
+local function ReleaseGlide()
+	if glide_stepped_conn then
+		pcall(function()
+			glide_stepped_conn:Disconnect()
+		end)
+		glide_stepped_conn = nil
+	end
+	if next(glide_parts) ~= nil then
+		restore_noclip(glide_parts)
+		table.clear(glide_parts)
+	end
+	glide_char = nil
+	glide_last_active = 0
+end
+
+local function ensure_glide_noclip(character, root)
+	glide_last_active = os.clock()
+	if character and glide_char ~= character then
+		ReleaseGlide()
+		glide_char = character
+		glide_parts = set_noclip(character)
+		glide_last_active = os.clock()
+	else
+		enforce_noclip(glide_parts)
+	end
+
+	if not glide_stepped_conn then
+		local stepped = (RunService).Stepped
+		if stepped and type(stepped.Connect) == "function" then
+			glide_stepped_conn = stepped:Connect(function()
+				local hum = State.Humanoid
+				if
+					not State.Active
+					or StateConfig["tween_enabled"] ~= true
+					or StateConfig["tween_farm"] ~= true
+					or not hum
+					or Stopped(hum)
+					or (os.clock() - glide_last_active) > GLIDE_IDLE_RELEASE
+				then
+					ReleaseGlide()
+					return
+				end
+				enforce_noclip(glide_parts)
+				if State.Root then
+					zero_velocity(State.Root)
+				end
+			end)
+		end
+	end
+	zero_velocity(root)
+end
+
+local function get_root_yaw(root)
 	local cur_cf = (root).CFrame
 	if cur_cf and typeof(cur_cf) == "CFrame" and type((CFrame).Angles) == "function" then
 		local ok, _, ry = pcall(function()
@@ -16073,10 +16119,167 @@ local function make_goal_cf(root, target)
 			return nil, y
 		end)
 		if ok and type(ry) == "number" then
-			return CFrame.new(target) * (CFrame).Angles(0, ry, 0)
+			return ry
 		end
 	end
+	return nil
+end
+
+local function make_goal_cf(root, target)
+	local ry = get_root_yaw(root)
+	if ry then
+		return CFrame.new(target) * (CFrame).Angles(0, ry, 0)
+	end
 	return CFrame.new(target)
+end
+
+local function set_root_pos(root, pos, yaw_cf)
+	pcall(function()
+		if typeof((root).CFrame) == "CFrame" then
+			if yaw_cf then
+				root.CFrame = CFrame.new(pos) * yaw_cf
+			else
+				root.CFrame = CFrame.new(pos)
+			end
+		else
+			root.Position = pos
+		end
+	end)
+end
+
+local function resolve_glide_y(target_pos, player_y, lock_field_y)
+	if lock_field_y == false then
+		return target_pos.Y
+	end
+	local field_pos = State.FieldPosition
+	if not field_pos then
+		return target_pos.Y
+	end
+	local stand_y = field_pos.Y + 3.0
+	local field_size = State.FieldSize
+	local half_x = if field_size then field_size.X * 0.65 + 6 else 70
+	local half_z = if field_size then field_size.Z * 0.65 + 6 else 70
+	if
+		math.abs(target_pos.X - field_pos.X) <= half_x
+		and math.abs(target_pos.Z - field_pos.Z) <= half_z
+		and math.abs(stand_y - player_y) <= 12
+		and math.abs(target_pos.Y - stand_y) <= 10
+	then
+		-- Only dip gently if a target sits unusually far below the field surface (>3.5 studs)
+		if target_pos.Y > 0 and (stand_y - target_pos.Y) > 3.5 then
+			return target_pos.Y + 3.0
+		end
+		return stand_y
+	end
+	return target_pos.Y
+end
+
+local function GlideTo(
+	target,
+	speed,
+	should_abort,
+	dynamic_target,
+	lock_field_y
+)
+	local character = State.Character
+	local humanoid = State.Humanoid
+	local root = State.Root
+
+	if not root or not humanoid or Stopped(humanoid) or not State.Active or Context.Cancelled2 then
+		return false
+	end
+	if StateConfig["tween_enabled"] ~= true or StateConfig["tween_farm"] ~= true then
+		return false
+	end
+	if should_abort and should_abort() then
+		return false
+	end
+
+	local raw_speed = if type(speed) == "number"
+		then speed
+		elseif type(StateConfig["tween_speed"]) == "number" then StateConfig["tween_speed"]
+		else DEFAULT_TWEEN_SPEED
+	local spd = math.clamp(raw_speed, MIN_TWEEN_SPEED, MAX_TWEEN_SPEED)
+	local y_spd = math.max(24, spd * 0.6)
+
+	ensure_glide_noclip(character, root)
+	pcall(function()
+		humanoid:Move(Vector3.zero, false)
+	end)
+
+	local ry = get_root_yaw(root)
+	local yaw_cf = if ry then (CFrame).Angles(0, ry, 0) else nil
+
+	local cur_target = if dynamic_target then (dynamic_target() or target) else target
+	local start_pos = root.Position
+	local init_dist = (start_pos - cur_target).Magnitude
+	local deadline = os.clock() + math.clamp(init_dist / spd + 1.5, 1.5, 15)
+
+	while os.clock() < deadline do
+		if
+			Stopped(humanoid)
+			or not State.Active
+			or Context.Cancelled2
+			or StateConfig["tween_enabled"] ~= true
+			or StateConfig["tween_farm"] ~= true
+			or (should_abort ~= nil and should_abort())
+		then
+			return false
+		end
+
+		if dynamic_target then
+			local updated = dynamic_target()
+			if updated then
+				cur_target = updated
+			end
+		end
+
+		glide_last_active = os.clock()
+		local pos = root.Position
+		local goal_y = resolve_glide_y(cur_target, pos.Y, lock_field_y)
+		local dx = cur_target.X - pos.X
+		local dz = cur_target.Z - pos.Z
+		local dy = goal_y - pos.Y
+		local dist_xz = math.sqrt(dx * dx + dz * dz)
+
+		if dist_xz <= FIELD_SKIP_RADIUS and math.abs(dy) <= 0.5 then
+			set_root_pos(root, Vector3.new(cur_target.X, goal_y, cur_target.Z), yaw_cf)
+			zero_velocity(root)
+			return true
+		end
+
+		local raw_dt = Heartbeat:Wait()
+		local dt = if type(raw_dt) == "number" and raw_dt > 0 then math.clamp(raw_dt, 1 / 240, 0.1) else (1 / 60)
+
+		local cur_pos = root.Position
+		local cur_goal_y = resolve_glide_y(cur_target, cur_pos.Y, lock_field_y)
+		local cdx = cur_target.X - cur_pos.X
+		local cdz = cur_target.Z - cur_pos.Z
+		local cdy = cur_goal_y - cur_pos.Y
+		local cdist_xz = math.sqrt(cdx * cdx + cdz * cdz)
+
+		local nx, nz = cur_target.X, cur_target.Z
+		local step_xz = spd * dt
+		if cdist_xz > step_xz and cdist_xz > 1e-4 then
+			local scale = step_xz / cdist_xz
+			nx = cur_pos.X + cdx * scale
+			nz = cur_pos.Z + cdz * scale
+		end
+
+		local ny = cur_goal_y
+		local step_y = y_spd * dt
+		if math.abs(cdy) > step_y then
+			ny = cur_pos.Y + (if cdy > 0 then step_y else -step_y)
+		end
+
+		set_root_pos(root, Vector3.new(nx, ny, nz), yaw_cf)
+		zero_velocity(root)
+	end
+
+	local final_pos = root.Position
+	local fdx = cur_target.X - final_pos.X
+	local fdz = cur_target.Z - final_pos.Z
+	return (fdx * fdx + fdz * fdz) <= (FIELD_ARRIVAL_RADIUS * FIELD_ARRIVAL_RADIUS)
 end
 
 local function TweenTo(
@@ -16215,6 +16418,10 @@ local function HoldAt(
 	local mid = start + max_duration * 0.5
 	local deadline = start + max_duration
 
+	if in_field then
+		ensure_glide_noclip(State.Character, root)
+	end
+
 	pcall(function()
 		humanoid:Move(Vector3.zero, false)
 	end)
@@ -16229,6 +16436,10 @@ local function HoldAt(
 			or (in_field and (Context.Cancelled2 or StateConfig["tween_farm"] ~= true))
 		then
 			return false
+		end
+
+		if in_field then
+			glide_last_active = os.clock()
 		end
 
 		if not shifted and exact_fallback and os.clock() >= mid then
@@ -16252,7 +16463,9 @@ end
 
 return {
 	TweenTo = TweenTo,
+	GlideTo = GlideTo,
 	HoldAt = HoldAt,
+	ReleaseGlide = ReleaseGlide,
 }
 end
 
@@ -17668,7 +17881,7 @@ local FindField = __ATLAS_REQUIRE("@s/movement/field").Find
 local Equip = __ATLAS_REQUIRE("@s/features/equipment").Equip
 local Move = __ATLAS_REQUIRE("@s/movement").Move
 local Tween = __ATLAS_REQUIRE("@s/movement/tween")
-local TweenTo = Tween.TweenTo
+local GlideTo = Tween.GlideTo
 local HoldAt = Tween.HoldAt
 local WalkTo = __ATLAS_REQUIRE("@s/movement/walk").WalkTo
 
@@ -18117,7 +18330,7 @@ Manager.Add("convert", function(context, rbc)
 										local gift_done = function()
 											return Context.Cancelled == true or tok.Parent == nil or tok.Transparency >= 0.9
 										end
-										if TweenTo(tok_pos, ConfigValues["tween_speed"], false, true, gift_done) then
+										if GlideTo(tok_pos, ConfigValues["tween_speed"], gift_done, nil, false) then
 											HoldAt(tok_pos, 0.28, gift_done, true)
 										end
 									else
@@ -18970,7 +19183,7 @@ local Bucket = Items.DupedSmiley
 
 local Config = __ATLAS_REQUIRE("@s/core/config")
 local ConfigValues = Config.Values
-local TweenTo = __ATLAS_REQUIRE("@s/movement/tween").TweenTo
+local GlideTo = __ATLAS_REQUIRE("@s/movement/tween").GlideTo
 local Smiley = __ATLAS_REQUIRE("@s/utils/constants/smiley")
 local BearMorphIcons = __ATLAS_REQUIRE("@s/utils/constants/bear_morph")
 local GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
@@ -19111,18 +19324,17 @@ Manager.Add("dupedsmiley", function(context)
 	if ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true then
 		if mdist_sq >= 4 and not nearest.ChargeStart then
 			local stand_y = if State.FieldPosition then State.FieldPosition.Y + 3.0 else start_pos.Y
-			local ny = math.max(nearest.Position.Y, stand_y - 0.5)
-			TweenTo(
-				Vector3.new(nearest.Position.X, math.min(ny, nearest.Position.Y + 2.5), nearest.Position.Z),
+			GlideTo(
+				Vector3.new(nearest.Position.X, stand_y, nearest.Position.Z),
 				ConfigValues["tween_speed"],
-				false,
-				true,
 				function()
 					return context.Cancelled == true
 						or context.Cancelled2 == true
 						or (id ~= nil and not Bucket[id])
 						or nearest.ChargeStart ~= nil
-				end
+				end,
+				nil,
+				true
 			)
 		end
 	elseif mdist_sq >= 16 then
@@ -19178,7 +19390,7 @@ local State = __ATLAS_REQUIRE("@s/state")
 
 local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.DupedBear
 local ConfigValues = __ATLAS_REQUIRE("@s/core/config").Values
-local TweenTo = __ATLAS_REQUIRE("@s/movement/tween").TweenTo
+local GlideTo = __ATLAS_REQUIRE("@s/movement/tween").GlideTo
 local BearMorphIcons = __ATLAS_REQUIRE("@s/utils/constants/bear_morph")
 local GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
 
@@ -19253,18 +19465,17 @@ Manager.Add("dupedbear", function(context)
 	if ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true then
 		if mdist_sq >= 4 and not nearest.ChargeStart then
 			local stand_y = if State.FieldPosition then State.FieldPosition.Y + 3.0 else start_pos.Y
-			local ny = math.max(nearest.Position.Y, stand_y - 0.5)
-			TweenTo(
-				Vector3.new(nearest.Position.X, math.min(ny, nearest.Position.Y + 2.5), nearest.Position.Z),
+			GlideTo(
+				Vector3.new(nearest.Position.X, stand_y, nearest.Position.Z),
 				ConfigValues["tween_speed"],
-				false,
-				true,
 				function()
 					return context.Cancelled == true
 						or context.Cancelled2 == true
 						or (id ~= nil and not Bucket[id])
 						or nearest.ChargeStart ~= nil
-				end
+				end,
+				nil,
+				true
 			)
 		end
 	elseif mdist_sq >= 16 then
@@ -19322,7 +19533,7 @@ local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.DupedTokens
 local Config = __ATLAS_REQUIRE("@s/core/config")
 local StateConfig = Config.State
 local ConfigValues = Config.Values
-local TweenTo = __ATLAS_REQUIRE("@s/movement/tween").TweenTo
+local GlideTo = __ATLAS_REQUIRE("@s/movement/tween").GlideTo
 local DupedCatalog = __ATLAS_REQUIRE("@s/utils/constants/duped_tokens")
 
 local ICON_TO_NAME = {}
@@ -19408,18 +19619,17 @@ Manager.Add("dupedtokens", function(context)
 	if ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true then
 		if mdist_sq >= 4 and not nearest.ChargeStart then
 			local stand_y = if State.FieldPosition then State.FieldPosition.Y + 3.0 else start_pos.Y
-			local ny = math.max(nearest.Position.Y, stand_y - 0.5)
-			TweenTo(
-				Vector3.new(nearest.Position.X, math.min(ny, nearest.Position.Y + 2.5), nearest.Position.Z),
+			GlideTo(
+				Vector3.new(nearest.Position.X, stand_y, nearest.Position.Z),
 				ConfigValues["tween_speed"],
-				false,
-				true,
 				function()
 					return context.Cancelled == true
 						or context.Cancelled2 == true
 						or (id ~= nil and not Bucket[id])
 						or nearest.ChargeStart ~= nil
-				end
+				end,
+				nil,
+				true
 			)
 		end
 	elseif mdist_sq >= 16 then
@@ -19618,7 +19828,7 @@ __ATLAS_MODS["@s/tasks/farm/falling/farm"] = function()
 local Types = __ATLAS_REQUIRE("@s/types")
 local State = __ATLAS_REQUIRE("@s/state")
 local ConfigValues = __ATLAS_REQUIRE("@s/core/config").Values
-local TweenTo = __ATLAS_REQUIRE("@s/movement/tween").TweenTo
+local GlideTo = __ATLAS_REQUIRE("@s/movement/tween").GlideTo
 local RunService = __ATLAS_REQUIRE("@s/services").RunService
 local PreRender = RunService.PreRender
 local Heartbeat = RunService.Heartbeat
@@ -19665,14 +19875,14 @@ return function(
 
 		if ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true then
 			local stand_y = if State.FieldPosition then State.FieldPosition.Y + 3.0 else position.Y
-			local ok = TweenTo(
+			local ok = GlideTo(
 				Vector3.new(tx, stand_y, tz),
 				ConfigValues["tween_speed"],
-				false,
-				true,
 				function()
 					return context.Cancelled == true or context.Cancelled2 == true or not bucket[target]
-				end
+				end,
+				nil,
+				true
 			)
 			if not ok then
 				return false
@@ -19922,7 +20132,7 @@ local Bucket = Items.Field
 local Movement = __ATLAS_REQUIRE("@s/movement")
 local FarmParticle = Movement.FarmParticle
 local Tween = __ATLAS_REQUIRE("@s/movement/tween")
-local TweenTo = Tween.TweenTo
+local GlideTo = Tween.GlideTo
 local HoldAt = Tween.HoldAt
 
 local Services = __ATLAS_REQUIRE("@s/services")
@@ -20035,9 +20245,11 @@ Manager.Add("petals", function(context)
 			or (best_id ~= nil and Items.PetalsIdMap ~= nil and Items.PetalsIdMap[best_id] == nil)
 	end
 
-	-- 1. Move dead-center to landing GoalPos WITHOUT deleting the petal prematurely
+	-- 1. Glide flat to landing GoalPos WITHOUT deleting the petal prematurely
 	if use_tween then
-		TweenTo(catch_pos, speed, false, true, is_done)
+		if GlideTo then
+			GlideTo(catch_pos, speed, is_done, nil, true)
+		end
 	else
 		FarmParticle(best_pos, CATCH_RADIUS, bucket, best_key, false)
 	end
@@ -25960,7 +26172,7 @@ local Lighting = Services.Lighting
 local Field = __ATLAS_REQUIRE("@s/movement/field")
 local Move = __ATLAS_REQUIRE("@s/movement").Move
 local Tween = __ATLAS_REQUIRE("@s/movement/tween")
-local TweenTo = Tween.TweenTo
+local GlideTo = Tween.GlideTo
 local HoldAt = Tween.HoldAt
 local WalkTo = __ATLAS_REQUIRE("@s/movement/walk").WalkTo
 local DoMemoryMatch = __ATLAS_REQUIRE("@s/features/memory_match")
@@ -26031,7 +26243,7 @@ local function sweep_nearby_toy_loot(origin, duration_sec)
 				local tok_done = function()
 					return Context.Cancelled == true or target_tok.Parent == nil or target_tok.Transparency >= 0.9
 				end
-				if TweenTo(best_pos, StateConfig["tween_speed"], false, true, tok_done) then
+				if GlideTo(best_pos, StateConfig["tween_speed"], tok_done, nil, false) then
 					HoldAt(best_pos, 0.25, tok_done, true)
 				end
 			else
@@ -28185,7 +28397,9 @@ local Listeners = __ATLAS_REQUIRE("@s/core/listeners")
 local Websocket = __ATLAS_REQUIRE("@s/integrations/websocket")
 local Diagnostics = __ATLAS_REQUIRE("@s/remotes/diagnostics")
 local State = __ATLAS_REQUIRE("@s/state")
-local TweenTo = __ATLAS_REQUIRE("@s/movement/tween").TweenTo
+local Tween = __ATLAS_REQUIRE("@s/movement/tween")
+local TweenTo = Tween.TweenTo
+local ReleaseGlide = Tween.ReleaseGlide
 local DupedToggle = __ATLAS_REQUIRE("@s/listeners/functions/duped")
 local MarksToggle = __ATLAS_REQUIRE("@s/listeners/functions/marks")
 local BloomsToggle = __ATLAS_REQUIRE("@s/listeners/functions/blooms")
@@ -28429,6 +28643,9 @@ end
 
 OnChange("tween_enabled", function(value)
 	State.Context.Cancelled = true
+	if value ~= true and ReleaseGlide then
+		pcall(ReleaseGlide)
+	end
 	if State.Notify then
 		local spd = if type(Config.Values["tween_speed"]) == "number" then Config.Values["tween_speed"] else 65
 		if value == true then
@@ -28441,6 +28658,9 @@ end)
 
 OnChange("tween_farm", function(value)
 	State.Context.Cancelled2 = true
+	if value ~= true and ReleaseGlide then
+		pcall(ReleaseGlide)
+	end
 	if value == true and Config.Values["tween_enabled"] ~= true then
 		Config.Set("tween_enabled", true)
 	end
@@ -28516,6 +28736,9 @@ return {
 		end
 	end,
 	RestoreVisuals = function()
+		if ReleaseGlide then
+			pcall(ReleaseGlide)
+		end
 		apply_walkspeed(false)
 		apply_3d_rendering(false)
 		apply_bss_ui(false)
@@ -29922,6 +30145,14 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.13.7 (Atlas Clean — Continuous Flat In-Field Glide)",
+		Changes = {
+			"Added GlideTo + ReleaseGlide in movement/tween.luau: replaces start-stop TweenService:Create + per-token noclip toggling with continuous Heartbeat CFrame gliding at constant speed, upright yaw lock, zero object churn, and cached noclip with 0.35s idle auto-restore (also released immediately on disable/RestoreVisuals)",
+			"Locked in-field glide height flat to FieldPosition.Y + 3.0 across normal field tokens (ResolveTweenY & resolve_glide_y only dip if a token sits >3.5 studs below field plane) and removed vertical mid-hold dipping during token confirm dwell (0.18s max, instant exit on server Collect)",
+			"Switched all in-field tween callers (FarmParticle with live dynamic_target tracking for clouds/fuzzbombs, falling/farm.luau, duped/{19,20,22}, 21.petals.luau, 25.toys.luau, 1.convert.luau) to GlideTo while keeping TweenTo for long-range travel",
+		},
+	},
 	{
 		Version = "v1.13.6 (Atlas Clean — Boss Loot Collection & King Beetle Diamond Pattern)",
 		Changes = {

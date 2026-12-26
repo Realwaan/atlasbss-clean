@@ -9,7 +9,9 @@ const Listeners = require("@s/core/listeners")
 const Websocket = require("@s/integrations/websocket")
 const Diagnostics = require("@s/remotes/diagnostics")
 const State = require("@s/state")
-const TweenTo = require("@s/movement/tween").TweenTo
+const Tween = require("@s/movement/tween")
+const TweenTo = Tween.TweenTo
+const ReleaseGlide = Tween.ReleaseGlide
 const DupedToggle = require("@s/listeners/functions/duped")
 const MarksToggle = require("@s/listeners/functions/marks")
 const BloomsToggle = require("@s/listeners/functions/blooms")
@@ -253,6 +255,9 @@ end
 
 OnChange("tween_enabled", function(value)
 	State.Context.Cancelled = true
+	if value ~= true and ReleaseGlide then
+		pcall(ReleaseGlide)
+	end
 	if State.Notify then
 		const spd = if type(Config.Values["tween_speed"]) == "number" then Config.Values["tween_speed"] else 65
 		if value == true then
@@ -265,6 +270,9 @@ end)
 
 OnChange("tween_farm", function(value)
 	State.Context.Cancelled2 = true
+	if value ~= true and ReleaseGlide then
+		pcall(ReleaseGlide)
+	end
 	if value == true and Config.Values["tween_enabled"] ~= true then
 		Config.Set("tween_enabled", true)
 	end
@@ -340,6 +348,9 @@ return {
 		end
 	end,
 	RestoreVisuals = function()
+		if ReleaseGlide then
+			pcall(ReleaseGlide)
+		end
 		apply_walkspeed(false)
 		apply_3d_rendering(false)
 		apply_bss_ui(false)

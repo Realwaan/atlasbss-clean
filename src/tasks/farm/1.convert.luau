@@ -13,7 +13,7 @@ const FindField = require("@s/movement/field").Find
 const Equip = require("@s/features/equipment").Equip
 const Move = require("@s/movement").Move
 const Tween = require("@s/movement/tween")
-const TweenTo = Tween.TweenTo
+const GlideTo = Tween.GlideTo
 const HoldAt = Tween.HoldAt
 const WalkTo = require("@s/movement/walk").WalkTo
 
@@ -462,7 +462,7 @@ Manager.Add("convert", function(context, rbc)
 										const gift_done = function(): boolean
 											return Context.Cancelled == true or tok.Parent == nil or tok.Transparency >= 0.9
 										end
-										if TweenTo(tok_pos, ConfigValues["tween_speed"], false, true, gift_done) then
+										if GlideTo(tok_pos, ConfigValues["tween_speed"], gift_done, nil, false) then
 											HoldAt(tok_pos, 0.28, gift_done, true)
 										end
 									else

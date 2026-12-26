@@ -19,6 +19,7 @@ const Pathfind = require("@s/movement/pathfinding").Pathfind
 const Kinematics = require("@s/movement/pathfinding/kinematics")
 const Tween = require("@s/movement/tween")
 const TweenTo = Tween.TweenTo
+const GlideTo = Tween.GlideTo
 const HoldAt = Tween.HoldAt
 const Walk = require("@s/movement/walk")
 const Stopped = Walk.Stopped
@@ -319,28 +320,23 @@ const CLOUD_BOOSTS = {
 	"Cloud Boost",
 	"Cloud Boost+",
 }
-const TOKEN_CONFIRM_TIMEOUT = 0.28
+const TOKEN_CONFIRM_TIMEOUT = 0.18
 const TWEEN_TOKEN_ARRIVE_XZ_SQ = 4.0 -- 2.0 studs XZ
 const TWEEN_TOKEN_ARRIVE_3D_SQ = 16.0 -- < 4.0 studs 3D (strictly inside BSS < 5.0 stud sphere)
-const MOVING_DRIFT_SQ = 12.25 -- 3.5 studs
 
 const function resolve_tween_y(ty: number, player_y: number, has_bucket: boolean, is_cloud: boolean?): number
 	const field_pos = State.FieldPosition
-	const stand_y = if field_pos then field_pos.Y + 3.0 else player_y
-	if is_cloud or not has_bucket or ty == 0 then
-		if field_pos and math.abs(stand_y - player_y) <= 12 then
+	if field_pos then
+		const stand_y = field_pos.Y + 3.0
+		if math.abs(stand_y - player_y) <= 12 and (is_cloud or not has_bucket or ty == 0 or math.abs(ty - stand_y) <= 10) then
+			-- Keep a flat glide across the field plane; only dip if a token sits >3.5 studs below it
+			if ty > 0 and has_bucket and not is_cloud and (stand_y - ty) > 3.5 then
+				return ty + 3.0
+			end
 			return stand_y
 		end
-		return player_y
 	end
-	if math.abs(ty - stand_y) > 10 then
-		return if field_pos and math.abs(stand_y - player_y) <= 12 then stand_y else player_y
-	end
-	const floor_safe = math.max(ty, stand_y - 0.5)
-	if floor_safe - ty > 2.5 then
-		return ty + 2.5
-	end
-	return floor_safe
+	return player_y
 end
 
 const function FarmParticle<K, V>(
@@ -363,12 +359,12 @@ const function FarmParticle<K, V>(
 	const static_y = if static_pos then static_pos.Y else 0
 	const static_z = if static_pos then static_pos.Z else 0
 	const tokens_id_map = Items.TokensIdMap
-	const max_tween_hops = if moving then 8 else 4
+	const max_glide_hops = if moving then 6 else 3
 
 	local walking = nil
 	local win_dt = 0
 	local win_start_dist: number? = nil
-	local tween_hops = 0
+	local glide_hops = 0
 	local player_pos = root.Position
 
 	while true do
@@ -405,7 +401,6 @@ const function FarmParticle<K, V>(
 				and dy_goal <= 1.5
 				and (distance + dy_tok * dy_tok) < TWEEN_TOKEN_ARRIVE_3D_SQ
 			then
-				const exact_pos = Vector3.new(tx, ty, tz)
 				const hold_pos = Vector3.new(tx, target_y, tz)
 				const is_collected = function(): boolean
 					return Context.Cancelled == true
@@ -415,7 +410,7 @@ const function FarmParticle<K, V>(
 				end
 
 				if HoldAt then
-					HoldAt(hold_pos, TOKEN_CONFIRM_TIMEOUT, is_collected, true, exact_pos)
+					HoldAt(hold_pos, TOKEN_CONFIRM_TIMEOUT, is_collected, true)
 				else
 					Heartbeat:Wait()
 				end
@@ -462,8 +457,8 @@ const function FarmParticle<K, V>(
 		end
 
 		if use_tween then
-			tween_hops += 1
-			if tween_hops > max_tween_hops then
+			glide_hops += 1
+			if glide_hops > max_glide_hops then
 				if remove and bucket and id then
 					const b_any: any = bucket
 					b_any[id] = nil
@@ -472,35 +467,28 @@ const function FarmParticle<K, V>(
 			end
 
 			const target_y = resolve_tween_y(ty, player_pos.Y, bucket ~= nil, cloud)
-			const aim_x, aim_z = tx, tz
-			local drifted = false
-			const should_abort = if moving or (bucket ~= nil and id ~= nil)
+			const should_abort = if bucket ~= nil and id ~= nil
 				then function(): boolean
-					if bucket and id and not (bucket :: any)[id] then
+					if not (bucket :: any)[id] then
 						return true
 					end
 					if is_tracked_token and (tokens_id_map :: any)[id] == nil then
 						return true
 					end
-					if moving then
-						const cur = (target :: any).Position
-						const mx = cur.X - aim_x
-						const mz = cur.Z - aim_z
-						if mx * mx + mz * mz > MOVING_DRIFT_SQ then
-							drifted = true
-							return true
-						end
-					end
 					return false
 				end
 				else nil
-
-			const ok = TweenTo(Vector3.new(tx, target_y, tz), StateConfig["tween_speed"], false, true, should_abort)
-			if not ok then
-				if drifted and not Context.Cancelled and not Context.Cancelled2 and (not bucket or not id or (bucket :: any)[id]) then
-					player_pos = root.Position
-					continue
+			const dyn_target = if moving
+				then function(): Vector3?
+					return (target :: any).Position
 				end
+				else nil
+
+			const goal = Vector3.new(tx, target_y, tz)
+			const ok = if GlideTo
+				then GlideTo(goal, StateConfig["tween_speed"], should_abort, dyn_target, true)
+				else TweenTo(goal, StateConfig["tween_speed"], false, true, should_abort)
+			if not ok then
 				return false
 			end
 			walking = true
