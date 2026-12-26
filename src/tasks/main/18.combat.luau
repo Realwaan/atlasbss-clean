@@ -75,6 +75,15 @@ const TUNNEL_SLIP_WALL_MARGIN = 12
 const TUNNEL_WALL_OFFSET_Z = 7.5
 const TUNNEL_PROBE_X = 485
 
+const TUNNEL_BOUNDS: BossLoot.LootBounds = {
+	MinX = TUNNEL_MIN_X,
+	MaxX = TUNNEL_MAX_X,
+	MinZ = TUNNEL_MIN_Z,
+	MaxZ = TUNNEL_MAX_Z,
+	MinY = 0,
+	MaxY = 14,
+}
+
 -- Verified King Beetle Lair floor from navmesh nodes 199..278 (X=121..238, Z=149..240, Y=2; flat, zero obstacles)
 const KING_BEETLE_ARENA = Vector3.new(180, 4, 194)
 const KING_BEETLE_SAFE_MIN_X = 134
@@ -115,8 +124,10 @@ local last_oil = 0
 local mondo_was_alive = false
 local mondo_loot_until = 0
 local mondo_tagged_hour = -1
+local mondo_yaw: number? = nil
 local snowbear_was_alive = false
 local snowbear_last_pos: Vector3? = nil
+local snowbear_yaw: number? = nil
 local roboparty_was_alive = false
 local roboparty_last_pos: Vector3? = nil
 local crab_retry_after = 0
@@ -151,6 +162,9 @@ const function find_battle_token(
 	local best_d_sq = 20 * 20
 	const function consider(pos: Vector3)
 		if bounds and (pos.X < bounds.MinX or pos.X > bounds.MaxX or pos.Z < bounds.MinZ or pos.Z > bounds.MaxZ) then
+			return
+		end
+		if bounds and bounds.MinY and bounds.MaxY and (pos.Y < bounds.MinY or pos.Y > bounds.MaxY) then
 			return
 		end
 		if boss_pos then
@@ -746,7 +760,8 @@ const function diamond_fight(
 			next_rev_ok,
 			os.clock()
 		)
-		boss_yaw = step_boss_move(humanoid, root, goal, dt, use_tween, spd, boss_yaw)
+		const b_tok = find_battle_token(root.Position, boss_pos or last_boss_pos, "None", KING_BEETLE_BOUNDS)
+		boss_yaw = step_boss_move(humanoid, root, b_tok or goal, dt, use_tween, spd, boss_yaw)
 	end
 
 	if State.Humanoid then
@@ -839,7 +854,8 @@ const function run_tunnel_bear(): boolean
 		if should_jump and Walk and Walk.Jump then
 			Walk.Jump()
 		end
-		boss_yaw = step_boss_move(humanoid, root, goal, dt, use_tween, spd, boss_yaw)
+		const tb_tok = if slip_dir == 0 then find_battle_token(root.Position, boss_pos or last_boss_pos, "None", TUNNEL_BOUNDS) else nil
+		boss_yaw = step_boss_move(humanoid, root, tb_tok or goal, dt, use_tween, spd, boss_yaw)
 	end
 
 	if State.Humanoid then
@@ -991,6 +1007,7 @@ const function run_mondo_chick(): boolean | string
 		mondo_was_alive = true
 	elseif mondo_was_alive then
 		mondo_was_alive = false
+		mondo_yaw = nil
 		if StateConfig["mondo_loot"] == true then
 			mondo_loot_until = os.clock() + 14
 			if zone then
@@ -1049,7 +1066,7 @@ const function run_mondo_chick(): boolean | string
 			const dt = wait_boss_step(use_tween)
 			angle += dt * 0.9
 			const goal = compute_coconut_crab_step(root.Position, zone.Position + UP_3, angle, mp, nil)
-			step_boss_move(hum, root, goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), nil)
+			mondo_yaw = step_boss_move(hum, root, goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), mondo_yaw)
 		end
 		return true
 	end
@@ -1058,7 +1075,7 @@ const function run_mondo_chick(): boolean | string
 		const use_tween = StateConfig["tween_enabled"] == true
 		const dt = wait_boss_step(use_tween)
 		const ev_goal = compute_coconut_crab_step(State.Root.Position, zone.Position + UP_3, os.clock() * 0.9, mondo_pos, nil)
-		step_boss_move(State.Humanoid, State.Root, ev_goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), nil)
+		mondo_yaw = step_boss_move(State.Humanoid, State.Root, ev_goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), mondo_yaw)
 		return true
 	end
 	task.wait(0.25)
@@ -1083,6 +1100,7 @@ const function run_snowbear(): boolean
 		end
 	end
 	if not active_bear then
+		snowbear_yaw = nil
 		if snowbear_was_alive then
 			snowbear_was_alive = false
 			BossLoot.Sweep(snowbear_last_pos or (zone.Position + UP_3), 55, 10, 1.2, nil, "Snowbear")
@@ -1121,7 +1139,7 @@ const function run_snowbear(): boolean
 		const dt = wait_boss_step(use_tween)
 		const b_tok = find_battle_token(State.Root.Position, center, "Spider Field", nil)
 		const goal = b_tok or compute_coconut_crab_step(State.Root.Position, zone.Position + UP_3, os.clock() * 1.1, center, nil)
-		step_boss_move(State.Humanoid, State.Root, goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), nil)
+		snowbear_yaw = step_boss_move(State.Humanoid, State.Root, goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), snowbear_yaw)
 	end
 	return true
 end
@@ -1293,6 +1311,7 @@ return {
 	KingBeetleArena = KING_BEETLE_ARENA,
 	KingBeetleBounds = KING_BEETLE_BOUNDS,
 	KingBeetleDiamond = KING_BEETLE_DIAMOND,
+	TunnelBounds = TUNNEL_BOUNDS,
 	TunnelEntry = TUNNEL_ENTRY,
 	BossMaxTweenSpeed = BOSS_MAX_TWEEN_SPEED,
 	ResolveBossTweenSpeed = resolve_boss_tween_speed,

@@ -65,6 +65,9 @@ const function Set(name: string, farming: boolean?, follow: boolean?)
 	const field = flower_zones[name]
 	const size = field.Size
 
+	if State.FieldName ~= name then
+		(State :: any).Sprinkler = nil
+	end
 	State.Field = field
 	State.FieldPosition = field.Position
 	State.FieldName = name

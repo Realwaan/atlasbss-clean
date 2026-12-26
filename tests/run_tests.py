@@ -201,7 +201,7 @@ def run_luau_tests(args, root: str, luau_bin: str) -> int:
                 "tasks/main/12.rbc", "tasks/main/13.sprouts", "tasks/main/14.puffshrooms", "tasks/main/17.vicious", "tasks/main/19.windy", "tasks/main/21.ant",
                 "tasks/main/24.star_amulet", "tasks/main/26.hive", "tasks/main/27.badges", "tasks/main/28.progression", "tasks/main/30.follow", "tasks/main/39.setfield",
                 "core/listeners", "ui_config_actions/9.settings", "movement/init", "movement/field", "movement/tween", "movement/walk", "movement/patterns", "movement/pathfinding/paths/cannon_costs", "tasks/tabs/2.farming",
-                "tasks/farm/check_range", "tasks/farm/get_field", "tasks/farm/duped/22.dupedtokens", "tasks/farm/falling/farm", "tasks/farm/particles/21.petals", "tasks/farm/particles/27.blooms", "utils/hit",
+                "tasks/farm/check_range", "tasks/farm/get_field", "tasks/farm/11.sprinklers", "tasks/farm/avoid/34.flower", "tasks/farm/tokens/25.prioritytoken", "tasks/farm/duped/22.dupedtokens", "tasks/farm/falling/farm", "tasks/farm/particles/21.petals", "tasks/farm/particles/27.blooms", "utils/hit",
                 "listeners/events/clouds", "listeners/events/flowers", "listeners/events/sprouts", "listeners/functions/tokens", "listeners/functions/blooms", "listeners/functions/particles"):
         pre_files[key] = (Path(src_dir) / (key + ".luau")).read_text(encoding="utf-8")
 

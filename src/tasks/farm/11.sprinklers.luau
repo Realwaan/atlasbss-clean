@@ -85,6 +85,17 @@ Manager.Add("sprinklers", function(context)
 		end
 	end
 
+	local sx, sy, sz = 0, 0, 0
+	for _, pos in positions do
+		sx += pos.X
+		sy += pos.Y
+		sz += pos.Z
+	end
+	if count > 0 then
+		(State :: any).Sprinkler = Vector3.new(sx / count, sy / count, sz / count)
+	else
+		(State :: any).Sprinkler = field_pos
+	end
 	State.SprinklersField = field
 	return true
 end, true, { "ComboField", "Loot", "IgnoreSprinklers" })

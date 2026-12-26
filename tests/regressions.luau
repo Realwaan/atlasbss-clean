@@ -2899,4 +2899,206 @@ check("v1.15.0: Edge-penalty A*, Token Chain AI, Boss Overhaul (Crab/BugRun/Batt
 	Vector3 = saved_v3
 end)
 
+check("v1.15.1: State.Sprinkler centroid/clear, buff-order scoring, avoid pattern steering & None-bucket battle tokens", function()
+	local saved_v3 = Vector3
+	local saved_fz = workspace.FlowerZones
+	local saved_cache = MOCK_REMOTES.Cache
+	local saved_buff_tile = MOCK_REMOTES.GetBuffTile
+	local saved_mov = MODS["@s/movement"]
+	local saved_walk = MODS["@s/movement/walk"]
+	local saved_follow = MODS["@s/tasks/main/30.follow"]
+	local saved_hit = MODS["@s/utils/hit"]
+	local saved_overlap = MODS["@s/tasks/farm/avoid/31.overlap"]
+	local saved_cr = MODS["@s/tasks/farm/check_range"]
+	local saved_mc = MODS["@s/movement/pathfinding/mesh_cache"]
+	local saved_pf = MODS["@s/movement/pathfinding"]
+	local saved_svc = MODS["@s/services"]
+	local saved_fname = MockState.FieldName
+	local saved_fpos = MockState.FieldPosition
+	local saved_fsize = MockState.FieldSize
+	local saved_sprink = MockState.Sprinkler
+	local saved_sprink_field = MockState.SprinklersField
+	local saved_root = MockState.Root
+	local saved_hum = MockState.Humanoid
+	local saved_pattern = Config.Values["gather_pattern"]
+	local saved_profile = Config.Values["token_profile"]
+	local saved_tw = Config.Values["tween_enabled"]
+	local saved_twf = Config.Values["tween_farm"]
+	local saved_tws = Config.Values["tween_speed"]
+	local saved_fol_only = Config.Values["follow_sprinkler_only"]
+
+	local function mkv3(x, y, z)
+		return setmetatable({ X = x, Y = y, Z = z }, {
+			__add = function(a, b) return mkv3(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end,
+			__sub = function(a, b)
+				local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
+				return setmetatable({ X = dx, Y = dy, Z = dz, Magnitude = math.sqrt(dx * dx + dy * dy + dz * dz) }, getmetatable(a))
+			end,
+			__mul = function(a, k) return mkv3(a.X * k, a.Y * k, a.Z * k) end,
+		})
+	end
+	Vector3 = { new = mkv3, zero = mkv3(0, 0, 0) }
+
+	-- 1. 11.sprinklers sets State.Sprinkler centroid; movement/field.Set preserves on same field & clears on switch
+	local fpos = mkv3(100, 4, 200)
+	local fsize = mkv3(80, 1, 80)
+	workspace.FlowerZones = {
+		["Sunflower Field"] = { Position = fpos, Size = fsize },
+		["Rose Field"] = { Position = mkv3(-325, 20, 130), Size = fsize },
+	}
+	MockState.FieldName = "Sunflower Field"
+	MockState.FieldPosition = fpos
+	MockState.FieldSize = fsize
+	MockState.Sprinkler = nil
+	MockState.SprinklersField = nil
+	MockState.Root = make_part(fpos)
+	MockState.Humanoid = { Health = 100, WalkSpeed = 50 }
+	Config.Set("follow_sprinkler_only", false, true)
+	MOCK_REMOTES.Cache = function() return { EquippedSprinkler = "Golden Gushers" } end
+	MODS["@s/tasks/main/30.follow"] = { Field = "Sunflower Field" }
+	MODS["@s/movement/walk"] = { Jump = function() end, WaitUntilLanded = function() return true end }
+	MODS["@s/movement"] = { FarmParticle = function() return true end, Move = function() return true end }
+	load_mod("tasks/farm/11.sprinklers", "@s/tasks/farm/11.sprinklers")
+	assert(registered_tasks.sprinklers({}) == true)
+	-- Golden Gushers offsets: (12,0,-12), (-16,0,-12), (0,0,12) -> centroid (-4/3, 0, -4)
+	assert(MockState.Sprinkler ~= nil, "11.sprinklers must populate State.Sprinkler")
+	assert(math.abs(MockState.Sprinkler.X - (100 - 4 / 3)) < 1e-4 and math.abs(MockState.Sprinkler.Z - (200 - 4)) < 1e-4,
+		"State.Sprinkler must match Golden Gushers centroid, got " .. tostring(MockState.Sprinkler.X) .. "," .. tostring(MockState.Sprinkler.Z))
+
+	local fld_real = load_mod("movement/field", "@s/movement/field_real")
+	fld_real.Set("Sunflower Field")
+	assert(MockState.Sprinkler ~= nil, "Field.Set on same field must preserve State.Sprinkler")
+	fld_real.Set("Rose Field")
+	assert(MockState.Sprinkler == nil, "Field.Set switching fields must clear State.Sprinkler")
+
+	-- 2. 25.prioritytoken: order-independent buff urgency scoring + TimerDur=0 guard
+	local now_sec = os.time()
+	local items = MODS["@s/listeners/state"].Items
+	items.Field = items.Field or {}
+	items.TokensIdMap = items.TokensIdMap or {}
+	items.Field["Sunflower Field"] = {
+		PriorityTokenLoot = {},
+		PriorityToken = {},
+		BuffToken = {
+			[901] = { Name = "Red Boost", Pos = mkv3(124, 4, 200) }, -- lower weight for Blue, 24 studs, urgent
+			[902] = { Name = "Blue Boost", Pos = mkv3(108, 4, 200) }, -- higher weight for Blue, 8 studs, slightly less urgent
+		},
+	}
+	items.TokensIdMap[901] = { End = os.clock() + 10 }
+	items.TokensIdMap[902] = { End = os.clock() + 10 }
+	MOCK_REMOTES.GetBuffTile = function(name)
+		if name == "Red Boost" then
+			return { TimerDur = 0, TimerStart = now_sec } -- TimerDur=0 must not produce NaN
+		elseif name == "Blue Boost" then
+			return { TimerDur = 15, TimerStart = now_sec - 13 } -- 2s left (<= 4s)
+		end
+		return nil
+	end
+	local picked_tok_id = nil
+	MODS["@s/utils/hit"] = function() return false end
+	MODS["@s/movement"] = {
+		FarmParticle = function(_, _, _, id)
+			picked_tok_id = id
+			return true
+		end,
+	}
+	MockState.FieldName = "Sunflower Field"
+	MockState.Root = make_part(mkv3(100, 4, 200))
+	Config.Set("token_profile", "Blue", true)
+	Config.Set("tween_enabled", false, true)
+	Config.Set("tween_farm", false, true)
+	load_mod("tasks/farm/tokens/25.prioritytoken", "@s/tasks/farm/tokens/25.prioritytoken")
+	assert(registered_tasks.prioritytoken({}) == true)
+	assert(picked_tok_id == 902, "25.prioritytoken must pick higher-scoring Blue Boost (902), not suppress via pairs() order (got " .. tostring(picked_tok_id) .. ")")
+
+	-- 3. 34.flower: with context.Avoid + active gather_pattern, selects safe mesh node closest to pattern target
+	local pat = load_mod("movement/patterns", "@s/movement/patterns")
+	pat.Reset()
+	local expected_pt = pat.GetNextPoint("Diamonds", fpos, fsize, fpos)
+	pat.Reset()
+	local wp_far = mkv3(expected_pt.X + 40, 4, expected_pt.Z + 40)
+	local wp_near = mkv3(expected_pt.X + 1, 4, expected_pt.Z - 1)
+	local routed_goal = nil
+	MODS["@s/tasks/farm/avoid/31.overlap"] = {}
+	MODS["@s/tasks/farm/check_range"] = function() return true end
+	MODS["@s/movement/pathfinding/mesh_cache"] = function()
+		return {
+			PointIds = { 1, 2 },
+			Waypoints = { [1] = wp_far, [2] = wp_near },
+			Connections = { [1] = {}, [2] = {} },
+		}
+	end
+	MODS["@s/movement/pathfinding"] = {
+		GetPath = function(_, target)
+			routed_goal = target
+			return { { Position = target } }
+		end,
+	}
+	MODS["@s/movement"] = { FarmParticle = function() return true end }
+	local svc = {}
+	for k, val in pairs(saved_svc) do svc[k] = val end
+	svc.WaitWhile = function() return true end
+	MODS["@s/services"] = svc
+	MockState.FieldPosition = fpos
+	MockState.FieldSize = fsize
+	MockState.Sprinkler = fpos
+	MockState.Root = make_part(mkv3(fpos.X - 50, 4, fpos.Z - 50))
+	Config.Set("gather_pattern", "Diamonds", true)
+	load_mod("tasks/farm/avoid/34.flower", "@s/tasks/farm/avoid/34.flower")
+	assert(registered_tasks.flower({ Avoid = {} }) == true)
+	assert(routed_goal and routed_goal.X == wp_near.X and routed_goal.Z == wp_near.Z,
+		"34.flower under context.Avoid must route to safe mesh node closest to Diamonds pattern point")
+
+	-- 4. 18.combat: FindBattleToken reads Items.Field["None"] with strict X/Y/Z bounds for King Beetle & Tunnel Bear
+	local combat = load_mod("tasks/main/18.combat", "@s/tasks/main/18.combat")
+	items.Field["None"] = {
+		TokenLink = {
+			[1] = mkv3(140, 30, 165), -- wrong Y (surface above cave)
+			[2] = mkv3(110, 4, 165), -- outside cave MinX=124
+			[3] = mkv3(140, 4, 165), -- valid inside King Beetle Cave
+			[4] = mkv3(320, 30, -42), -- wrong Y (surface above White Tunnel)
+			[5] = mkv3(320, 6, -10), -- outside tunnel MaxZ=-34
+			[6] = mkv3(320, 6, -42), -- valid inside White Tunnel
+		},
+		BuffToken = {},
+	}
+	local kb_tok = combat.FindBattleToken(mkv3(145, 4, 165), mkv3(185, 4, 210), "None", combat.KingBeetleBounds)
+	assert(kb_tok and kb_tok.X == 140 and kb_tok.Y == 4 and kb_tok.Z == 165,
+		"King Beetle FindBattleToken must select only X/Y/Z-bounded token from None bucket")
+	local tb_tok = combat.FindBattleToken(mkv3(315, 6, -42), mkv3(365, 6, -42), "None", combat.TunnelBounds)
+	assert(tb_tok and tb_tok.X == 320 and tb_tok.Y == 6 and tb_tok.Z == -42,
+		"Tunnel Bear FindBattleToken must select only X/Y/Z-bounded token from None bucket")
+
+	items.Field["None"] = nil
+	items.Field["Sunflower Field"] = nil
+	items.TokensIdMap[901] = nil
+	items.TokensIdMap[902] = nil
+	workspace.FlowerZones = saved_fz
+	MOCK_REMOTES.Cache = saved_cache
+	MOCK_REMOTES.GetBuffTile = saved_buff_tile
+	MODS["@s/movement"] = saved_mov
+	MODS["@s/movement/walk"] = saved_walk
+	MODS["@s/tasks/main/30.follow"] = saved_follow
+	MODS["@s/utils/hit"] = saved_hit
+	MODS["@s/tasks/farm/avoid/31.overlap"] = saved_overlap
+	MODS["@s/tasks/farm/check_range"] = saved_cr
+	MODS["@s/movement/pathfinding/mesh_cache"] = saved_mc
+	MODS["@s/movement/pathfinding"] = saved_pf
+	MODS["@s/services"] = saved_svc
+	MockState.FieldName = saved_fname
+	MockState.FieldPosition = saved_fpos
+	MockState.FieldSize = saved_fsize
+	MockState.Sprinkler = saved_sprink
+	MockState.SprinklersField = saved_sprink_field
+	MockState.Root = saved_root
+	MockState.Humanoid = saved_hum
+	Config.Set("gather_pattern", saved_pattern, true)
+	Config.Set("token_profile", saved_profile, true)
+	Config.Set("tween_enabled", saved_tw, true)
+	Config.Set("tween_farm", saved_twf, true)
+	Config.Set("tween_speed", saved_tws, true)
+	Config.Set("follow_sprinkler_only", saved_fol_only, true)
+	Vector3 = saved_v3
+end)
+
 print("PASS_UNITS: original suite and regression checks passed")

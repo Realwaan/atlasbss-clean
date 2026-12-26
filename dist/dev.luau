@@ -33,7 +33,7 @@ end
 _G.dev = true
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.15.0"
+return "Atlas Clean v1.15.1"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -13543,6 +13543,9 @@ local function Set(name, farming, follow)
 	local field = flower_zones[name]
 	local size = field.Size
 
+	if State.FieldName ~= name then
+		(State).Sprinkler = nil
+	end
 	State.Field = field
 	State.FieldPosition = field.Position
 	State.FieldName = name
@@ -19009,6 +19012,17 @@ Manager.Add("sprinklers", function(context)
 		end
 	end
 
+	local sx, sy, sz = 0, 0, 0
+	for _, pos in positions do
+		sx += pos.X
+		sy += pos.Y
+		sz += pos.Z
+	end
+	if count > 0 then
+		(State).Sprinkler = Vector3.new(sx / count, sy / count, sz / count)
+	else
+		(State).Sprinkler = field_pos
+	end
 	State.SprinklersField = field
 	return true
 end, true, { "ComboField", "Loot", "IgnoreSprinklers" })
@@ -19390,6 +19404,44 @@ Manager.Add("flower", function(context)
 		local count = #ids
 
 		if count > 0 then
+			-- Prefer the safe mesh node closest to the next gather pattern point when a pattern is active
+			if type(pattern_name) == "string" and pattern_name ~= "Random" then
+				local pt = Patterns.GetNextPoint(pattern_name, field_pos, field_size, anchor)
+				if pt then
+					local best_wp = nil
+					local best_d_sq = math.huge
+					for _, pid in ids do
+						local wp = mesh.Waypoints[pid]
+						local dx = wp.X - start_pos.X
+						local dz = wp.Z - start_pos.Z
+						if (dx * dx + dz * dz) < 36 or not CheckRange(wp, context.Origin, context.Range) then
+							continue
+						end
+						local pdx = wp.X - pt.X
+						local pdz = wp.Z - pt.Z
+						local p_sq = pdx * pdx + pdz * pdz
+						if p_sq < best_d_sq then
+							best_d_sq = p_sq
+							best_wp = wp
+						end
+					end
+					if best_wp then
+						local path = GetPath(start_pos, best_wp, nil, mesh.Waypoints, mesh.Connections)
+						if context.Cancelled or context.Cancelled2 then
+							return false
+						end
+						if path then
+							for _, point in path do
+								if not FarmParticle(point.Position, 4) then
+									return false
+								end
+							end
+							return true
+						end
+					end
+				end
+			end
+
 			for _ = 1, ATTEMPTS do
 				local flower = mesh.Waypoints[ids[math.random(1, count)]]
 				local dx = flower.X - start_pos.X
@@ -22388,7 +22440,6 @@ Manager.Add("prioritytoken", function(context, loot)
 		local bucket_buff = bucket.BuffToken
 		if next(bucket_buff) ~= nil then
 			local now_sec = os.time()
-			local nearest_time
 
 			for i, data in bucket_buff do
 				local entry = TokensIdMap and TokensIdMap[i]
@@ -22417,9 +22468,9 @@ Manager.Add("prioritytoken", function(context, loot)
 
 				local tile = GetBuffTile(data.Name)
 				local time_left = if tile then (tile.TimerDur - (now_sec - tile.TimerStart)) else 0
-				local time_left_p = if tile then (time_left / tile.TimerDur) else 0
+				local time_left_p = if tile and tile.TimerDur > 0 then math.clamp(time_left / tile.TimerDur, 0, 1) else 0
 
-				if time_left > 4 or (nearest_time and time_left_p >= nearest_time) then
+				if time_left > 4 then
 					continue
 				end
 				if has_range then
@@ -22433,10 +22484,10 @@ Manager.Add("prioritytoken", function(context, loot)
 					continue
 				end
 
-				local weight = TokenScorer.GetWeight(profile, data.Name, false)
+				-- Order-independent buff urgency boost (avoids arbitrary pairs() loop suppression)
+				local weight = TokenScorer.GetWeight(profile, data.Name, false) * (1.0 + (1.0 - time_left_p) * 0.6)
 				local score = TokenScorer.ScoreCandidate(raw_dist, rem, speed, weight, 0)
 				if score > best_score then
-					nearest_time = time_left_p
 					id_bucket = bucket_buff
 					id = i
 					nearest = pos
@@ -23972,6 +24023,15 @@ local TUNNEL_SLIP_WALL_MARGIN = 12
 local TUNNEL_WALL_OFFSET_Z = 7.5
 local TUNNEL_PROBE_X = 485
 
+local TUNNEL_BOUNDS = {
+	MinX = TUNNEL_MIN_X,
+	MaxX = TUNNEL_MAX_X,
+	MinZ = TUNNEL_MIN_Z,
+	MaxZ = TUNNEL_MAX_Z,
+	MinY = 0,
+	MaxY = 14,
+}
+
 -- Verified King Beetle Lair floor from navmesh nodes 199..278 (X=121..238, Z=149..240, Y=2; flat, zero obstacles)
 local KING_BEETLE_ARENA = Vector3.new(180, 4, 194)
 local KING_BEETLE_SAFE_MIN_X = 134
@@ -24012,8 +24072,10 @@ local last_oil = 0
 local mondo_was_alive = false
 local mondo_loot_until = 0
 local mondo_tagged_hour = -1
+local mondo_yaw = nil
 local snowbear_was_alive = false
 local snowbear_last_pos = nil
+local snowbear_yaw = nil
 local roboparty_was_alive = false
 local roboparty_last_pos = nil
 local crab_retry_after = 0
@@ -24048,6 +24110,9 @@ local function find_battle_token(
 	local best_d_sq = 20 * 20
 	local function consider(pos)
 		if bounds and (pos.X < bounds.MinX or pos.X > bounds.MaxX or pos.Z < bounds.MinZ or pos.Z > bounds.MaxZ) then
+			return
+		end
+		if bounds and bounds.MinY and bounds.MaxY and (pos.Y < bounds.MinY or pos.Y > bounds.MaxY) then
 			return
 		end
 		if boss_pos then
@@ -24643,7 +24708,8 @@ local function diamond_fight(
 			next_rev_ok,
 			os.clock()
 		)
-		boss_yaw = step_boss_move(humanoid, root, goal, dt, use_tween, spd, boss_yaw)
+		local b_tok = find_battle_token(root.Position, boss_pos or last_boss_pos, "None", KING_BEETLE_BOUNDS)
+		boss_yaw = step_boss_move(humanoid, root, b_tok or goal, dt, use_tween, spd, boss_yaw)
 	end
 
 	if State.Humanoid then
@@ -24736,7 +24802,8 @@ local function run_tunnel_bear()
 		if should_jump and Walk and Walk.Jump then
 			Walk.Jump()
 		end
-		boss_yaw = step_boss_move(humanoid, root, goal, dt, use_tween, spd, boss_yaw)
+		local tb_tok = if slip_dir == 0 then find_battle_token(root.Position, boss_pos or last_boss_pos, "None", TUNNEL_BOUNDS) else nil
+		boss_yaw = step_boss_move(humanoid, root, tb_tok or goal, dt, use_tween, spd, boss_yaw)
 	end
 
 	if State.Humanoid then
@@ -24888,6 +24955,7 @@ local function run_mondo_chick()
 		mondo_was_alive = true
 	elseif mondo_was_alive then
 		mondo_was_alive = false
+		mondo_yaw = nil
 		if StateConfig["mondo_loot"] == true then
 			mondo_loot_until = os.clock() + 14
 			if zone then
@@ -24946,7 +25014,7 @@ local function run_mondo_chick()
 			local dt = wait_boss_step(use_tween)
 			angle += dt * 0.9
 			local goal = compute_coconut_crab_step(root.Position, zone.Position + UP_3, angle, mp, nil)
-			step_boss_move(hum, root, goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), nil)
+			mondo_yaw = step_boss_move(hum, root, goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), mondo_yaw)
 		end
 		return true
 	end
@@ -24955,7 +25023,7 @@ local function run_mondo_chick()
 		local use_tween = StateConfig["tween_enabled"] == true
 		local dt = wait_boss_step(use_tween)
 		local ev_goal = compute_coconut_crab_step(State.Root.Position, zone.Position + UP_3, os.clock() * 0.9, mondo_pos, nil)
-		step_boss_move(State.Humanoid, State.Root, ev_goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), nil)
+		mondo_yaw = step_boss_move(State.Humanoid, State.Root, ev_goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), mondo_yaw)
 		return true
 	end
 	task.wait(0.25)
@@ -24980,6 +25048,7 @@ local function run_snowbear()
 		end
 	end
 	if not active_bear then
+		snowbear_yaw = nil
 		if snowbear_was_alive then
 			snowbear_was_alive = false
 			BossLoot.Sweep(snowbear_last_pos or (zone.Position + UP_3), 55, 10, 1.2, nil, "Snowbear")
@@ -25018,7 +25087,7 @@ local function run_snowbear()
 		local dt = wait_boss_step(use_tween)
 		local b_tok = find_battle_token(State.Root.Position, center, "Spider Field", nil)
 		local goal = b_tok or compute_coconut_crab_step(State.Root.Position, zone.Position + UP_3, os.clock() * 1.1, center, nil)
-		step_boss_move(State.Humanoid, State.Root, goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), nil)
+		snowbear_yaw = step_boss_move(State.Humanoid, State.Root, goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), snowbear_yaw)
 	end
 	return true
 end
@@ -25190,6 +25259,7 @@ return {
 	KingBeetleArena = KING_BEETLE_ARENA,
 	KingBeetleBounds = KING_BEETLE_BOUNDS,
 	KingBeetleDiamond = KING_BEETLE_DIAMOND,
+	TunnelBounds = TUNNEL_BOUNDS,
 	TunnelEntry = TUNNEL_ENTRY,
 	BossMaxTweenSpeed = BOSS_MAX_TWEEN_SPEED,
 	ResolveBossTweenSpeed = resolve_boss_tween_speed,
@@ -31602,6 +31672,15 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.15.1 (Atlas Clean — v1.15.0 Bugfix Pack)",
+		Changes = {
+			"Wired real State.Sprinkler centroid in 11.sprinklers.luau (and cleared on field switch in movement/field.luau) so gather_pattern anchors on your placed sprinkler instead of always falling back to field center",
+			"Fixed 25.prioritytoken.luau buff-order suppression: replaced arbitrary pairs() nearest_time skip with order-independent buff urgency boost in TokenScorer",
+			"Threaded persistent mondo_yaw & snowbear_yaw in 18.combat.luau for smooth v1.14.0 yaw turning, and fixed FindBattleToken to query Items.Field[\"None\"] with X/Y/Z bounds for King Beetle Cave and White Tunnel (skipped during wall-slip)",
+			"Updated 34.flower.luau so active gather_pattern routes to the closest safe mesh node even when context.Avoid is active",
+		},
+	},
 	{
 		Version = "v1.15.0 (Atlas Clean — Natro/Revolution Upgrade: A* Recovery, Token Chain AI, Boss Overhaul & Gather Patterns)",
 		Changes = {

@@ -142,7 +142,6 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 		const bucket_buff = bucket.BuffToken
 		if next(bucket_buff) ~= nil then
 			const now_sec = os.time()
-			local nearest_time
 
 			for i, data in bucket_buff do
 				const entry = TokensIdMap and TokensIdMap[i]
@@ -170,10 +169,10 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 				end
 
 				const tile = GetBuffTile(data.Name)
-				local time_left = if tile then (tile.TimerDur - (now_sec - tile.TimerStart)) else 0
-				local time_left_p = if tile then (time_left / tile.TimerDur) else 0
+				const time_left = if tile then (tile.TimerDur - (now_sec - tile.TimerStart)) else 0
+				const time_left_p = if tile and tile.TimerDur > 0 then math.clamp(time_left / tile.TimerDur, 0, 1) else 0
 
-				if time_left > 4 or (nearest_time and time_left_p >= nearest_time) then
+				if time_left > 4 then
 					continue
 				end
 				if has_range then
@@ -187,10 +186,10 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 					continue
 				end
 
-				const weight = TokenScorer.GetWeight(profile, data.Name, false)
+				-- Order-independent buff urgency boost (avoids arbitrary pairs() loop suppression)
+				const weight = TokenScorer.GetWeight(profile, data.Name, false) * (1.0 + (1.0 - time_left_p) * 0.6)
 				const score = TokenScorer.ScoreCandidate(raw_dist, rem, speed, weight, 0)
 				if score > best_score then
-					nearest_time = time_left_p
 					id_bucket = bucket_buff
 					id = i
 					nearest = pos

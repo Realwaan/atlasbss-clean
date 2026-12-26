@@ -1,5 +1,14 @@
 return {
 	{
+		Version = "v1.15.1 (Atlas Clean — v1.15.0 Bugfix Pack)",
+		Changes = {
+			"Wired real State.Sprinkler centroid in 11.sprinklers.luau (and cleared on field switch in movement/field.luau) so gather_pattern anchors on your placed sprinkler instead of always falling back to field center",
+			"Fixed 25.prioritytoken.luau buff-order suppression: replaced arbitrary pairs() nearest_time skip with order-independent buff urgency boost in TokenScorer",
+			"Threaded persistent mondo_yaw & snowbear_yaw in 18.combat.luau for smooth v1.14.0 yaw turning, and fixed FindBattleToken to query Items.Field[\"None\"] with X/Y/Z bounds for King Beetle Cave and White Tunnel (skipped during wall-slip)",
+			"Updated 34.flower.luau so active gather_pattern routes to the closest safe mesh node even when context.Avoid is active",
+		},
+	},
+	{
 		Version = "v1.15.0 (Atlas Clean — Natro/Revolution Upgrade: A* Recovery, Token Chain AI, Boss Overhaul & Gather Patterns)",
 		Changes = {
 			"1. No-reset A* path recovery: ephemeral 60s edge failure penalties (+18s in search.luau, route_rules.luau), always-on node IDs, escalating sidestep -> back-out+jump escape, and relaxed +4Y LOS retry before resetting character on nil path",

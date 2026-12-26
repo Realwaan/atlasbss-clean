@@ -53,6 +53,44 @@ Manager.Add("flower", function(context)
 		const count = #ids
 
 		if count > 0 then
+			-- Prefer the safe mesh node closest to the next gather pattern point when a pattern is active
+			if type(pattern_name) == "string" and pattern_name ~= "Random" then
+				const pt = Patterns.GetNextPoint(pattern_name, field_pos, field_size, anchor)
+				if pt then
+					local best_wp: Vector3? = nil
+					local best_d_sq = math.huge
+					for _, pid in ids do
+						const wp = mesh.Waypoints[pid]
+						const dx = wp.X - start_pos.X
+						const dz = wp.Z - start_pos.Z
+						if (dx * dx + dz * dz) < 36 or not CheckRange(wp, context.Origin, context.Range) then
+							continue
+						end
+						const pdx = wp.X - pt.X
+						const pdz = wp.Z - pt.Z
+						const p_sq = pdx * pdx + pdz * pdz
+						if p_sq < best_d_sq then
+							best_d_sq = p_sq
+							best_wp = wp
+						end
+					end
+					if best_wp then
+						const path = GetPath(start_pos, best_wp, nil, mesh.Waypoints, mesh.Connections)
+						if context.Cancelled or context.Cancelled2 then
+							return false
+						end
+						if path then
+							for _, point in path do
+								if not FarmParticle(point.Position, 4) then
+									return false
+								end
+							end
+							return true
+						end
+					end
+				end
+			end
+
 			for _ = 1, ATTEMPTS do
 				const flower = mesh.Waypoints[ids[math.random(1, count)]]
 				const dx = flower.X - start_pos.X
