@@ -1533,7 +1533,25 @@ check("v1.13.6: BossLoot.Sweep (cave bounds, 3D Y, 2-attempt skip) & King Beetle
 	MockState.Root = make_part(v3(219, 5, 150)) -- drop-in from Blue Flower node [2727]
 
 	local hb_sig = signal()
-	hb_sig.Wait = function() return 0.016 end
+	local kb_ready = true
+	local kb_steps = 0
+	local move_dirs = {}
+	hb_sig.Wait = function()
+		if kb_ready then
+			kb_steps += 1
+			if kb_steps >= 4 then
+				kb_ready = false -- King Beetle dies after 4 reactive ticks
+			end
+		end
+		return 0.05
+	end
+	MockState.Humanoid = {
+		Health = 100,
+		WalkSpeed = 32,
+		Move = function(_, dir)
+			table.insert(move_dirs, dir)
+		end,
+	}
 	local svc = {}
 	for k, val in pairs(saved_svc) do svc[k] = val end
 	svc.RunService = { Heartbeat = hb_sig, PreRender = hb_sig }
@@ -1541,8 +1559,6 @@ check("v1.13.6: BossLoot.Sweep (cave bounds, 3D Y, 2-attempt skip) & King Beetle
 
 	local walked = {}
 	local moved_to = nil
-	local kb_ready = true
-	local kb_steps = 0
 	local old_is_ready = MOCK_REMOTES.IsMobReady
 	MOCK_REMOTES.IsMobReady = function(name)
 		if name == "King Beetle Cave" then return kb_ready end
@@ -1628,13 +1644,13 @@ check("v1.13.6: BossLoot.Sweep (cave bounds, 3D Y, 2-attempt skip) & King Beetle
 	local tb_stand_y = boss_loot.ResolveStandY(1.0, 5.0, nil)
 	assert(math.abs(tb_stand_y - 1.0) <= 2.5, "Tunnel Bear stand_y must stay within 2.5 studs of low Line token: " .. tostring(tb_stand_y))
 
-	-- 4. End-to-end RunKingBeetle: enters North vertex (not wall-clipped Z=140), runs diamond with next_target, collects cave loot ONLY
+	-- 4. End-to-end RunKingBeetle: enters North vertex (not wall-clipped Z=140), runs reactive diamond ticks, collects cave loot ONLY
 	Config.Set("king_beetle", true, true)
 	Config.Set("tween_enabled", false, true)
 	local kb_res = combat.RunKingBeetle()
 	assert(kb_res == true, "RunKingBeetle must return true after killing King Beetle")
 	assert(moved_to and moved_to.X == 180 and moved_to.Z == 164, "Must enter King Beetle at North diamond vertex (180,4,164), not Z=140")
-	assert(walked[1] and walked[1].Next ~= nil, "Diamond legs must pass next_target for smooth cornering")
+	assert(#move_dirs >= 3, "Reactive diamond loop must drive Humanoid:Move toward diamond vertices")
 	assert(tok_valid1.Parent == nil and tok_valid2.Parent == nil, "Must collect all reachable King Beetle cave tokens despite stuck token")
 	assert(tok_blueflower.Parent ~= nil and tok_clover.Parent ~= nil, "Must NOT leave cave to chase Blue Flower/Clover tokens")
 
@@ -1774,6 +1790,151 @@ check("v1.13.7: Continuous flat in-field GlideTo (no TweenService churn, cached 
 	MODS["@s/services"] = saved_svc
 	MODS["@s/movement/tween"] = saved_tween
 	MODS["@s/movement"] = saved_mov
+end)
+
+check("v1.13.8: Reactive Tunnel Bear kite, King Beetle proximity dodge & 36 studs/s boss tween cap", function()
+	local saved_svc = MODS["@s/services"]
+	local saved_mov = MODS["@s/movement"]
+	local saved_walk = MODS["@s/movement/walk"]
+	local saved_root = MockState.Root
+	local saved_hum = MockState.Humanoid
+	local saved_ws_find = workspace.FindFirstChild
+	local saved_v3 = Vector3
+	local saved_active = MockState.Active
+	local saved_cancel = MockState.Context.Cancelled
+	local old_is_ready = MOCK_REMOTES.IsMobReady
+
+	local function v3(x, y, z)
+		return setmetatable({ X = x, Y = y, Z = z }, {
+			__add = function(a, b) return v3(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end,
+			__sub = function(a, b)
+				local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
+				return setmetatable({ X = dx, Y = dy, Z = dz, Magnitude = math.sqrt(dx * dx + dy * dy + dz * dz) }, getmetatable(a))
+			end,
+		})
+	end
+	Vector3 = { new = v3, zero = v3(0, 0, 0) }
+	local entered_pos = nil
+	local tb_ready = true
+	local tb_tick = 0
+	local last_combat_x = 284
+	local max_combat_step = 0
+	local tb_tok = { Name = "TBRj", Transparency = 0, Position = v3(440, 3, -45), IsA = function(_, c) return c == "BasePart" end }
+	local hb_sig = signal()
+	hb_sig.Wait = function()
+		if MockState.Root then
+			local cur_x = MockState.Root.Position.X
+			local delta = math.abs(cur_x - last_combat_x)
+			if delta > max_combat_step then max_combat_step = delta end
+			last_combat_x = cur_x
+		end
+		tb_tick += 1
+		if tb_tick >= 4 then
+			tb_ready = false
+		end
+		return 0.05
+	end
+	local svc = {}
+	for k, val in pairs(saved_svc) do svc[k] = val end
+	svc.RunService = { Heartbeat = hb_sig, PreRender = hb_sig }
+	MODS["@s/services"] = svc
+	MODS["@s/movement"] = {
+		Move = function(pos)
+			entered_pos = pos
+			MockState.Root.Position = pos
+			return true
+		end,
+	}
+	MODS["@s/movement/walk"] = {
+		Stopped = function(h) return h.Health == 0 or MockState.Context.Cancelled == true end,
+		Jump = function() end,
+		WalkTo = function(_, root, goal)
+			root.Position = goal
+			tb_tok.Parent = nil
+			return true
+		end,
+	}
+	local combat = load_mod("tasks/main/18.combat", "@s/tasks/main/18.combat")
+
+	-- 1. Boss tween speed cap (150 -> 36, 65 -> 36, 28 -> 28, 8 -> 16)
+	assert(combat.ResolveBossTweenSpeed(150) == 36, "High tween speed must cap at 36 studs/s during boss fights")
+	assert(combat.ResolveBossTweenSpeed(65) == 36)
+	assert(combat.ResolveBossTweenSpeed(28) == 28, "Lower user tween speed must be respected")
+	assert(combat.ResolveBossTweenSpeed(8) == 16)
+
+	-- 2. King Beetle reactive step: follows diamond when far, immediately dodges away when <24 studs inside cave bounds
+	local verts = combat.KingBeetleDiamond
+	local g_safe, idx_safe, _, _, ev_safe = combat.ComputeKingBeetleStep(verts, 1, 1, v3(180, 4, 164), v3(180, 4, 210), 0, 10)
+	assert(ev_safe == false and idx_safe == 2 and g_safe.X == 142 and g_safe.Z == 194,
+		"Safe King Beetle step must follow diamond CCW 1->2")
+	local g_ev, _, _, _, ev_near = combat.ComputeKingBeetleStep(verts, 2, 1, v3(180, 4, 180), v3(180, 4, 196), 0, 10)
+	assert(ev_near == true and g_ev.Z < 180, "King Beetle <24 studs south must trigger immediate north evade! got Z=" .. tostring(g_ev.Z))
+	assert(g_ev.X >= 134 and g_ev.X <= 225 and g_ev.Z >= 162 and g_ev.Z <= 227, "Evade must remain strictly inside safe cave bounds")
+
+	-- 3. Tunnel Bear reactive step: probes east when nil, kites at 34-stud standoff, retreats when <26, slips past when cornered
+	local tb_probe = combat.ComputeTunnelBearStep(v3(284, 6, -45), nil, 0, -1)
+	assert(tb_probe.X > 400, "Must probe east calmly from west entry while Tunnel Bear has not spawned")
+	local tb_kite, _, _, tb_j1, tb_ev1 = combat.ComputeTunnelBearStep(v3(380, 6, -45), v3(430, 6, -45), 0, -1)
+	assert(tb_j1 == false and tb_ev1 == false and math.abs(tb_kite.X - 396) < 0.01,
+		"Tunnel Bear far east must kite to 34-stud standoff (X=396), got " .. tostring(tb_kite.X))
+	local tb_ret, _, _, tb_j2, tb_ev2 = combat.ComputeTunnelBearStep(v3(385, 6, -45), v3(400, 6, -45), 0, -1)
+	assert(tb_ev2 == true and tb_j2 == false and tb_ret.X < 385,
+		"Tunnel Bear <26 studs away must trigger immediate retreat west! got X=" .. tostring(tb_ret.X))
+	local tb_slip, slip_dir, _, tb_jump, tb_ev3 = combat.ComputeTunnelBearStep(v3(290, 6, -45), v3(310, 6, -45), 0, -1)
+	assert(tb_jump == true and slip_dir == 1 and tb_ev3 == true and tb_slip.X > 310 and math.abs(tb_slip.Z - (-45)) >= 7,
+		"Cornered at west wall must jump + hug opposite Z edge to slip past Tunnel Bear")
+	local tb_done, slip_after = combat.ComputeTunnelBearStep(v3(332, 6, -38), v3(310, 6, -45), 1, 1)
+	assert(slip_after == 0 and tb_done.X > 332 and math.abs(tb_done.Z - (-45)) < 0.1,
+		"Once clear past Tunnel Bear, must exit wall-slip and resume centerline kiting")
+
+	-- 4. End-to-end RunTunnelBear: enters west TUNNEL_ENTRY (284, NOT 507!), evades bear via capped tween, sweeps Line loot
+	entered_pos = nil
+	tb_ready = true
+	tb_tick = 0
+	local bear_root = { Position = v3(450, 6, -45), Parent = {}, IsA = function(_, c) return c == "BasePart" end }
+	local bear_model = {
+		Name = "Tunnel Bear (Lvl 9)",
+		Parent = {},
+		FindFirstChild = function(_, n) if n == "HumanoidRootPart" then return bear_root end return nil end,
+		FindFirstChildWhichIsA = function(_, c) if c == "BasePart" then return bear_root end return nil end,
+	}
+	local fake_col = { GetChildren = function() return { tb_tok } end }
+	tb_tok.Parent = fake_col
+
+	workspace.FindFirstChild = function(self, name)
+		if name == "Monsters" then return { GetChildren = function() return if tb_ready then { bear_model } else {} end } end
+		if name == "Collectibles" then return fake_col end
+		return saved_ws_find(self, name)
+	end
+	MOCK_REMOTES.IsMobReady = function(name) return name == "TunnelBear" and tb_ready end
+	MockState.Active = true
+	MockState.Context.Cancelled = nil
+	MockState.Humanoid = { Health = 100, WalkSpeed = 32, Move = function() end }
+	MockState.Root = make_part(v3(284, 6, -46))
+	last_combat_x = 284
+	max_combat_step = 0
+	Config.Set("tunnel_bear", true, true)
+	Config.Set("tween_enabled", true, true)
+	Config.Set("tween_speed", 150, true) -- must cap to 36 studs/s -> 0.05s * 36 = 1.8 studs/tick max!
+	local tb_res = combat.RunTunnelBear()
+	assert(tb_res == true, "RunTunnelBear must return true after kill")
+	assert(entered_pos and entered_pos.X == 284 and entered_pos.Z == -46,
+		"Tunnel Bear MUST enter west entrance (284,6,-46), NOT 507!")
+	assert(max_combat_step > 0 and max_combat_step <= 1.85,
+		"Boss tween speed must stay capped at 36 studs/s during combat! max_step=" .. tostring(max_combat_step))
+
+	Config.Set("tunnel_bear", false, true)
+	Config.Set("tween_enabled", false, true)
+	MOCK_REMOTES.IsMobReady = old_is_ready
+	MockState.Active = saved_active
+	MockState.Context.Cancelled = saved_cancel
+	MockState.Root = saved_root
+	MockState.Humanoid = saved_hum
+	workspace.FindFirstChild = saved_ws_find
+	Vector3 = saved_v3
+	MODS["@s/services"] = saved_svc
+	MODS["@s/movement"] = saved_mov
+	MODS["@s/movement/walk"] = saved_walk
 end)
 
 print("PASS_UNITS: original suite and regression checks passed")

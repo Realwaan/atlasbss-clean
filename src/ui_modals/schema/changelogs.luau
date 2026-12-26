@@ -1,5 +1,13 @@
 return {
 	{
+		Version = "v1.13.8 (Atlas Clean — Reactive Tunnel Bear Kite & Safe-Speed King Beetle Dodge)",
+		Changes = {
+			"Fixed Tunnel Bear combat in 18.combat.luau: enters safely at west drop-in (284, 6, -46) instead of walking straight into Tunnel Bear at (507, 5, -45), probes east only until Tunnel Bear spawns, kites live on every frame at a 34-stud standoff (19 studs outside AttackRadius=15) for up to 145s, and performs a wall-hug + jump slip-past bypass when cornered near either end",
+			"Upgraded King Beetle combat to frame-by-frame reactive avoidance: immediately detects King Beetle within 24 studs mid-leg and blends away-push (75%) + diamond tangent (25%) inside cave bounds (X=134..225, Z=162..227) instead of waiting for the next corner",
+			"Capped combat boss tween speed to 36 studs/s (BOSS_MAX_TWEEN_SPEED) with upright velocity-zeroed stepping so bees keep attack lock and bosses can never lunge through high-speed straight-line tweens (CanCollide stays enabled in caves/tunnel to prevent wall clipping)",
+		},
+	},
+	{
 		Version = "v1.13.7 (Atlas Clean — Continuous Flat In-Field Glide)",
 		Changes = {
 			"Added GlideTo + ReleaseGlide in movement/tween.luau: replaces start-stop TweenService:Create + per-token noclip toggling with continuous Heartbeat CFrame gliding at constant speed, upright yaw lock, zero object churn, and cached noclip with 0.35s idle auto-restore (also released immediately on disable/RestoreVisuals)",

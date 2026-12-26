@@ -33,7 +33,7 @@ end
 if _G.dev == nil then _G.dev = false end
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.13.7"
+return "Atlas Clean v1.13.8"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -22941,8 +22941,8 @@ local Player = Services.LocalPlayer
 local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 local Field = __ATLAS_REQUIRE("@s/movement/field")
 local Move = __ATLAS_REQUIRE("@s/movement").Move
-local TweenTo = __ATLAS_REQUIRE("@s/movement/tween").TweenTo
-local WalkTo = __ATLAS_REQUIRE("@s/movement/walk").WalkTo
+local Walk = __ATLAS_REQUIRE("@s/movement/walk")
+local WalkTo = Walk.WalkTo
 local BossLoot = __ATLAS_REQUIRE("@s/features/boss_loot")
 
 
@@ -22994,13 +22994,24 @@ local COMBAT_KEYS = {
 	"roboparty_spawn",
 }
 
-local TUNNEL_START = Vector3.new(507, 5, -45)
-local TUNNEL_MID = Vector3.new(470, 5, -45)
-local TUNNEL_END = Vector3.new(410, 5, -45)
-local TUNNEL_WAYPOINTS = { TUNNEL_MID, TUNNEL_END }
+-- Verified White Tunnel corridor from navmesh [2993] (284,6,-46) -> [2994] (403,6,-37) -> east wall ~507
+local TUNNEL_ENTRY = Vector3.new(284, 6, -46)
+local TUNNEL_MIN_X = 288
+local TUNNEL_MAX_X = 498
+local TUNNEL_MIN_Z = -50
+local TUNNEL_MAX_Z = -34
+local TUNNEL_KITE_DIST = 34 -- BSS Tunnel Bear AttackRadius=15, WalkSpeed=6, AttackPower=1000
+local TUNNEL_DANGER_DIST = 26
+local TUNNEL_SLIP_WALL_MARGIN = 12
+local TUNNEL_WALL_OFFSET_Z = 7.5
+local TUNNEL_PROBE_X = 485
 
 -- Verified King Beetle Lair floor from navmesh nodes 199..278 (X=121..238, Z=149..240, Y=2; flat, zero obstacles)
 local KING_BEETLE_ARENA = Vector3.new(180, 4, 194)
+local KING_BEETLE_SAFE_MIN_X = 134
+local KING_BEETLE_SAFE_MAX_X = 225
+local KING_BEETLE_SAFE_MIN_Z = 162
+local KING_BEETLE_SAFE_MAX_Z = 227
 local KING_BEETLE_BOUNDS = {
 	MinX = 124,
 	MaxX = 235,
@@ -23018,8 +23029,11 @@ local KING_BEETLE_DIAMOND = {
 	Vector3.new(218, 4, 194), -- East
 }
 local KING_BEETLE_AVOID_SQ = 18 * 18
+local KING_BEETLE_DANGER_DIST = 24
 local KING_BEETLE_REV_HYSTERESIS_SQ = 64
 local KING_BEETLE_REV_COOLDOWN = 1.0
+local BOSS_MAX_TWEEN_SPEED = 36 -- capped evasion speed so bees stay locked & boss proximity is reactive
+local BOSS_MIN_TWEEN_SPEED = 16
 local UP_3 = Vector3.new(0, 3, 0)
 local BUFF_WL_KEYS = {
 	stingers = "stingers_wl",
@@ -23245,6 +23259,196 @@ local function circle_fight(
 	return not Remotes.IsMobReady(spawner), last_boss_pos
 end
 
+local function resolve_boss_tween_speed(raw_speed)
+	local spd = if type(raw_speed) == "number" then raw_speed else BOSS_MAX_TWEEN_SPEED
+	return math.clamp(spd, BOSS_MIN_TWEEN_SPEED, BOSS_MAX_TWEEN_SPEED)
+end
+
+local function get_root_yaw(root)
+	local cur_cf = (root).CFrame
+	if cur_cf and typeof(cur_cf) == "CFrame" and type((CFrame).Angles) == "function" then
+		local ok, _, ry = pcall(function()
+			local _, y = cur_cf:ToOrientation()
+			return nil, y
+		end)
+		if ok and type(ry) == "number" then
+			return ry
+		end
+	end
+	return nil
+end
+
+local function step_boss_move(
+	humanoid,
+	root,
+	target,
+	dt,
+	use_tween,
+	spd
+)
+	local pos = root.Position
+	local dx = target.X - pos.X
+	local dz = target.Z - pos.Z
+	local dist = math.sqrt(dx * dx + dz * dz)
+	if dist <= 0.25 then
+		pcall(function()
+			humanoid:Move(Vector3.zero, false)
+		end)
+		return
+	end
+
+	if use_tween then
+		pcall(function()
+			humanoid:Move(Vector3.zero, false)
+		end)
+		local step = math.min(dist, spd * dt)
+		local scale = step / dist
+		local nx = pos.X + dx * scale
+		local nz = pos.Z + dz * scale
+		local next_pos = Vector3.new(nx, pos.Y, nz)
+		pcall(function()
+			if typeof((root).CFrame) == "CFrame" then
+				local ry = get_root_yaw(root)
+				if ry then
+					root.CFrame = CFrame.new(next_pos) * (CFrame).Angles(0, ry, 0)
+				else
+					root.CFrame = CFrame.new(next_pos)
+				end
+			else
+				root.Position = next_pos
+			end
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+		end)
+	else
+		local inv = 1 / dist
+		humanoid:Move(Vector3.new(dx * inv, 0, dz * inv), false)
+	end
+end
+
+local function wait_boss_step(use_tween)
+	local rs = Services.RunService
+	local sig = if rs then (if use_tween then rs.Heartbeat else rs.PreRender) else nil
+	if sig then
+		local raw_dt = sig:Wait()
+		if type(raw_dt) == "number" and raw_dt > 0 then
+			return math.clamp(raw_dt, 1 / 240, 0.08)
+		end
+		return 1 / 60
+	end
+	task.wait(0.03)
+	return 0.03
+end
+
+local function compute_king_beetle_step(
+	vertices,
+	cur_idx,
+	dir,
+	player_pos,
+	boss_pos,
+	next_rev_ok,
+	now
+)
+	local count = #vertices
+	local target_idx = cur_idx
+	local cur_v = vertices[target_idx]
+	local vdx = cur_v.X - player_pos.X
+	local vdz = cur_v.Z - player_pos.Z
+	if (vdx * vdx + vdz * vdz) <= 25 then
+		target_idx, dir, next_rev_ok = choose_next_diamond_step(
+			vertices,
+			target_idx,
+			dir,
+			player_pos,
+			boss_pos,
+			next_rev_ok,
+			now
+		)
+	end
+
+	local goal = vertices[target_idx]
+	local evading = false
+	if boss_pos then
+		local bdx = player_pos.X - boss_pos.X
+		local bdz = player_pos.Z - boss_pos.Z
+		local bdist_sq = bdx * bdx + bdz * bdz
+		if bdist_sq < (KING_BEETLE_DANGER_DIST * KING_BEETLE_DANGER_DIST) then
+			evading = true
+			-- Flip direction along the diamond if the current heading moves toward the beetle
+			target_idx, dir, next_rev_ok = choose_next_diamond_step(
+				vertices,
+				cur_idx,
+				dir,
+				player_pos,
+				boss_pos,
+				next_rev_ok,
+				now
+			)
+			local t_goal = vertices[target_idx]
+			local bdist = math.sqrt(math.max(bdist_sq, 1e-4))
+			local ax, az = bdx / bdist, bdz / bdist
+			local gdx, gdz = t_goal.X - player_pos.X, t_goal.Z - player_pos.Z
+			local gdist = math.sqrt(math.max(gdx * gdx + gdz * gdz, 1e-4))
+			local tx, tz = gdx / gdist, gdz / gdist
+			-- Blend strong away-push (75%) with diamond tangent (25%) clamped safely inside cave floor
+			local ex = math.clamp(player_pos.X + (ax * 0.75 + tx * 0.25) * 20, KING_BEETLE_SAFE_MIN_X, KING_BEETLE_SAFE_MAX_X)
+			local ez = math.clamp(player_pos.Z + (az * 0.75 + tz * 0.25) * 20, KING_BEETLE_SAFE_MIN_Z, KING_BEETLE_SAFE_MAX_Z)
+			goal = Vector3.new(ex, cur_v.Y, ez)
+		end
+	end
+
+	return goal, target_idx, dir, next_rev_ok, evading
+end
+
+local function compute_tunnel_bear_step(
+	player_pos,
+	boss_pos,
+	slip_dir,
+	away_dir
+)
+	-- Probe calmly east from west entry (284) ONLY until Tunnel Bear spawns (never walk blind to 507)
+	if not boss_pos then
+		local center_z = if player_pos.X < 360 then -45 else -40
+		return Vector3.new(TUNNEL_PROBE_X, player_pos.Y, center_z), 0, away_dir, false, false
+	end
+
+	local px, pz = player_pos.X, player_pos.Z
+	local bx, bz = boss_pos.X, boss_pos.Z
+	local lane_z = math.clamp(bz, TUNNEL_MIN_Z, TUNNEL_MAX_Z)
+	local dx = px - bx
+	local dz = pz - bz
+	local dist = math.sqrt(dx * dx + dz * dz)
+
+	-- Complete active wall-slip bypass until safely past Tunnel Bear on the open side
+	if slip_dir ~= 0 then
+		if dx * slip_dir >= 18 then
+			return Vector3.new(math.clamp(bx + slip_dir * TUNNEL_KITE_DIST, TUNNEL_MIN_X, TUNNEL_MAX_X), player_pos.Y, lane_z),
+				0,
+				slip_dir,
+				false,
+				false
+		end
+		local edge_z = math.clamp(bz + (if pz >= bz then TUNNEL_WALL_OFFSET_Z else -TUNNEL_WALL_OFFSET_Z), TUNNEL_MIN_Z, TUNNEL_MAX_Z)
+		local past_x = math.clamp(bx + slip_dir * 42, TUNNEL_MIN_X, TUNNEL_MAX_X)
+		return Vector3.new(past_x, player_pos.Y, edge_z), slip_dir, slip_dir, false, true
+	end
+
+	local dir = if dx < -0.5 then -1 elseif dx > 0.5 then 1 else away_dir
+	local cornered_west = dir < 0 and (px - TUNNEL_MIN_X) <= TUNNEL_SLIP_WALL_MARGIN
+	local cornered_east = dir > 0 and (TUNNEL_MAX_X - px) <= TUNNEL_SLIP_WALL_MARGIN
+	if (cornered_west or cornered_east) and dist < (TUNNEL_DANGER_DIST + 4) then
+		local new_dir = -dir
+		local edge_z = math.clamp(bz + (if pz >= bz then TUNNEL_WALL_OFFSET_Z else -TUNNEL_WALL_OFFSET_Z), TUNNEL_MIN_Z, TUNNEL_MAX_Z)
+		local past_x = math.clamp(bx + new_dir * 42, TUNNEL_MIN_X, TUNNEL_MAX_X)
+		return Vector3.new(past_x, player_pos.Y, edge_z), new_dir, new_dir, true, true
+	end
+
+	-- Maintain safe 34-stud standoff along X (19 studs clear of AttackRadius=15, inside bee DPS range)
+	local kite_x = math.clamp(bx + dir * TUNNEL_KITE_DIST, TUNNEL_MIN_X, TUNNEL_MAX_X)
+	local evading = dist < TUNNEL_DANGER_DIST
+	return Vector3.new(kite_x, player_pos.Y, lane_z), 0, dir, false, evading
+end
+
 local function diamond_fight(
 	spawner,
 	vertices,
@@ -23252,7 +23456,6 @@ local function diamond_fight(
 	boss_label,
 	item_key
 )
-	local count = #vertices
 	local deadline = os.clock() + max_sec
 	local cur_idx = 1
 	local dir = 1
@@ -23260,8 +23463,10 @@ local function diamond_fight(
 	local saw_boss = false
 	local missing_since = nil
 	local last_boss_pos = nil
+	local cached_boss = nil
+	local cached_boss_root = nil
 
-	-- Start at the vertex closest to where the player entered, avoiding immediate wall or boss walk-through
+	-- Start at the vertex closest to where the player entered
 	if State.Root then
 		local rpos = State.Root.Position
 		local best_d_sq = math.huge
@@ -23280,8 +23485,22 @@ local function diamond_fight(
 			return true, last_boss_pos
 		end
 
-		local live, boss_pos = find_live_boss(item_key, boss_label)
-		if live then
+		local boss_pos = nil
+		if cached_boss and cached_boss.Parent and cached_boss_root and cached_boss_root.Parent then
+			boss_pos = cached_boss_root.Position
+		else
+			local live, pos = find_live_boss(item_key, boss_label)
+			cached_boss = live
+			if live then
+				local br = live:FindFirstChild("HumanoidRootPart") or live:FindFirstChildWhichIsA("BasePart")
+				cached_boss_root = if br and br:IsA("BasePart") then br else nil
+			else
+				cached_boss_root = nil
+			end
+			boss_pos = pos
+		end
+
+		if cached_boss and cached_boss.Parent then
 			saw_boss = true
 			missing_since = nil
 			if boss_pos then
@@ -23304,37 +23523,27 @@ local function diamond_fight(
 			break
 		end
 
-		local now = os.clock()
-		local next_idx
-		next_idx, dir, next_rev_ok = choose_next_diamond_step(
+		local use_tween = StateConfig["tween_enabled"] == true
+		local spd = resolve_boss_tween_speed(StateConfig["tween_speed"])
+		local dt = wait_boss_step(use_tween)
+		local goal
+		goal, cur_idx, dir, next_rev_ok = compute_king_beetle_step(
 			vertices,
 			cur_idx,
 			dir,
 			root.Position,
 			boss_pos or last_boss_pos,
 			next_rev_ok,
-			now
+			os.clock()
 		)
-		local target = vertices[next_idx]
-		local after_idx = ((next_idx - 1 + dir) % count) + 1
-		local after_target = vertices[after_idx]
-		cur_idx = next_idx
-
-		local ok
-		if StateConfig["tween_enabled"] == true then
-			local stop_fn = function()
-				return Context.Cancelled == true or not State.Active or not Remotes.IsMobReady(spawner)
-			end
-			ok = TweenTo(target, StateConfig["tween_speed"], false, false, stop_fn)
-		else
-			ok = WalkTo(humanoid, root, target, 4, false, after_target)
-		end
-
-		if not ok then
-			task.wait(0.05)
-		end
+		step_boss_move(humanoid, root, goal, dt, use_tween, spd)
 	end
 
+	if State.Humanoid then
+		pcall(function()
+			State.Humanoid:Move(Vector3.zero, false)
+		end)
+	end
 	return not Remotes.IsMobReady(spawner), last_boss_pos
 end
 
@@ -23346,15 +23555,19 @@ local function run_tunnel_bear()
 		State.Console.Status(true, "Fighting Tunnel Bear")
 	end
 	ensure_baby_love()
-	if not Move(TUNNEL_START, "Tunnel Bear") then
+	-- Drop safely into west entrance (284,6,-46) — NEVER walk blind into Tunnel Bear at 507!
+	if not Move(TUNNEL_ENTRY, "Tunnel Bear") then
 		return false
 	end
 
-	local deadline = os.clock() + 35
-	local wp_idx = 1
+	local deadline = os.clock() + 145
 	local saw_boss = false
 	local missing_since = nil
 	local last_boss_pos = nil
+	local cached_boss = nil
+	local cached_boss_root = nil
+	local slip_dir = 0
+	local away_dir = -1
 	local killed = false
 
 	while os.clock() < deadline and State.Active and not Context.Cancelled do
@@ -23362,8 +23575,23 @@ local function run_tunnel_bear()
 			killed = true
 			break
 		end
-		local live, boss_pos = find_live_boss("TunnelBear", "Tunnel Bear")
-		if live then
+
+		local boss_pos = nil
+		if cached_boss and cached_boss.Parent and cached_boss_root and cached_boss_root.Parent then
+			boss_pos = cached_boss_root.Position
+		else
+			local live, pos = find_live_boss("TunnelBear", "Tunnel Bear")
+			cached_boss = live
+			if live then
+				local br = live:FindFirstChild("HumanoidRootPart") or live:FindFirstChildWhichIsA("BasePart")
+				cached_boss_root = if br and br:IsA("BasePart") then br else nil
+			else
+				cached_boss_root = nil
+			end
+			boss_pos = pos
+		end
+
+		if cached_boss and cached_boss.Parent then
 			saw_boss = true
 			missing_since = nil
 			if boss_pos then
@@ -23378,19 +23606,41 @@ local function run_tunnel_bear()
 				break
 			end
 		end
+
 		maybe_use_combat_buffs("Tunnel Bear")
-		WalkTo(State.Humanoid, State.Root, TUNNEL_WAYPOINTS[wp_idx], 4)
-		if wp_idx < #TUNNEL_WAYPOINTS then
-			wp_idx += 1
+
+		local root = State.Root
+		local humanoid = State.Humanoid
+		if not root or not humanoid or humanoid.Health <= 0 then
+			break
 		end
-		task.wait(0.6)
+
+		local use_tween = StateConfig["tween_enabled"] == true
+		local spd = resolve_boss_tween_speed(StateConfig["tween_speed"])
+		local dt = wait_boss_step(use_tween)
+		local goal, should_jump
+		goal, slip_dir, away_dir, should_jump = compute_tunnel_bear_step(
+			root.Position,
+			boss_pos or last_boss_pos,
+			slip_dir,
+			away_dir
+		)
+		if should_jump and Walk and Walk.Jump then
+			Walk.Jump()
+		end
+		step_boss_move(humanoid, root, goal, dt, use_tween, spd)
 	end
 
+	if State.Humanoid then
+		pcall(function()
+			State.Humanoid:Move(Vector3.zero, false)
+		end)
+	end
 	if killed then
-		local fallback_pos = if State.Root then State.Root.Position else TUNNEL_END
+		local fallback_pos = if State.Root then State.Root.Position else TUNNEL_ENTRY
 		BossLoot.Sweep(last_boss_pos or fallback_pos, 85, 12, 1.4, nil, "Tunnel Bear")
 	end
-	return true
+	return killed
 end
 
 local function run_king_beetle()
@@ -23722,9 +23972,15 @@ return {
 	KingBeetleArena = KING_BEETLE_ARENA,
 	KingBeetleBounds = KING_BEETLE_BOUNDS,
 	KingBeetleDiamond = KING_BEETLE_DIAMOND,
+	TunnelEntry = TUNNEL_ENTRY,
+	BossMaxTweenSpeed = BOSS_MAX_TWEEN_SPEED,
+	ResolveBossTweenSpeed = resolve_boss_tween_speed,
 	PointToSegmentDistSq = point_to_segment_dist_sq,
 	ChooseNextDiamondStep = choose_next_diamond_step,
+	ComputeKingBeetleStep = compute_king_beetle_step,
+	ComputeTunnelBearStep = compute_tunnel_bear_step,
 	RunKingBeetle = run_king_beetle,
+	RunTunnelBear = run_tunnel_bear,
 }
 end
 
@@ -29878,6 +30134,14 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.13.8 (Atlas Clean — Reactive Tunnel Bear Kite & Safe-Speed King Beetle Dodge)",
+		Changes = {
+			"Fixed Tunnel Bear combat in 18.combat.luau: enters safely at west drop-in (284, 6, -46) instead of walking straight into Tunnel Bear at (507, 5, -45), probes east only until Tunnel Bear spawns, kites live on every frame at a 34-stud standoff (19 studs outside AttackRadius=15) for up to 145s, and performs a wall-hug + jump slip-past bypass when cornered near either end",
+			"Upgraded King Beetle combat to frame-by-frame reactive avoidance: immediately detects King Beetle within 24 studs mid-leg and blends away-push (75%) + diamond tangent (25%) inside cave bounds (X=134..225, Z=162..227) instead of waiting for the next corner",
+			"Capped combat boss tween speed to 36 studs/s (BOSS_MAX_TWEEN_SPEED) with upright velocity-zeroed stepping so bees keep attack lock and bosses can never lunge through high-speed straight-line tweens (CanCollide stays enabled in caves/tunnel to prevent wall clipping)",
+		},
+	},
 	{
 		Version = "v1.13.7 (Atlas Clean — Continuous Flat In-Field Glide)",
 		Changes = {
