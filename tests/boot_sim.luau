@@ -354,6 +354,7 @@ workspace = make_inst("Workspace", "Workspace", {
 }, { CurrentCamera = make_inst("Camera", "Cam"), Gravity = 196.2, GetServerTimeNow = function() return 1000 end })
 
 local services = {
+	VRService = { VREnabled = false },
 	ReplicatedStorage = rs,
 	ReplicatedFirst = make_inst("ReplicatedFirst", "ReplicatedFirst", { make_inst("BoolValue", "IsBeesmas", {}, { Value = false }) }),
 	Players = make_inst("Players", "Players", {}, { LocalPlayer = lp, GetPlayers = function() return { lp } end, PlayerAdded = sig(), PlayerRemoving = sig() }),

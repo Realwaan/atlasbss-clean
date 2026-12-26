@@ -27,6 +27,7 @@ const Stopped = Walk.Stopped
 const MenuTask = require("@s/tasks/main/2.menus")
 const DoDialog = MenuTask.DoDialog
 const Dialog = MenuTask.Dialog
+const Telemetry = require("@s/utils/token_telemetry")
 
 const CAVE_RANGE = 500
 const CAVE_RANGE_SQ = CAVE_RANGE * CAVE_RANGE
@@ -321,12 +322,23 @@ const CLOUD_BOOSTS = {
 	"Cloud Boost+",
 }
 const TOKEN_CONFIRM_TIMEOUT = 0.18
-const WALK_TOKEN_CONFIRM_TIMEOUT = 0.08
+const TOKEN_RETRY_BACKOFF = 0.35
 const TWEEN_TOKEN_ARRIVE_XZ_SQ = 4.0 -- 2.0 studs XZ
 const TWEEN_TOKEN_ARRIVE_3D_SQ = 16.0 -- < 4.0 studs 3D (strictly inside BSS < 5.0 stud sphere)
-const WALK_TOKEN_ARRIVE_XZ_SQ = 12.25 -- 3.5 studs XZ (inside BSS < 5.0 stud sphere for normal |dy|)
-const WALK_TOKEN_ARRIVE_3D_SQ = 21.16 -- 4.6 studs 3D (strictly inside BSS < 5.0 stud sphere)
-const WALK_HOLD_RECENTER_XZ_SQ = 12.25 -- only steer back if momentum exited 3.5-stud pickup zone
+const WALK_TOKEN_ARRIVE_XZ_SQ = 9.0 -- 3.0 studs XZ (core chord >=8 studs through BSS 5.0-stud sphere)
+const WALK_TOKEN_ARRIVE_3D_SQ = 17.64 -- 4.2 studs 3D (strictly inside BSS < 5.0 stud sphere)
+const WALK_HOLD_RECENTER_XZ_SQ = 9.0 -- recenter if momentum exits 3.0-stud core pickup ring
+
+const function get_walk_confirm_timeout(): number
+	local ping = 0
+	if Player and type((Player :: any).GetNetworkPing) == "function" then
+		const ok, val = pcall((Player :: any).GetNetworkPing, Player)
+		if ok and type(val) == "number" and val == val and val >= 0 then
+			ping = val
+		end
+	end
+	return math.clamp(ping * 0.5 + 0.08, 0.10, 0.18)
+end
 
 const function walk_move_scaled(humanoid: Humanoid, dx: number, dz: number, dist_sq: number, ws: number): number
 	if dist_sq <= 1e-4 then
@@ -334,13 +346,12 @@ const function walk_move_scaled(humanoid: Humanoid, dx: number, dz: number, dist
 		return 0
 	end
 	const dist = math.sqrt(dist_sq)
-	-- Only trim speed above 65 WS in the final 3..6 studs (floor 58 studs/s) so tokens stay >=100ms
-	-- inside BSS's 5-stud sphere without crawling at 20 studs/s and letting other tokens expire
+	-- Full 100% WalkSpeed outside 4.5 studs; above 65 WS trim only in the final 3.0..4.5 studs (floor 55 studs/s)
 	local scale = 1.0
 	if ws > 65 then
-		const brake_d = math.clamp((ws - 55) * 0.1, 3.0, 6.0)
+		const brake_d = math.clamp((ws - 55) * 0.08, 3.0, 4.5)
 		if dist < brake_d then
-			const min_scale = math.clamp(58 / ws, 0.35, 1.0)
+			const min_scale = math.clamp(55 / ws, 0.35, 1.0)
 			const t = math.clamp((dist - 2.0) / math.max(brake_d - 2.0, 1.0), 0, 1)
 			scale = min_scale + (1.0 - min_scale) * t
 		end
@@ -392,7 +403,9 @@ const function FarmParticle<K, V>(
 	local win_start_dist: number? = nil
 	local glide_hops = 0
 	local last_move_scale = 1.0
+	local attempt_logged = false
 	local player_pos = root.Position
+	local prev_pos = player_pos
 
 	while true do
 		if Context.Cancelled or Context.Cancelled2 or bucket and id and not bucket[id] then
@@ -407,6 +420,7 @@ const function FarmParticle<K, V>(
 				if entry.Bucket2 then
 					entry.Bucket2[id] = nil
 				end
+				Telemetry.RecordExpire(id)
 				return false
 			end
 		end
@@ -429,6 +443,16 @@ const function FarmParticle<K, V>(
 			and id ~= nil
 			and tokens_id_map ~= nil
 			and (tokens_id_map :: any)[id] ~= nil
+		const telemetry_mode: Telemetry.MoveMode = if use_tween then "Tween" else "WalkSpeed"
+		if is_tracked_token then
+			const tok_pos = Vector3.new(tx, ty, tz)
+			if not attempt_logged then
+				attempt_logged = true
+				Telemetry.RecordAttempt(id, tok_pos, telemetry_mode)
+			end
+			Telemetry.RecordSweep(id, tok_pos, prev_pos.X, prev_pos.Y, prev_pos.Z, player_pos.X, player_pos.Y, player_pos.Z, telemetry_mode)
+			prev_pos = player_pos
+		end
 
 		if use_tween and is_tracked_token then
 			const target_y = resolve_tween_y(ty, player_pos.Y, true, cloud)
@@ -454,9 +478,16 @@ const function FarmParticle<K, V>(
 					Heartbeat:Wait()
 				end
 
-				const b_any: any = bucket
-				if b_any[id] ~= nil then
-					b_any[id] = nil
+				const end_pos = root.Position
+				Telemetry.RecordSweep(id, Vector3.new(tx, ty, tz), prev_pos.X, prev_pos.Y, prev_pos.Z, end_pos.X, end_pos.Y, end_pos.Z, "Tween")
+				if (tokens_id_map :: any)[id] ~= nil and not Context.Cancelled and not Context.Cancelled2 then
+					const fails = Telemetry.RecordTimeout(id, "Tween", TOKEN_RETRY_BACKOFF)
+					if fails >= 2 then
+						const b_any: any = bucket
+						if b_any[id] ~= nil then
+							b_any[id] = nil
+						end
+					end
 				end
 				-- Return false just like walking when BSS server collects a token so run_fallback()
 				-- immediately chains to the next token instead of detouring to 34.flower
@@ -467,8 +498,9 @@ const function FarmParticle<K, V>(
 			const inside_3d = (distance + dy_tok * dy_tok) < WALK_TOKEN_ARRIVE_3D_SQ
 				or (distance <= 4.0 and math.abs(dy_tok) > 4.0)
 			if distance <= WALK_TOKEN_ARRIVE_XZ_SQ and inside_3d then
-				const hold_end = os.clock() + WALK_TOKEN_CONFIRM_TIMEOUT
+				const hold_end = os.clock() + get_walk_confirm_timeout()
 				local cur_p = player_pos
+				local hold_prev = prev_pos
 				while os.clock() < hold_end do
 					if
 						Context.Cancelled
@@ -493,10 +525,17 @@ const function FarmParticle<K, V>(
 					end
 					PreRender:Wait()
 					cur_p = root.Position
+					Telemetry.RecordSweep(id, Vector3.new(tx, ty, tz), hold_prev.X, hold_prev.Y, hold_prev.Z, cur_p.X, cur_p.Y, cur_p.Z, "WalkSpeed")
+					hold_prev = cur_p
 				end
-				const b_any: any = bucket
-				if b_any[id] ~= nil then
-					b_any[id] = nil
+				if (tokens_id_map :: any)[id] ~= nil and not Context.Cancelled and not Context.Cancelled2 then
+					const fails = Telemetry.RecordTimeout(id, "WalkSpeed", TOKEN_RETRY_BACKOFF)
+					if fails >= 2 then
+						const b_any: any = bucket
+						if b_any[id] ~= nil then
+							b_any[id] = nil
+						end
+					end
 				end
 				return false
 			end
@@ -565,10 +604,15 @@ const function FarmParticle<K, V>(
 			const ok = if GlideTo
 				then GlideTo(goal, StateConfig["tween_speed"], should_abort, dyn_target, true)
 				else TweenTo(goal, StateConfig["tween_speed"], false, true, should_abort)
+			if is_tracked_token then
+				const end_pos = root.Position
+				Telemetry.RecordSweep(id, Vector3.new(tx, ty, tz), prev_pos.X, prev_pos.Y, prev_pos.Z, end_pos.X, end_pos.Y, end_pos.Z, "Tween")
+			end
 			if not ok then
 				return false
 			end
 			walking = true
+			prev_pos = player_pos
 			player_pos = root.Position
 			continue
 		end

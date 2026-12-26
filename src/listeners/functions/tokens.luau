@@ -9,6 +9,11 @@ const Items = StateHooks.Items
 
 const Fields = Items.Field
 const TokensIdMap = Items.TokensIdMap
+const Telemetry = require("@s/utils/token_telemetry")
+
+const function current_mode(): Telemetry.MoveMode
+	return if StateConfig.tween_enabled == true and StateConfig.tween_farm == true then "Tween" else "WalkSpeed"
+end
 
 const clock = os.clock
 const strmatch = string.match
@@ -149,6 +154,7 @@ const function on_event(name: string, t: unknown): ...unknown
 				Bucket1 = bucket1,
 				Bucket2 = bucket2,
 			}
+			Telemetry.RecordSpawn(id, pos, dur, current_mode())
 		end
 
 		if not StateConfig.hide_tokens or StateConfig.hide_honey_tokens and icon ~= "rbxassetid://1472135114" then
@@ -156,6 +162,14 @@ const function on_event(name: string, t: unknown): ...unknown
 		end
 	elseif name == "Collect" or name == "Destroy" then
 		const id = if type(t) == "table" then (t :: Types.TokenCollectData).ID else (t :: number)
+		const mode = current_mode()
+		if id ~= nil then
+			if name == "Collect" then
+				Telemetry.RecordCollect(id, mode)
+			else
+				Telemetry.RecordDestroy(id, mode)
+			end
+		end
 		const token = if id ~= nil then TokensIdMap[id] else nil
 
 		if token then

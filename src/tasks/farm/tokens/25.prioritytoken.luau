@@ -7,6 +7,7 @@ const Hit = require("@s/utils/hit")
 const Items = require("@s/listeners/state").Items
 const Bucket = Items.Field
 const TokensIdMap = Items.TokensIdMap
+const Telemetry = require("@s/utils/token_telemetry")
 const GetBuffTile = require("@s/remotes").GetBuffTile
 
 Manager.Add("prioritytoken", function(context, loot: boolean?)
@@ -42,6 +43,10 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 			bucket_loot[i] = nil
 			if entry.Bucket1 then entry.Bucket1[i] = nil end
 			if entry.Bucket2 then entry.Bucket2[i] = nil end
+			Telemetry.RecordExpire(i)
+			continue
+		end
+		if not Telemetry.CanTarget(i, now) then
 			continue
 		end
 		if not ignore_height and math.abs(pos.Y - sy) > 6 then
@@ -51,7 +56,9 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 		const px, pz = pos.X, pos.Z
 		const dx = px - sx
 		const dz = pz - sz
-		const distance = dx * dx + dz * dz
+		const raw_dist = dx * dx + dz * dz
+		const rem = if entry and entry.End then (entry.End - now) else math.huge
+		const distance = if rem <= 2.5 and raw_dist <= 2025 then raw_dist * 0.45 else raw_dist
 
 		if nearestd and distance >= nearestd then
 			continue
@@ -82,6 +89,7 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 				bucket_token[i] = nil
 				if entry.Bucket1 then entry.Bucket1[i] = nil end
 				if entry.Bucket2 then entry.Bucket2[i] = nil end
+				Telemetry.RecordExpire(i)
 				continue
 			end
 			if not ignore_height and math.abs(pos.Y - sy) > 6 then
@@ -123,6 +131,10 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 				if entry and entry.End and entry.End <= now then
 					TokensIdMap[i] = nil
 					bucket_buff[i] = nil
+					Telemetry.RecordExpire(i)
+					continue
+				end
+				if not Telemetry.CanTarget(i, now) then
 					continue
 				end
 				const pos = data.Pos

@@ -179,6 +179,7 @@ def run_luau_tests(args, root: str, luau_bin: str) -> int:
         "tasks/main/25.toys": open(os.path.join(src_dir, "tasks", "main", "25.toys.luau"), encoding="utf-8").read(),
         "utils/format": open(os.path.join(src_dir, "utils", "format.luau"), encoding="utf-8").read(),
         "utils/hive_cells": open(os.path.join(src_dir, "utils", "hive_cells.luau"), encoding="utf-8").read(),
+        "utils/token_telemetry": open(os.path.join(src_dir, "utils", "token_telemetry.luau"), encoding="utf-8").read(),
         "core/manager": open(os.path.join(src_dir, "core", "manager.luau"), encoding="utf-8").read(),
     }
 
@@ -186,7 +187,7 @@ def run_luau_tests(args, root: str, luau_bin: str) -> int:
         pre_files["ui_schema/" + path.stem] = path.read_text(encoding="utf-8")
     for folder, modules in {
         "library/elements": ("switch", "slider", "textbox", "label", "button", "dropdown", "colorpicker", "tab"),
-        "library": ("features/confirm", "show_if", "render_schema", "features/search/init", "features/search/prefabs"),
+        "library": ("features/confirm", "show_if", "render_schema", "features/search/init", "features/search/prefabs", "features/camera_comfort"),
         "ui_modals/schema": ("smiley", "duped_tokens", "materials", "memory_match", "stickers", "priority_tokens", "bear_priority", "planters_rewards", "amulet", "beequips", "hive", "rbc"),
         "utils/constants": ("duped_tokens", "smiley", "priority_tokens", "bees"),
         "movement/pathfinding": ("kinematics", "search", "nearest", "mesh", "mesh_cache", "los_filter", "init", "paths/cannon"),
@@ -642,6 +643,7 @@ assert(remotes_required == false, "executor_support required @s/remotes despite 
 
 load_mod("build_title", "@s/build_title")
 local Config = load_mod("core/config", "@s/core/config")
+load_mod("library/features/camera_comfort", "@s/library/features/camera_comfort")
 local Utils = load_mod("utils/config", "@s/utils/config")
 local requests, response = {}, { StatusCode = 204 }
 function request(data)
@@ -653,6 +655,7 @@ load_mod("utils/format", "@s/utils/format")
 local Webhook = load_mod("integrations/webhook", "@s/integrations/webhook")
 load_mod("integrations/dashboard", "@s/integrations/dashboard")
 load_mod("utils/hive_cells", "@s/utils/hive_cells")
+load_mod("utils/token_telemetry", "@s/utils/token_telemetry")
 -- Spy on NotifyQuestDone
 local orig_nqd = Webhook.NotifyQuestDone
 Webhook.NotifyQuestDone = function(npc, title)
@@ -781,12 +784,12 @@ function getthreadidentity() return 8 end
 function setthreadidentity() end
 
 local diag_ok = Diagnostics.Run()
-assert(diag_ok.Total == 13 and diag_ok.Passed == 13 and diag_ok.Failed == 0,
-    "Expected 13/13 PASS diagnostics, got " .. tostring(diag_ok.Passed) .. "/" .. tostring(diag_ok.Total) .. "\n" .. diag_ok.Text)
+assert(diag_ok.Total == 14 and diag_ok.Passed == 14 and diag_ok.Failed == 0,
+    "Expected 14/14 PASS diagnostics, got " .. tostring(diag_ok.Passed) .. "/" .. tostring(diag_ok.Total) .. "\n" .. diag_ok.Text)
 MOCK_REMOTES.IsHiveViewActive = function() return true end
 local diag_hv = Diagnostics.Run()
 MOCK_REMOTES.IsHiveViewActive = nil
-assert(diag_hv.Total == 13 and diag_hv.Warned >= 1 and diag_hv.Text:find("HiveView Anti-Cheat", 1, true),
+assert(diag_hv.Total == 14 and diag_hv.Warned >= 1 and diag_hv.Text:find("HiveView Anti-Cheat", 1, true),
     "Diagnostics did not warn when HiveView is active")
 hide_ws_folder = "FlowerZones"
 local diag_bad = Diagnostics.Run()
@@ -929,6 +932,7 @@ assert(mm_ok2 == true, "MemoryMatch failed to exit cleanly when all tiles reveal
         + (Path(root) / "tests" / "regressions.luau").read_text(encoding="utf-8")
         + "\n" + (Path(root) / "tests" / "ui_audit.luau").read_text(encoding="utf-8")
         + "\n" + (Path(root) / "tests" / "route_checks.luau").read_text(encoding="utf-8")
+        + "\n" + (Path(root) / "tests" / "camera_checks.luau").read_text(encoding="utf-8")
     )
 
     with tempfile.NamedTemporaryFile("w", suffix=".luau", delete=False, encoding="utf-8") as tf:

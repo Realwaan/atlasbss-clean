@@ -62,6 +62,12 @@ return UI.Tab("Settings", Utils.SettingsIcon, {
 	}, { Enabled_D = true }),
 
 	UI.Folder("User Interface", {
+		UI.Switch("Smooth Tween Camera", "camera_comfort", false, {
+			Tooltip = "Ease third-person turns during Tween travel outside combat. Hold the right mouse button for direct control.",
+		}),
+		UI.Slider("Camera turn limit (deg/s)", "camera_turn_rate", 60, 300, 150, {
+			Indent = true, ShowIf = { Id = "camera_comfort" },
+		}),
 		UI.Switch("Slider Text Boxes", "slider_text_boxes", false),
 		UI.Switch("Mobile Toggle Button", "mobile_toggle", false),
 		UI.Switch("Start Minimized", "start_minimized", false, { Indent = true, ShowIf = { Id = "mobile_toggle" } }),

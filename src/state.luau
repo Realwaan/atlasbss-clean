@@ -95,6 +95,7 @@ export type State = {
 	SelectedProfile: SelectedProfile,
 
 	Desktop: boolean?,
+	TweenCameraFrame: boolean?,
 	SelectedTab: { Name: string, Index: number }?,
 
 	Task1: Types.Task?,

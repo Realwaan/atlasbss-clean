@@ -2,6 +2,7 @@ const Remotes = require("@s/remotes")
 const Services = require("@s/services")
 const State = require("@s/state")
 const Title = require("@s/build_title")
+const Telemetry = require("@s/utils/token_telemetry")
 
 const Player = Services.LocalPlayer
 
@@ -293,6 +294,24 @@ const function Run(): DiagnosticsReport
 		add("Live Schema Contracts", "PASS", "ServerOfferReward, Star Gen, StickerStack & RBCUpgrades present")
 	else
 		add("Live Schema Contracts", "WARN", `Missing: {table.concat(contract_issues, ", ")}`)
+	end
+
+	-- 14. Token Pickup Telemetry (client-observable Collect/Destroy/End + swept touch, WalkSpeed vs Tween)
+	if cache_ok and type(cache) == "table" and Telemetry.GetTotalsDelta(cache) == nil then
+		Telemetry.SyncTotalsBaseline(cache)
+	end
+	const snap = Telemetry.GetSnapshot()
+	const summary = Telemetry.FormatSummary(if cache_ok then cache else nil)
+	const ws_bad = snap.WalkSpeed.Attempted >= 20
+		and ((snap.WalkSpeed.Confirmed / snap.WalkSpeed.Attempted) < 0.99
+			or (snap.WalkSpeed.Unconfirmed / snap.WalkSpeed.Attempted) >= 0.01)
+	const tw_bad = snap.Tween.Attempted >= 20
+		and ((snap.Tween.Confirmed / snap.Tween.Attempted) < 0.99
+			or (snap.Tween.Unconfirmed / snap.Tween.Attempted) >= 0.01)
+	if ws_bad or tw_bad then
+		add("Token Pickup Telemetry", "WARN", summary)
+	else
+		add("Token Pickup Telemetry", "PASS", summary)
 	end
 
 	local passed, warned, failed = 0, 0, 0

@@ -5,6 +5,7 @@ const State = require("@s/state")
 const Items = require("@s/listeners/state").Items
 const Bucket = Items.Field
 const TokensIdMap = Items.TokensIdMap
+const Telemetry = require("@s/utils/token_telemetry")
 const StateConfig = require("@s/core/config").State
 
 const CheckOverlap = require("@s/tasks/farm/avoid/31.overlap")
@@ -37,6 +38,10 @@ const function scan_prio_bucket(
 			bucket[i] = nil
 			if entry.Bucket1 then entry.Bucket1[i] = nil end
 			if entry.Bucket2 then entry.Bucket2[i] = nil end
+			Telemetry.RecordExpire(i)
+			continue
+		end
+		if not Telemetry.CanTarget(i, now) then
 			continue
 		end
 		if not ignore_height and math.abs(pos.Y - sy) > 6 then
@@ -46,7 +51,9 @@ const function scan_prio_bucket(
 		const px, pz = pos.X, pos.Z
 		const dx = px - sx
 		const dz = pz - sz
-		const distance = dx * dx + dz * dz
+		const raw_dist = dx * dx + dz * dz
+		const rem = if entry and entry.End then (entry.End - now) else math.huge
+		const distance = if rem <= 2.5 and raw_dist <= 2025 then raw_dist * 0.45 else raw_dist
 
 		if nearestd and distance >= nearestd then
 			continue
@@ -98,6 +105,10 @@ const function get_token(
 			if entry and entry.End and entry.End <= now then
 				TokensIdMap[i] = nil
 				bucket[i] = nil
+				Telemetry.RecordExpire(i)
+				continue
+			end
+			if not Telemetry.CanTarget(i, now) then
 				continue
 			end
 			if not ignore_height and math.abs(pos.Y - sy) > 6 then
@@ -107,7 +118,9 @@ const function get_token(
 			const px, pz = pos.X, pos.Z
 			const dx = px - sx
 			const dz = pz - sz
-			const distance = dx * dx + dz * dz
+			const raw_dist = dx * dx + dz * dz
+			const rem = if entry and entry.End then (entry.End - now) else math.huge
+			const distance = if rem <= 2.5 and raw_dist <= 2025 then raw_dist * 0.45 else raw_dist
 
 			if nearestd and distance >= nearestd then
 				continue
@@ -138,6 +151,10 @@ const function get_token(
 		if entry and entry.End and entry.End <= now then
 			TokensIdMap[i] = nil
 			bucket_buff[i] = nil
+			Telemetry.RecordExpire(i)
+			continue
+		end
+		if not Telemetry.CanTarget(i, now) then
 			continue
 		end
 		const pos = data.Pos
@@ -148,7 +165,9 @@ const function get_token(
 		const px, pz = pos.X, pos.Z
 		const dx = px - sx
 		const dz = pz - sz
-		const distance = dx * dx + dz * dz
+		const raw_dist = dx * dx + dz * dz
+		const rem = if entry and entry.End then (entry.End - now) else math.huge
+		const distance = if rem <= 2.5 and raw_dist <= 2025 then raw_dist * 0.45 else raw_dist
 
 		if nearestd and distance >= nearestd then
 			continue
@@ -178,6 +197,10 @@ const function get_token(
 		if entry and entry.End and entry.End <= now then
 			TokensIdMap[i] = nil
 			bucket_token[i] = nil
+			Telemetry.RecordExpire(i)
+			continue
+		end
+		if not Telemetry.CanTarget(i, now) then
 			continue
 		end
 		if not ignore_height and math.abs(pos.Y - sy) > 6 then
@@ -187,7 +210,9 @@ const function get_token(
 		const px, pz = pos.X, pos.Z
 		const dx = px - sx
 		const dz = pz - sz
-		const distance = dx * dx + dz * dz
+		const raw_dist = dx * dx + dz * dz
+		const rem = if entry and entry.End then (entry.End - now) else math.huge
+		const distance = if rem <= 2.5 and raw_dist <= 2025 then raw_dist * 0.45 else raw_dist
 
 		if nearestd and distance >= nearestd then
 			continue

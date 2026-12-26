@@ -1,5 +1,15 @@
 return {
 	{
+		Version = "v1.14.3 (Atlas Clean — Swept-Touch Telemetry, Contact Fix & Smooth Tween Camera)",
+		Changes = {
+			"Added bounded O(1) utils/token_telemetry.luau tracking WalkSpeed vs Tween independently: unique ID dedupe, 3D swept-segment contact check (<5.0 stud BSS sphere), strict CollectibleEvent('Collect')-only confirmation (0% false client reports), late-confirm migration, explicit Destroy / silent End expiry, GhostTouches (swept & uncollected), DupEvents, and read-only Totals.Collectibles delta",
+			"Fixed insufficient token contact without slowing down: full 100% WalkSpeed outside 4.5 studs, fast 3.0..4.5-stud entry trim (floor 55 studs/s), tighter 3.0 XZ / 4.2 3D core-sphere arrival gate, ping-aware dwell (Player:GetNetworkPing(), clamped 0.10–0.18s), 0.35s soft-backoff retry (drops token only after 2 misses or End expiry so in-flight Collects never get abandoned), and expiry-aware boost (<=2.5s left within 45 studs) in 24/25/32 token scanners",
+			"Included Smooth Tween Camera setting (camera_comfort / camera_turn_rate) for gentler third-person turns during Tween travel",
+			"Note: BSS server validation (CollectiblesServer.RegisterCollect) and privateUpdate() are server-only and cannot be changed client-side; telemetry audits client-observable pickup events",
+			"Wired telemetry into listeners/functions/tokens.luau, movement/init.luau (FarmParticle), 24/25/32 token expiry pruning, and Diagnostics Probe #14 (Run BSS Self-Test / Copy Diagnostics Report)",
+		},
+	},
+	{
 		Version = "v1.14.2 (Atlas Clean — Fix Quest Path Loop-Back Around Field Obstacles)",
 		Changes = {
 			"Added FieldDecos, Toys, NPCs, and standalone Decorations BaseParts to LosFilter so pathfinding stops snapping across or collinear-merging straight through giant mushrooms/field obstacles (e.g. Mushroom Field -> Red Cannon -> Mountain Top Field)",

@@ -2379,12 +2379,12 @@ check("v1.14.0: High WalkSpeed token collection (proportional brake, 3D sphere, 
 	local items = MODS["@s/listeners/state"].Items
 	items.TokensIdMap = items.TokensIdMap or {}
 
-	-- 1. Tracked token at (10, 7, 0): at 4.0 studs w/ WS=100 (brake_d=4.5, floor=0.58) trims lightly without crawling;
-	--    on arrival (<=3.5 XZ, <4.6 3D) holds briefly (<=0.08s), recenters only if drifted >3.5 XZ, exits on Collect, returns false;
+	-- 1. Tracked token at (10, 7, 0): at 3.2 studs w/ WS=100 (brake_d=3.6, floor=0.55) trims lightly without crawling;
+	--    on arrival (<=3.0 XZ, <4.2 3D) holds briefly (ping-aware 0.10-0.18s), recenters only if drifted >3.0 XZ, exits on Collect, returns false;
 	--    expired ghost tokens (End <= os.clock()) are purged immediately with zero Move calls.
 	local tok_bucket = { [404] = v3(10, 7, 0) }
 	items.TokensIdMap[404] = { End = os.clock() + 10, Bucket1 = tok_bucket }
-	root.Position = v3(6.0, 7, 0) -- 4.0 studs away (inside brake_d=4.5, outside 3.5 arrive gate)
+	root.Position = v3(6.8, 7, 0) -- 3.2 studs away (inside brake_d=3.6, outside 3.0 arrive gate)
 	move_calls = {}
 	local tick = 0
 	step_hook = function()
@@ -2407,7 +2407,7 @@ check("v1.14.0: High WalkSpeed token collection (proportional brake, 3D sphere, 
 	assert(fp_res == false, "WalkSpeed tracked token must return false so run_fallback() chains to next token")
 	assert(#move_calls >= 3, "Expected approach + hold + recenter Move calls, got " .. tostring(#move_calls))
 	local c1 = move_calls[1]
-	assert(c1.X >= 0.58 and c1.X < 1.0, "At 4.0 studs w/ WS=100 (brake_d=4.5), Move X must keep >=58 studs/s floor (got " .. tostring(c1.X) .. ")")
+	assert(c1.X >= 0.55 and c1.X < 1.0, "At 4.0 studs w/ WS=100 (brake_d=4.5), Move X must keep >=55 studs/s floor (got " .. tostring(c1.X) .. ")")
 	local saw_recenter_west = false
 	for _, mc in ipairs(move_calls) do
 		if mc.X < 0 then saw_recenter_west = true end
@@ -2658,6 +2658,143 @@ check("v1.14.2: LosFilter includes FieldDecos/Toys/NPCs, Pathfind retry skips sm
 	MockState.Character = saved_char
 	MockState.Active = saved_active
 	MockState.Context.Cancelled = saved_cancel
+	Vector3 = saved_v3
+end)
+
+check("v1.14.3: Client-side swept-touch & ghost-touch telemetry (WalkSpeed vs Tween, unique ID dedupe, late confirm, Totals delta)", function()
+	local saved_v3 = Vector3
+	local function v3(x, y, z)
+		return { X = x, Y = y, Z = z }
+	end
+	Vector3 = { new = v3, zero = v3(0, 0, 0) }
+	local tt = load_mod("utils/token_telemetry", "@s/utils/token_telemetry")
+	tt.Reset({ Totals = { Collectibles = { Honey = 100, Strawberry = 10 } } })
+
+	-- 1. Swept segment catches tunneling across 5-stud sphere even when both endpoints sit >5 studs away!
+	assert(tt.SegmentDistSq3D(0, 7, 0, 20, 7, 0, 10, 7, 2) == 4, "Closest point on segment should be (10,7,0) -> d^2=4")
+	assert(tt.SegmentDistSq3D(0, 7, 0, 20, 7, 0, 10, 7, 6) == 36, "Outside 5-stud sphere -> d^2=36")
+
+	-- 2. WalkSpeed: token #1 swept across + confirmed + duplicate Collect ignored (0% false/dup)
+	tt.RecordSpawn(1, v3(10, 7, 0), 10, "WalkSpeed")
+	tt.RecordAttempt(1, v3(10, 7, 0), "WalkSpeed")
+	assert(tt.RecordSweep(1, v3(10, 7, 0), 0, 7, 0, 20, 7, 0, "WalkSpeed") == true)
+	assert(tt.RecordCollect(1, "WalkSpeed") == true)
+	assert(tt.RecordCollect(1, "WalkSpeed") == false, "Duplicate Collect must NOT double-count Confirmed")
+
+	-- 3. WalkSpeed: token #2 swept -> timeout (Unconfirmed=1) -> late Collect (Unconfirmed->0, LateConfirmed=1, Confirmed=2)
+	tt.RecordSpawn(2, v3(30, 7, 0), 10, "WalkSpeed")
+	tt.RecordAttempt(2, v3(30, 7, 0), "WalkSpeed")
+	assert(tt.RecordSweep(2, v3(30, 7, 0), 20, 7, 0, 40, 7, 0, "WalkSpeed") == true)
+	tt.RecordTimeout(2, "WalkSpeed")
+	assert(tt.GetSnapshot().WalkSpeed.Unconfirmed == 1 and tt.GetSnapshot().WalkSpeed.Confirmed == 1)
+	assert(tt.RecordCollect(2, "WalkSpeed") == true)
+	assert(tt.GetSnapshot().WalkSpeed.Unconfirmed == 0 and tt.GetSnapshot().WalkSpeed.LateConfirmed == 1 and tt.GetSnapshot().WalkSpeed.Confirmed == 2)
+
+	-- 4. Tween: token #3 swept -> timeout -> silent expiry (GhostTouches=1, Expired=1, Confirmed stays 0!)
+	tt.RecordSpawn(3, v3(50, 7, 0), 10, "Tween")
+	tt.RecordAttempt(3, v3(50, 7, 0), "Tween")
+	assert(tt.RecordSweep(3, v3(50, 7, 0), 40, 7, 0, 60, 7, 0, "Tween") == true)
+	tt.RecordTimeout(3, "Tween")
+	tt.RecordExpire(3)
+	-- 5. Tween: token #4 swept -> explicit Destroy (GhostTouches=2, Destroyed=1, Confirmed stays 0!)
+	tt.RecordSpawn(4, v3(70, 7, 0), 10, "Tween")
+	tt.RecordAttempt(4, v3(70, 7, 0), "Tween")
+	assert(tt.RecordSweep(4, v3(70, 7, 0), 60, 7, 0, 80, 7, 0, "Tween") == true)
+	tt.RecordDestroy(4, "Tween")
+
+	local snap = tt.GetSnapshot()
+	assert(snap.FalseReports == 0, "Structural guarantee: zero false client reports")
+	assert(snap.WalkSpeed.Confirmed == 2 and snap.WalkSpeed.DupEvents == 1 and snap.WalkSpeed.GhostTouches == 0)
+	assert(snap.Tween.Confirmed == 0 and snap.Tween.GhostTouches == 2 and snap.Tween.Expired == 1 and snap.Tween.Destroyed == 1)
+	assert(tt.GetTotalsDelta({ Totals = { Collectibles = { Honey = 105, Strawberry = 12 } } }) == 7)
+	local summary = tt.FormatSummary({ Totals = { Collectibles = { Honey = 105, Strawberry = 12 } } })
+	assert(summary:find("WS conf=2/2", 1, true) and summary:find("TW conf=0/2", 1, true) and summary:find("d=+7", 1, true),
+		"Unexpected telemetry summary: " .. tostring(summary))
+
+	-- 6. Soft backoff retry: miss #1 keeps CanTarget=false during 0.35s backoff, miss #2 returns 2 (drop)
+	tt.RecordSpawn(5, v3(90, 7, 0), 10, "WalkSpeed")
+	assert(tt.CanTarget(5, os.clock()) == true)
+	local f1 = tt.RecordTimeout(5, "WalkSpeed", 0.35)
+	assert(f1 == 1 and tt.CanTarget(5, os.clock()) == false and tt.CanTarget(5, os.clock() + 0.4) == true,
+		"Timeout #1 must return 1 and soft-backoff for 0.35s")
+	local f2 = tt.RecordTimeout(5, "WalkSpeed", 0.35)
+	assert(f2 == 2, "Timeout #2 must return 2 so FarmParticle drops unreachable token")
+
+	-- 7. FarmParticle: 100% speed at 5.0 studs + soft-backoff keeps bucket[id] on miss #1, drops on miss #2
+	local saved_svc = MODS["@s/services"]
+	local saved_root = MockState.Root
+	local saved_hum = MockState.Humanoid
+	local saved_fpos = MockState.FieldPosition
+	local saved_cancel = MockState.Context.Cancelled
+	local saved_cancel2 = MockState.Context.Cancelled2
+	local saved_rp = RaycastParams
+	local saved_cave = workspace.Cave
+	local saved_enum = Enum
+	local saved_mov = MODS["@s/movement"]
+	local saved_player_ping = MockPlayer.GetNetworkPing
+	local function mkv3(x, y, z)
+		return setmetatable({ X = x, Y = y, Z = z }, {
+			__add = function(a, b) return mkv3(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end,
+			__sub = function(a, b)
+				local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
+				return setmetatable({ X = dx, Y = dy, Z = dz, Magnitude = math.sqrt(dx * dx + dy * dy + dz * dz) }, getmetatable(a))
+			end,
+		})
+	end
+	Vector3 = { new = mkv3, zero = mkv3(0, 0, 0) }
+	RaycastParams = { new = function() return {} end }
+	workspace.Cave = {}
+	Enum = { RaycastFilterType = { Include = 1 }, EasingStyle = { Linear = 1 }, EasingDirection = { Out = 1 } }
+	MockPlayer.GetNetworkPing = function() return 0.14 end
+	local move_xs = {}
+	local pre = signal()
+	pre.Wait = function() return 0.05 end
+	local svc = {}
+	for k, val in pairs(saved_svc) do svc[k] = val end
+	svc.RunService = { PreRender = pre, Heartbeat = pre, Stepped = signal() }
+	MODS["@s/services"] = svc
+	local r_part = make_part(mkv3(5.0, 7, 0)) -- 5.0 studs from (10,7,0) -> outside 4.5 brake_d -> scale MUST be 1.0!
+	MockState.Root = r_part
+	MockState.Humanoid = { Health = 100, WalkSpeed = 100, Move = function(_, vec) table.insert(move_xs, vec.X) end }
+	MockState.FieldPosition = mkv3(0, 4, 0)
+	MockState.Context.Cancelled = nil
+	MockState.Context.Cancelled2 = nil
+	Config.Set("tween_enabled", false, true)
+	Config.Set("tween_farm", false, true)
+	local mov = load_mod("movement/init", "@s/movement")
+	local items = MODS["@s/listeners/state"].Items
+	items.TokensIdMap = items.TokensIdMap or {}
+	local sb = { [777] = mkv3(10, 7, 0) }
+	items.TokensIdMap[777] = { End = os.clock() + 10, Bucket1 = sb }
+	-- Confirm full speed at 5.0 studs, then move inside core (8.5,7,0) and let ping-aware hold time out #1
+	local step_i = 0
+	pre.Wait = function()
+		step_i += 1
+		if step_i == 1 then r_part.Position = mkv3(8.5, 7, 0) end
+		return 0.05
+	end
+	assert(mov.FarmParticle(mkv3(10, 7, 0), 4, sb, 777, true) == false)
+	assert(move_xs[1] and math.abs(move_xs[1] - 1.0) < 1e-4,
+		"WalkSpeed must stay 100% full speed at 5.0 studs (outside 4.5-stud trim), got " .. tostring(move_xs[1]))
+	assert(sb[777] ~= nil, "Timeout #1 must NOT delete bucket[id] (soft backoff keeps in-flight Collect alive)")
+	assert(tt.CanTarget(777, os.clock()) == false, "Timeout #1 must put token 777 into retry backoff")
+	-- Timeout #2 drops unreachable token cleanly
+	r_part.Position = mkv3(8.5, 7, 0)
+	assert(mov.FarmParticle(mkv3(10, 7, 0), 4, sb, 777, true) == false)
+	assert(sb[777] == nil, "Timeout #2 must drop unreachable token from bucket")
+
+	MockPlayer.GetNetworkPing = saved_player_ping
+	MODS["@s/services"] = saved_svc
+	MODS["@s/movement"] = saved_mov
+	RaycastParams = saved_rp
+	workspace.Cave = saved_cave
+	Enum = saved_enum
+	MockState.Root = saved_root
+	MockState.Humanoid = saved_hum
+	MockState.FieldPosition = saved_fpos
+	MockState.Context.Cancelled = saved_cancel
+	MockState.Context.Cancelled2 = saved_cancel2
+	tt.Reset()
 	Vector3 = saved_v3
 end)
 

@@ -463,6 +463,8 @@ export type StateConfig = {
 	slider_text_boxes: boolean,
 	mobile_toggle: boolean,
 	start_minimized: boolean,
+	camera_comfort: boolean,
+	camera_turn_rate: number,
 	window_title: string,
 	window_scale: number,
 	window_background: string,

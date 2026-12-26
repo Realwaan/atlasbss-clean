@@ -1,6 +1,7 @@
 const Utils = require("@s/library/utils")
 const Config = require("@s/core/config")
 const OnChange = Config.OnChange
+const CameraComfort = require("@s/library/features/camera_comfort")
 const Services = require("@s/services")
 const RunService = Services.RunService
 const Players = Services.Players
@@ -318,6 +319,9 @@ OnChange("walkspeed_value", function()
 	end
 end)
 
+OnChange("camera_comfort", function(enabled)
+	CameraComfort(enabled == true)
+end)
 OnChange("color", apply_color)
 OnChange("hide_3d_rendering", apply_3d_rendering)
 OnChange("hide_bssui", apply_bss_ui)
@@ -332,6 +336,7 @@ OnChange("hide_bees", sync_hide_bees)
 return {
 	ApplyInitial = function()
 		const s = Config.State
+		CameraComfort(s.camera_comfort == true)
 		apply_color(s.color)
 		apply_3d_rendering(s.hide_3d_rendering)
 		apply_bss_ui(s.hide_bssui)
@@ -348,6 +353,7 @@ return {
 		end
 	end,
 	RestoreVisuals = function()
+		CameraComfort(false)
 		if ReleaseGlide then
 			pcall(ReleaseGlide)
 		end

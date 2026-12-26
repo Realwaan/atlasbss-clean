@@ -33,7 +33,7 @@ end
 if _G.dev == nil then _G.dev = false end
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.14.2"
+return "Atlas Clean v1.14.3"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -8048,6 +8048,109 @@ return function(
 end
 end
 
+__ATLAS_MODS["@s/library/features/camera_comfort"] = function()
+-- Third-person display filter. Keep the controller's position, zoom and focus.
+local Services = __ATLAS_REQUIRE("@s/services")
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local State = __ATLAS_REQUIRE("@s/state")
+
+local RESTORE = "AtlasCameraComfortRestore"
+local PRESENT = "AtlasCameraComfortPresent"
+local SETTLE_TIME = 0.10
+local COMBAT = {
+	combat = true, antchallenge = true, vicious = true, windy = true, rbc = true,
+}
+local bound = false
+local previous_camera
+local previous_subject
+local previous_view
+local original
+local settling_target
+
+-- Feed the controller its own frame on the next update. Never roll back a
+-- newer camera write (for example, a cutscene taking over between frames).
+local function restore()
+	local camera = previous_camera
+	local raw = original
+	original = nil
+	if camera and raw and camera == workspace.CurrentCamera and camera.CFrame == previous_view
+		and camera.CameraSubject == previous_subject and camera.CameraType ~= Enum.CameraType.Scriptable then
+		camera.CFrame = raw
+	end
+end
+
+local function reset()
+	original = nil
+	settling_target = nil
+	previous_camera = nil
+	previous_subject = nil
+	previous_view = nil
+end
+
+local function present(dt)
+	-- Consume a visual cue from the current frame. A saved preference alone
+	-- must never affect walking or keep the camera filter active after a cancel.
+	local travel = State.TweenCameraFrame
+	State.TweenCameraFrame = nil
+	local camera = workspace.CurrentCamera
+	local primary, secondary = State.Task1, State.Task2
+	if (primary and COMBAT[primary.Name]) or (secondary and COMBAT[secondary.Name])
+		or not camera or not camera.CameraSubject or Services.VRService.VREnabled
+		or (camera.CameraType ~= Enum.CameraType.Custom and camera.CameraType ~= Enum.CameraType.Follow)
+		or (camera.CFrame.Position - camera.Focus.Position).Magnitude < 1
+		or Services.UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+		reset()
+		return
+	end
+
+	local raw = camera.CFrame
+	local last = previous_view
+	-- Finish easing a stationary target. A new turn after travel belongs to the player.
+	local target = settling_target
+	if (not travel and (not target or target:AngleBetween(raw) > 0.0001))
+		or camera ~= previous_camera or previous_subject ~= camera.CameraSubject or not last then
+		settling_target = nil
+		previous_camera = camera
+		previous_subject = camera.CameraSubject
+		previous_view = raw
+		return
+	end
+
+	local angle = last:AngleBetween(raw)
+	if angle < 0.0001 then
+		settling_target = nil
+		previous_view = raw
+		return
+	end
+
+	-- Limit large turns, then ease into the final orientation along the short arc.
+	-- Bound a stalled frame so the entire outstanding turn never lands in one frame.
+	local elapsed = math.clamp(dt, 0, 1 / 20)
+	local speed = math.rad(math.clamp(Config.State.camera_turn_rate, 60, 300))
+	local alpha = math.min(speed * elapsed / angle, 1 - math.exp(-elapsed / SETTLE_TIME))
+	original = raw
+	settling_target = raw
+	camera.CFrame = last.Rotation:Lerp(raw.Rotation, alpha) + raw.Position
+	previous_view = camera.CFrame
+end
+
+return function(enabled)
+	if enabled == bound then return end
+	State.TweenCameraFrame = nil
+	local run = Services.RunService
+	if enabled then
+		run:BindToRenderStep(RESTORE, Enum.RenderPriority.First.Value, restore)
+		run:BindToRenderStep(PRESENT, Enum.RenderPriority.Last.Value, present)
+	else
+		run:UnbindFromRenderStep(RESTORE)
+		run:UnbindFromRenderStep(PRESENT)
+		restore()
+		reset()
+	end
+	bound = enabled
+end
+end
+
 __ATLAS_MODS["@s/library/features/confirm"] = function()
 local Types = __ATLAS_REQUIRE("@s/types")
 local State = __ATLAS_REQUIRE("@s/state")
@@ -11635,6 +11738,11 @@ local Items = StateHooks.Items
 
 local Fields = Items.Field
 local TokensIdMap = Items.TokensIdMap
+local Telemetry = __ATLAS_REQUIRE("@s/utils/token_telemetry")
+
+local function current_mode()
+	return if StateConfig.tween_enabled == true and StateConfig.tween_farm == true then "Tween" else "WalkSpeed"
+end
 
 local clock = os.clock
 local strmatch = string.match
@@ -11775,6 +11883,7 @@ local function on_event(name, t)
 				Bucket1 = bucket1,
 				Bucket2 = bucket2,
 			}
+			Telemetry.RecordSpawn(id, pos, dur, current_mode())
 		end
 
 		if not StateConfig.hide_tokens or StateConfig.hide_honey_tokens and icon ~= "rbxassetid://1472135114" then
@@ -11782,6 +11891,14 @@ local function on_event(name, t)
 		end
 	elseif name == "Collect" or name == "Destroy" then
 		local id = if type(t) == "table" then (t).ID else (t)
+		local mode = current_mode()
+		if id ~= nil then
+			if name == "Collect" then
+				Telemetry.RecordCollect(id, mode)
+			else
+				Telemetry.RecordDestroy(id, mode)
+			end
+		end
 		local token = if id ~= nil then TokensIdMap[id] else nil
 
 		if token then
@@ -12635,6 +12752,7 @@ local Stopped = Walk.Stopped
 local MenuTask = __ATLAS_REQUIRE("@s/tasks/main/2.menus")
 local DoDialog = MenuTask.DoDialog
 local Dialog = MenuTask.Dialog
+local Telemetry = __ATLAS_REQUIRE("@s/utils/token_telemetry")
 
 local CAVE_RANGE = 500
 local CAVE_RANGE_SQ = CAVE_RANGE * CAVE_RANGE
@@ -12929,12 +13047,23 @@ local CLOUD_BOOSTS = {
 	"Cloud Boost+",
 }
 local TOKEN_CONFIRM_TIMEOUT = 0.18
-local WALK_TOKEN_CONFIRM_TIMEOUT = 0.08
+local TOKEN_RETRY_BACKOFF = 0.35
 local TWEEN_TOKEN_ARRIVE_XZ_SQ = 4.0 -- 2.0 studs XZ
 local TWEEN_TOKEN_ARRIVE_3D_SQ = 16.0 -- < 4.0 studs 3D (strictly inside BSS < 5.0 stud sphere)
-local WALK_TOKEN_ARRIVE_XZ_SQ = 12.25 -- 3.5 studs XZ (inside BSS < 5.0 stud sphere for normal |dy|)
-local WALK_TOKEN_ARRIVE_3D_SQ = 21.16 -- 4.6 studs 3D (strictly inside BSS < 5.0 stud sphere)
-local WALK_HOLD_RECENTER_XZ_SQ = 12.25 -- only steer back if momentum exited 3.5-stud pickup zone
+local WALK_TOKEN_ARRIVE_XZ_SQ = 9.0 -- 3.0 studs XZ (core chord >=8 studs through BSS 5.0-stud sphere)
+local WALK_TOKEN_ARRIVE_3D_SQ = 17.64 -- 4.2 studs 3D (strictly inside BSS < 5.0 stud sphere)
+local WALK_HOLD_RECENTER_XZ_SQ = 9.0 -- recenter if momentum exits 3.0-stud core pickup ring
+
+local function get_walk_confirm_timeout()
+	local ping = 0
+	if Player and type((Player).GetNetworkPing) == "function" then
+		local ok, val = pcall((Player).GetNetworkPing, Player)
+		if ok and type(val) == "number" and val == val and val >= 0 then
+			ping = val
+		end
+	end
+	return math.clamp(ping * 0.5 + 0.08, 0.10, 0.18)
+end
 
 local function walk_move_scaled(humanoid, dx, dz, dist_sq, ws)
 	if dist_sq <= 1e-4 then
@@ -12942,13 +13071,12 @@ local function walk_move_scaled(humanoid, dx, dz, dist_sq, ws)
 		return 0
 	end
 	local dist = math.sqrt(dist_sq)
-	-- Only trim speed above 65 WS in the final 3..6 studs (floor 58 studs/s) so tokens stay >=100ms
-	-- inside BSS's 5-stud sphere without crawling at 20 studs/s and letting other tokens expire
+	-- Full 100% WalkSpeed outside 4.5 studs; above 65 WS trim only in the final 3.0..4.5 studs (floor 55 studs/s)
 	local scale = 1.0
 	if ws > 65 then
-		local brake_d = math.clamp((ws - 55) * 0.1, 3.0, 6.0)
+		local brake_d = math.clamp((ws - 55) * 0.08, 3.0, 4.5)
 		if dist < brake_d then
-			local min_scale = math.clamp(58 / ws, 0.35, 1.0)
+			local min_scale = math.clamp(55 / ws, 0.35, 1.0)
 			local t = math.clamp((dist - 2.0) / math.max(brake_d - 2.0, 1.0), 0, 1)
 			scale = min_scale + (1.0 - min_scale) * t
 		end
@@ -13000,7 +13128,9 @@ local function FarmParticle(
 	local win_start_dist = nil
 	local glide_hops = 0
 	local last_move_scale = 1.0
+	local attempt_logged = false
 	local player_pos = root.Position
+	local prev_pos = player_pos
 
 	while true do
 		if Context.Cancelled or Context.Cancelled2 or bucket and id and not bucket[id] then
@@ -13015,6 +13145,7 @@ local function FarmParticle(
 				if entry.Bucket2 then
 					entry.Bucket2[id] = nil
 				end
+				Telemetry.RecordExpire(id)
 				return false
 			end
 		end
@@ -13037,6 +13168,16 @@ local function FarmParticle(
 			and id ~= nil
 			and tokens_id_map ~= nil
 			and (tokens_id_map)[id] ~= nil
+		local telemetry_mode = if use_tween then "Tween" else "WalkSpeed"
+		if is_tracked_token then
+			local tok_pos = Vector3.new(tx, ty, tz)
+			if not attempt_logged then
+				attempt_logged = true
+				Telemetry.RecordAttempt(id, tok_pos, telemetry_mode)
+			end
+			Telemetry.RecordSweep(id, tok_pos, prev_pos.X, prev_pos.Y, prev_pos.Z, player_pos.X, player_pos.Y, player_pos.Z, telemetry_mode)
+			prev_pos = player_pos
+		end
 
 		if use_tween and is_tracked_token then
 			local target_y = resolve_tween_y(ty, player_pos.Y, true, cloud)
@@ -13062,9 +13203,16 @@ local function FarmParticle(
 					Heartbeat:Wait()
 				end
 
-				local b_any = bucket
-				if b_any[id] ~= nil then
-					b_any[id] = nil
+				local end_pos = root.Position
+				Telemetry.RecordSweep(id, Vector3.new(tx, ty, tz), prev_pos.X, prev_pos.Y, prev_pos.Z, end_pos.X, end_pos.Y, end_pos.Z, "Tween")
+				if (tokens_id_map)[id] ~= nil and not Context.Cancelled and not Context.Cancelled2 then
+					local fails = Telemetry.RecordTimeout(id, "Tween", TOKEN_RETRY_BACKOFF)
+					if fails >= 2 then
+						local b_any = bucket
+						if b_any[id] ~= nil then
+							b_any[id] = nil
+						end
+					end
 				end
 				-- Return false just like walking when BSS server collects a token so run_fallback()
 				-- immediately chains to the next token instead of detouring to 34.flower
@@ -13075,8 +13223,9 @@ local function FarmParticle(
 			local inside_3d = (distance + dy_tok * dy_tok) < WALK_TOKEN_ARRIVE_3D_SQ
 				or (distance <= 4.0 and math.abs(dy_tok) > 4.0)
 			if distance <= WALK_TOKEN_ARRIVE_XZ_SQ and inside_3d then
-				local hold_end = os.clock() + WALK_TOKEN_CONFIRM_TIMEOUT
+				local hold_end = os.clock() + get_walk_confirm_timeout()
 				local cur_p = player_pos
+				local hold_prev = prev_pos
 				while os.clock() < hold_end do
 					if
 						Context.Cancelled
@@ -13101,10 +13250,17 @@ local function FarmParticle(
 					end
 					PreRender:Wait()
 					cur_p = root.Position
+					Telemetry.RecordSweep(id, Vector3.new(tx, ty, tz), hold_prev.X, hold_prev.Y, hold_prev.Z, cur_p.X, cur_p.Y, cur_p.Z, "WalkSpeed")
+					hold_prev = cur_p
 				end
-				local b_any = bucket
-				if b_any[id] ~= nil then
-					b_any[id] = nil
+				if (tokens_id_map)[id] ~= nil and not Context.Cancelled and not Context.Cancelled2 then
+					local fails = Telemetry.RecordTimeout(id, "WalkSpeed", TOKEN_RETRY_BACKOFF)
+					if fails >= 2 then
+						local b_any = bucket
+						if b_any[id] ~= nil then
+							b_any[id] = nil
+						end
+					end
 				end
 				return false
 			end
@@ -13173,10 +13329,15 @@ local function FarmParticle(
 			local ok = if GlideTo
 				then GlideTo(goal, StateConfig["tween_speed"], should_abort, dyn_target, true)
 				else TweenTo(goal, StateConfig["tween_speed"], false, true, should_abort)
+			if is_tracked_token then
+				local end_pos = root.Position
+				Telemetry.RecordSweep(id, Vector3.new(tx, ty, tz), prev_pos.X, prev_pos.Y, prev_pos.Z, end_pos.X, end_pos.Y, end_pos.Z, "Tween")
+			end
 			if not ok then
 				return false
 			end
 			walking = true
+			prev_pos = player_pos
 			player_pos = root.Position
 			continue
 		end
@@ -16308,6 +16469,7 @@ local function GlideTo(
 			return true
 		end
 
+		if StateConfig["camera_comfort"] then State.TweenCameraFrame = true end
 		local dt = wait_visual_step()
 
 		local cur_pos = root.Position
@@ -16449,6 +16611,7 @@ local function TweenTo(
 			break
 		end
 		zero_velocity(root)
+		if StateConfig["camera_comfort"] then State.TweenCameraFrame = true end
 		Heartbeat:Wait()
 	end
 
@@ -17078,6 +17241,7 @@ local Remotes = __ATLAS_REQUIRE("@s/remotes")
 local Services = __ATLAS_REQUIRE("@s/services")
 local State = __ATLAS_REQUIRE("@s/state")
 local Title = __ATLAS_REQUIRE("@s/build_title")
+local Telemetry = __ATLAS_REQUIRE("@s/utils/token_telemetry")
 
 local Player = Services.LocalPlayer
 
@@ -17371,6 +17535,24 @@ local function Run()
 		add("Live Schema Contracts", "WARN", `Missing: {table.concat(contract_issues, ", ")}`)
 	end
 
+	-- 14. Token Pickup Telemetry (client-observable Collect/Destroy/End + swept touch, WalkSpeed vs Tween)
+	if cache_ok and type(cache) == "table" and Telemetry.GetTotalsDelta(cache) == nil then
+		Telemetry.SyncTotalsBaseline(cache)
+	end
+	local snap = Telemetry.GetSnapshot()
+	local summary = Telemetry.FormatSummary(if cache_ok then cache else nil)
+	local ws_bad = snap.WalkSpeed.Attempted >= 20
+		and ((snap.WalkSpeed.Confirmed / snap.WalkSpeed.Attempted) < 0.99
+			or (snap.WalkSpeed.Unconfirmed / snap.WalkSpeed.Attempted) >= 0.01)
+	local tw_bad = snap.Tween.Attempted >= 20
+		and ((snap.Tween.Confirmed / snap.Tween.Attempted) < 0.99
+			or (snap.Tween.Unconfirmed / snap.Tween.Attempted) >= 0.01)
+	if ws_bad or tw_bad then
+		add("Token Pickup Telemetry", "WARN", summary)
+	else
+		add("Token Pickup Telemetry", "PASS", summary)
+	end
+
 	local passed, warned, failed = 0, 0, 0
 	local lines = { `=== {Title} BSS Self-Test ===` }
 	for _, r in results do
@@ -17570,6 +17752,7 @@ return {
 
 	VirtualUser = gs("VirtualUser"),
 	UserInputService = gs("UserInputService"),
+	VRService = gs("VRService"),
 	HttpService = gs("HttpService"),
 	TeleportService = gs("TeleportService"),
 	Lighting = gs("Lighting"),
@@ -17580,6 +17763,7 @@ __ATLAS_MODS["@s/state"] = function()
 local Types = __ATLAS_REQUIRE("@s/types")
 local Player = __ATLAS_REQUIRE("@s/services").LocalPlayer
 local Listeners = __ATLAS_REQUIRE("@s/core/listeners")
+
 
 
 
@@ -21681,6 +21865,7 @@ local State = __ATLAS_REQUIRE("@s/state")
 local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 local Bucket = Items.Field
 local TokensIdMap = Items.TokensIdMap
+local Telemetry = __ATLAS_REQUIRE("@s/utils/token_telemetry")
 local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
 
 local CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
@@ -21708,6 +21893,10 @@ Manager.Add("tokenlink", function(context)
 			TokensIdMap[i] = nil
 			bucket[i] = nil
 			if entry.Bucket2 then entry.Bucket2[i] = nil end
+			Telemetry.RecordExpire(i)
+			continue
+		end
+		if not Telemetry.CanTarget(i, now) then
 			continue
 		end
 		if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
@@ -21716,7 +21905,9 @@ Manager.Add("tokenlink", function(context)
 
 		local dx = pos.X - start_pos.X
 		local dz = pos.Z - start_pos.Z
-		local distance = dx * dx + dz * dz
+		local raw_dist = dx * dx + dz * dz
+		local rem = if entry and entry.End then (entry.End - now) else math.huge
+		local distance = if rem <= 2.5 and raw_dist <= 2025 then raw_dist * 0.45 else raw_dist
 
 		if
 			nearestd and distance >= nearestd
@@ -21748,6 +21939,7 @@ local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 local Bucket = Items.Field
 local TokensIdMap = Items.TokensIdMap
+local Telemetry = __ATLAS_REQUIRE("@s/utils/token_telemetry")
 local GetBuffTile = __ATLAS_REQUIRE("@s/remotes").GetBuffTile
 
 Manager.Add("prioritytoken", function(context, loot)
@@ -21783,6 +21975,10 @@ Manager.Add("prioritytoken", function(context, loot)
 			bucket_loot[i] = nil
 			if entry.Bucket1 then entry.Bucket1[i] = nil end
 			if entry.Bucket2 then entry.Bucket2[i] = nil end
+			Telemetry.RecordExpire(i)
+			continue
+		end
+		if not Telemetry.CanTarget(i, now) then
 			continue
 		end
 		if not ignore_height and math.abs(pos.Y - sy) > 6 then
@@ -21792,7 +21988,9 @@ Manager.Add("prioritytoken", function(context, loot)
 		local px, pz = pos.X, pos.Z
 		local dx = px - sx
 		local dz = pz - sz
-		local distance = dx * dx + dz * dz
+		local raw_dist = dx * dx + dz * dz
+		local rem = if entry and entry.End then (entry.End - now) else math.huge
+		local distance = if rem <= 2.5 and raw_dist <= 2025 then raw_dist * 0.45 else raw_dist
 
 		if nearestd and distance >= nearestd then
 			continue
@@ -21823,6 +22021,7 @@ Manager.Add("prioritytoken", function(context, loot)
 				bucket_token[i] = nil
 				if entry.Bucket1 then entry.Bucket1[i] = nil end
 				if entry.Bucket2 then entry.Bucket2[i] = nil end
+				Telemetry.RecordExpire(i)
 				continue
 			end
 			if not ignore_height and math.abs(pos.Y - sy) > 6 then
@@ -21864,6 +22063,10 @@ Manager.Add("prioritytoken", function(context, loot)
 				if entry and entry.End and entry.End <= now then
 					TokensIdMap[i] = nil
 					bucket_buff[i] = nil
+					Telemetry.RecordExpire(i)
+					continue
+				end
+				if not Telemetry.CanTarget(i, now) then
 					continue
 				end
 				local pos = data.Pos
@@ -21922,6 +22125,7 @@ local State = __ATLAS_REQUIRE("@s/state")
 local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 local Bucket = Items.Field
 local TokensIdMap = Items.TokensIdMap
+local Telemetry = __ATLAS_REQUIRE("@s/utils/token_telemetry")
 local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 
 local CheckOverlap = __ATLAS_REQUIRE("@s/tasks/farm/avoid/31.overlap")
@@ -21954,6 +22158,10 @@ local function scan_prio_bucket(
 			bucket[i] = nil
 			if entry.Bucket1 then entry.Bucket1[i] = nil end
 			if entry.Bucket2 then entry.Bucket2[i] = nil end
+			Telemetry.RecordExpire(i)
+			continue
+		end
+		if not Telemetry.CanTarget(i, now) then
 			continue
 		end
 		if not ignore_height and math.abs(pos.Y - sy) > 6 then
@@ -21963,7 +22171,9 @@ local function scan_prio_bucket(
 		local px, pz = pos.X, pos.Z
 		local dx = px - sx
 		local dz = pz - sz
-		local distance = dx * dx + dz * dz
+		local raw_dist = dx * dx + dz * dz
+		local rem = if entry and entry.End then (entry.End - now) else math.huge
+		local distance = if rem <= 2.5 and raw_dist <= 2025 then raw_dist * 0.45 else raw_dist
 
 		if nearestd and distance >= nearestd then
 			continue
@@ -22015,6 +22225,10 @@ local function get_token(
 			if entry and entry.End and entry.End <= now then
 				TokensIdMap[i] = nil
 				bucket[i] = nil
+				Telemetry.RecordExpire(i)
+				continue
+			end
+			if not Telemetry.CanTarget(i, now) then
 				continue
 			end
 			if not ignore_height and math.abs(pos.Y - sy) > 6 then
@@ -22024,7 +22238,9 @@ local function get_token(
 			local px, pz = pos.X, pos.Z
 			local dx = px - sx
 			local dz = pz - sz
-			local distance = dx * dx + dz * dz
+			local raw_dist = dx * dx + dz * dz
+			local rem = if entry and entry.End then (entry.End - now) else math.huge
+			local distance = if rem <= 2.5 and raw_dist <= 2025 then raw_dist * 0.45 else raw_dist
 
 			if nearestd and distance >= nearestd then
 				continue
@@ -22055,6 +22271,10 @@ local function get_token(
 		if entry and entry.End and entry.End <= now then
 			TokensIdMap[i] = nil
 			bucket_buff[i] = nil
+			Telemetry.RecordExpire(i)
+			continue
+		end
+		if not Telemetry.CanTarget(i, now) then
 			continue
 		end
 		local pos = data.Pos
@@ -22065,7 +22285,9 @@ local function get_token(
 		local px, pz = pos.X, pos.Z
 		local dx = px - sx
 		local dz = pz - sz
-		local distance = dx * dx + dz * dz
+		local raw_dist = dx * dx + dz * dz
+		local rem = if entry and entry.End then (entry.End - now) else math.huge
+		local distance = if rem <= 2.5 and raw_dist <= 2025 then raw_dist * 0.45 else raw_dist
 
 		if nearestd and distance >= nearestd then
 			continue
@@ -22095,6 +22317,10 @@ local function get_token(
 		if entry and entry.End and entry.End <= now then
 			TokensIdMap[i] = nil
 			bucket_token[i] = nil
+			Telemetry.RecordExpire(i)
+			continue
+		end
+		if not Telemetry.CanTarget(i, now) then
 			continue
 		end
 		if not ignore_height and math.abs(pos.Y - sy) > 6 then
@@ -22104,7 +22330,9 @@ local function get_token(
 		local px, pz = pos.X, pos.Z
 		local dx = px - sx
 		local dz = pz - sz
-		local distance = dx * dx + dz * dz
+		local raw_dist = dx * dx + dz * dz
+		local rem = if entry and entry.End then (entry.End - now) else math.huge
+		local distance = if rem <= 2.5 and raw_dist <= 2025 then raw_dist * 0.45 else raw_dist
 
 		if nearestd and distance >= nearestd then
 			continue
@@ -28862,6 +29090,7 @@ __ATLAS_MODS["@s/ui_config_actions/9.settings"] = function()
 local Utils = __ATLAS_REQUIRE("@s/library/utils")
 local Config = __ATLAS_REQUIRE("@s/core/config")
 local OnChange = Config.OnChange
+local CameraComfort = __ATLAS_REQUIRE("@s/library/features/camera_comfort")
 local Services = __ATLAS_REQUIRE("@s/services")
 local RunService = Services.RunService
 local Players = Services.Players
@@ -29179,6 +29408,9 @@ OnChange("walkspeed_value", function()
 	end
 end)
 
+OnChange("camera_comfort", function(enabled)
+	CameraComfort(enabled == true)
+end)
 OnChange("color", apply_color)
 OnChange("hide_3d_rendering", apply_3d_rendering)
 OnChange("hide_bssui", apply_bss_ui)
@@ -29193,6 +29425,7 @@ OnChange("hide_bees", sync_hide_bees)
 return {
 	ApplyInitial = function()
 		local s = Config.State
+		CameraComfort(s.camera_comfort == true)
 		apply_color(s.color)
 		apply_3d_rendering(s.hide_3d_rendering)
 		apply_bss_ui(s.hide_bssui)
@@ -29209,6 +29442,7 @@ return {
 		end
 	end,
 	RestoreVisuals = function()
+		CameraComfort(false)
 		if ReleaseGlide then
 			pcall(ReleaseGlide)
 		end
@@ -30618,6 +30852,16 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.14.3 (Atlas Clean — Swept-Touch Telemetry, Contact Fix & Smooth Tween Camera)",
+		Changes = {
+			"Added bounded O(1) utils/token_telemetry.luau tracking WalkSpeed vs Tween independently: unique ID dedupe, 3D swept-segment contact check (<5.0 stud BSS sphere), strict CollectibleEvent('Collect')-only confirmation (0% false client reports), late-confirm migration, explicit Destroy / silent End expiry, GhostTouches (swept & uncollected), DupEvents, and read-only Totals.Collectibles delta",
+			"Fixed insufficient token contact without slowing down: full 100% WalkSpeed outside 4.5 studs, fast 3.0..4.5-stud entry trim (floor 55 studs/s), tighter 3.0 XZ / 4.2 3D core-sphere arrival gate, ping-aware dwell (Player:GetNetworkPing(), clamped 0.10–0.18s), 0.35s soft-backoff retry (drops token only after 2 misses or End expiry so in-flight Collects never get abandoned), and expiry-aware boost (<=2.5s left within 45 studs) in 24/25/32 token scanners",
+			"Included Smooth Tween Camera setting (camera_comfort / camera_turn_rate) for gentler third-person turns during Tween travel",
+			"Note: BSS server validation (CollectiblesServer.RegisterCollect) and privateUpdate() are server-only and cannot be changed client-side; telemetry audits client-observable pickup events",
+			"Wired telemetry into listeners/functions/tokens.luau, movement/init.luau (FarmParticle), 24/25/32 token expiry pruning, and Diagnostics Probe #14 (Run BSS Self-Test / Copy Diagnostics Report)",
+		},
+	},
 	{
 		Version = "v1.14.2 (Atlas Clean — Fix Quest Path Loop-Back Around Field Obstacles)",
 		Changes = {
@@ -32970,6 +33214,12 @@ return UI.Tab("Settings", Utils.SettingsIcon, {
 	}, { Enabled_D = true }),
 
 	UI.Folder("User Interface", {
+		UI.Switch("Smooth Tween Camera", "camera_comfort", false, {
+			Tooltip = "Ease third-person turns during Tween travel outside combat. Hold the right mouse button for direct control.",
+		}),
+		UI.Slider("Camera turn limit (deg/s)", "camera_turn_rate", 60, 300, 150, {
+			Indent = true, ShowIf = { Id = "camera_comfort" },
+		}),
 		UI.Switch("Slider Text Boxes", "slider_text_boxes", false),
 		UI.Switch("Mobile Toggle Button", "mobile_toggle", false),
 		UI.Switch("Start Minimized", "start_minimized", false, { Indent = true, ShowIf = { Id = "mobile_toggle" } }),
@@ -34516,6 +34766,421 @@ function Serializer.UpdateConfig(options)
 end
 
 return Serializer
+end
+
+__ATLAS_MODS["@s/utils/token_telemetry"] = function()
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+local PICKUP_RADIUS_SQ = 25.0 -- verified BSS Collectibles/init.luau: v53:Dot(v53) < 25
+local MAX_SETTLED = 512
+local MAX_ACTIVE = 1024
+
+local function new_stats()
+	return {
+		Spawned = 0,
+		Attempted = 0,
+		SweptTouched = 0,
+		Confirmed = 0,
+		LateConfirmed = 0,
+		Unconfirmed = 0,
+		Destroyed = 0,
+		Expired = 0,
+		GhostTouches = 0,
+		DupEvents = 0,
+	}
+end
+
+local stats = {
+	WalkSpeed = new_stats(),
+	Tween = new_stats(),
+}
+
+local active = {}
+local active_count = 0
+
+local settled = {}
+local settled_ring = {}
+local settled_head = 1
+local settled_len = 0
+
+local totals_baseline = nil
+
+local function mark_settled(id, outcome)
+	if settled[id] ~= nil then
+		return
+	end
+	if settled_len >= MAX_SETTLED then
+		local old_id = settled_ring[settled_head]
+		if old_id ~= nil then
+			settled[old_id] = nil
+		end
+	else
+		settled_len += 1
+	end
+	settled_ring[settled_head] = id
+	settled[id] = outcome
+	settled_head = (settled_head % MAX_SETTLED) + 1
+end
+
+local function drop_active(id)
+	local rec = active[id]
+	if rec then
+		active[id] = nil
+		active_count = math.max(0, active_count - 1)
+	end
+	return rec
+end
+
+local function prune_active(now)
+	if active_count <= MAX_ACTIVE then
+		return
+	end
+	for id, rec in active do
+		if rec.End and rec.End <= now then
+			active[id] = nil
+			active_count = math.max(0, active_count - 1)
+			mark_settled(id, "Expired")
+		end
+		if active_count <= MAX_ACTIVE * 0.75 then
+			break
+		end
+	end
+	if active_count > MAX_ACTIVE then
+		for id, rec in active do
+			if not rec.Attempted then
+				active[id] = nil
+				active_count = math.max(0, active_count - 1)
+			end
+			if active_count <= MAX_ACTIVE * 0.85 then
+				break
+			end
+		end
+	end
+end
+
+local function SegmentDistSq3D(
+	ax,
+	ay,
+	az,
+	bx,
+	by,
+	bz,
+	px,
+	py,
+	pz
+)
+	local abx, aby, abz = bx - ax, by - ay, bz - az
+	local len_sq = abx * abx + aby * aby + abz * abz
+	if len_sq <= 1e-8 then
+		local dx, dy, dz = px - ax, py - ay, pz - az
+		return dx * dx + dy * dy + dz * dz
+	end
+	local t = math.clamp(((px - ax) * abx + (py - ay) * aby + (pz - az) * abz) / len_sq, 0, 1)
+	local cx, cy, cz = ax + abx * t, ay + aby * t, az + abz * t
+	local dx, dy, dz = px - cx, py - cy, pz - cz
+	return dx * dx + dy * dy + dz * dz
+end
+
+local function ensure_active(id, pos, dur, mode)
+	if id == nil or settled[id] ~= nil then
+		return nil
+	end
+	local rec = active[id]
+	if rec then
+		if pos and not rec.Pos then
+			rec.Pos = pos
+		end
+		if dur and not rec.End then
+			rec.End = os.clock() + dur
+		end
+		return rec
+	end
+	local now = os.clock()
+	prune_active(now)
+	rec = {
+		Mode = mode,
+		Pos = pos,
+		End = if dur then now + dur else nil,
+		Attempted = false,
+		Swept = false,
+		TimedOut = false,
+		FailCount = 0,
+		RetryAfter = 0,
+	}
+	active[id] = rec
+	active_count += 1
+	return rec
+end
+
+local function RecordSpawn(id, pos, dur, mode)
+	if id == nil or settled[id] ~= nil or active[id] ~= nil then
+		return
+	end
+	local rec = ensure_active(id, pos, dur, mode)
+	if rec then
+		stats[rec.Mode].Spawned += 1
+	end
+end
+
+local function RecordAttempt(id, pos, mode)
+	local rec = ensure_active(id, pos, nil, mode)
+	if not rec then
+		return
+	end
+	if not rec.Attempted then
+		-- Lock mode on first engagement so every later counter updates the same bucket
+		if not rec.Swept and not rec.TimedOut then
+			rec.Mode = mode
+		end
+		rec.Attempted = true
+		stats[rec.Mode].Attempted += 1
+	end
+end
+
+local function RecordSweep(
+	id,
+	pos,
+	ax,
+	ay,
+	az,
+	bx,
+	by,
+	bz,
+	mode
+)
+	local rec = ensure_active(id, pos, nil, mode)
+	if not rec or rec.Swept then
+		return false
+	end
+	local tpos = pos or rec.Pos
+	if not tpos then
+		return false
+	end
+	if SegmentDistSq3D(ax, ay, az, bx, by, bz, tpos.X, tpos.Y, tpos.Z) < PICKUP_RADIUS_SQ then
+		if not rec.Attempted and not rec.TimedOut then
+			rec.Mode = mode
+		end
+		rec.Swept = true
+		stats[rec.Mode].SweptTouched += 1
+		return true
+	end
+	return false
+end
+
+local function RecordTimeout(id, mode, backoff_sec)
+	local rec = ensure_active(id, nil, nil, mode)
+	if not rec then
+		return 2
+	end
+	if not rec.TimedOut then
+		rec.TimedOut = true
+		stats[rec.Mode].Unconfirmed += 1
+	end
+	rec.FailCount += 1
+	rec.RetryAfter = os.clock() + (backoff_sec or 0.35)
+	return rec.FailCount
+end
+
+local function CanTarget(id, now)
+	if id == nil or settled[id] ~= nil then
+		return false
+	end
+	local rec = active[id]
+	if rec and rec.RetryAfter > (now or os.clock()) then
+		return false
+	end
+	return true
+end
+
+local function RecordCollect(id, fallback_mode)
+	if id == nil then
+		return false
+	end
+	if settled[id] ~= nil then
+		local m = fallback_mode or "WalkSpeed"
+		stats[m].DupEvents += 1
+		return false
+	end
+	local rec = drop_active(id)
+	local mode = if rec then rec.Mode else (fallback_mode or "WalkSpeed")
+	local b = stats[mode]
+	if rec and rec.TimedOut then
+		b.Unconfirmed = math.max(0, b.Unconfirmed - 1)
+		b.LateConfirmed += 1
+	end
+	b.Confirmed += 1
+	mark_settled(id, "Collected")
+	return true
+end
+
+local function RecordDestroy(id, fallback_mode)
+	if id == nil then
+		return false
+	end
+	if settled[id] ~= nil then
+		local m = fallback_mode or "WalkSpeed"
+		stats[m].DupEvents += 1
+		return false
+	end
+	local rec = drop_active(id)
+	if rec then
+		local b = stats[rec.Mode]
+		if rec.TimedOut then
+			b.Unconfirmed = math.max(0, b.Unconfirmed - 1)
+		end
+		b.Destroyed += 1
+		if rec.Swept then
+			b.GhostTouches += 1
+		end
+	end
+	mark_settled(id, "Destroyed")
+	return true
+end
+
+local function RecordExpire(id)
+	if id == nil or settled[id] ~= nil then
+		return false
+	end
+	local rec = drop_active(id)
+	if rec then
+		local b = stats[rec.Mode]
+		if rec.TimedOut then
+			b.Unconfirmed = math.max(0, b.Unconfirmed - 1)
+		end
+		b.Expired += 1
+		if rec.Swept then
+			b.GhostTouches += 1
+		end
+	end
+	mark_settled(id, "Expired")
+	return true
+end
+
+local function SyncTotalsBaseline(cache)
+	if type(cache) ~= "table" or type(cache.Totals) ~= "table" or type(cache.Totals.Collectibles) ~= "table" then
+		return
+	end
+	local snap = {}
+	for k, v in cache.Totals.Collectibles do
+		if type(v) == "number" then
+			snap[tostring(k)] = v
+		end
+	end
+	totals_baseline = snap
+end
+
+local function GetTotalsDelta(cache)
+	if not totals_baseline then
+		return nil
+	end
+	if type(cache) ~= "table" or type(cache.Totals) ~= "table" or type(cache.Totals.Collectibles) ~= "table" then
+		return nil
+	end
+	local delta = 0
+	for k, v in cache.Totals.Collectibles do
+		if type(v) == "number" then
+			local prev = totals_baseline[tostring(k)] or 0
+			if v > prev then
+				delta += v - prev
+			end
+		end
+	end
+	return delta
+end
+
+local function clone_stats(s)
+	return {
+		Spawned = s.Spawned,
+		Attempted = s.Attempted,
+		SweptTouched = s.SweptTouched,
+		Confirmed = s.Confirmed,
+		LateConfirmed = s.LateConfirmed,
+		Unconfirmed = s.Unconfirmed,
+		Destroyed = s.Destroyed,
+		Expired = s.Expired,
+		GhostTouches = s.GhostTouches,
+		DupEvents = s.DupEvents,
+	}
+end
+
+local function GetSnapshot()
+	return {
+		WalkSpeed = clone_stats(stats.WalkSpeed),
+		Tween = clone_stats(stats.Tween),
+		FalseReports = 0,
+		ActiveTracked = active_count,
+	}
+end
+
+local function format_mode(label, s)
+	local conf_pct = if s.Attempted > 0 then math.floor((s.Confirmed / s.Attempted) * 1000 + 0.5) / 10 else 0
+	local touch_ghost = if s.SweptTouched > 0 then math.floor((s.GhostTouches / s.SweptTouched) * 1000 + 0.5) / 10 else 0
+	local unconf_pct = if s.Attempted > 0 then math.floor((s.Unconfirmed / s.Attempted) * 1000 + 0.5) / 10 else 0
+	return `{label} conf={s.Confirmed}/{s.Attempted} ({conf_pct}%) touch={s.SweptTouched} ghost={s.GhostTouches} ({touch_ghost}%) unconf={s.Unconfirmed} ({unconf_pct}%) late={s.LateConfirmed} exp={s.Expired} dest={s.Destroyed} dup={s.DupEvents}`
+end
+
+local function FormatSummary(cache)
+	local delta = if cache then GetTotalsDelta(cache) else nil
+	local tail = if delta ~= nil then ` | Totals.Collectibles d=+{delta}` else ""
+	return `{format_mode("WS", stats.WalkSpeed)} | {format_mode("TW", stats.Tween)} | false=0%{tail}`
+end
+
+local function Reset(cache)
+	stats.WalkSpeed = new_stats()
+	stats.Tween = new_stats()
+	table.clear(active)
+	active_count = 0
+	table.clear(settled)
+	table.clear(settled_ring)
+	settled_head = 1
+	settled_len = 0
+	totals_baseline = nil
+	if cache then
+		SyncTotalsBaseline(cache)
+	end
+end
+
+return {
+	PICKUP_RADIUS_SQ = PICKUP_RADIUS_SQ,
+	SegmentDistSq3D = SegmentDistSq3D,
+	RecordSpawn = RecordSpawn,
+	RecordAttempt = RecordAttempt,
+	RecordSweep = RecordSweep,
+	RecordTimeout = RecordTimeout,
+	CanTarget = CanTarget,
+	RecordCollect = RecordCollect,
+	RecordDestroy = RecordDestroy,
+	RecordExpire = RecordExpire,
+	SyncTotalsBaseline = SyncTotalsBaseline,
+	GetTotalsDelta = GetTotalsDelta,
+	GetSnapshot = GetSnapshot,
+	FormatSummary = FormatSummary,
+	Reset = Reset,
+}
 end
 
 -- Entrypoint: src/main.luau

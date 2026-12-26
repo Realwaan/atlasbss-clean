@@ -310,6 +310,7 @@ const function GlideTo(
 			return true
 		end
 
+		if StateConfig["camera_comfort"] then State.TweenCameraFrame = true end
 		const dt = wait_visual_step()
 
 		const cur_pos = root.Position
@@ -451,6 +452,7 @@ const function TweenTo(
 			break
 		end
 		zero_velocity(root)
+		if StateConfig["camera_comfort"] then State.TweenCameraFrame = true end
 		Heartbeat:Wait()
 	end
 

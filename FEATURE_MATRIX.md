@@ -15,9 +15,9 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Toys | 99 | 99 | 0 | 99 | 0 |
 | RBC | 52 | 52 | 0 | 52 | 0 |
 | Webhook | 22 | 22 | 0 | 22 | 0 |
-| Settings | 37 | 37 | 0 | 37 | 0 |
+| Settings | 39 | 39 | 0 | 39 | 0 |
 | Config | 15 | 15 | 0 | 15 | 0 |
-| **Production** | **556** | **556** | **0** | **555** | **1** |
+| **Production** | **558** | **558** | **0** | **557** | **1** |
 
 **100.0%** of named production controls have matching references. The table excludes 138 modal settings and 2 gear buttons listed separately below.
 
@@ -577,6 +577,8 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | --- | --- | --- | --- | --- |
 | Anonymous Mode | `anonymous` | switch | Input | Found |
 | Auto Rejoin | `auto_rejoin` | switch | Input | Found |
+| Smooth Tween Camera | `camera_comfort` | switch | Input | Found |
+| Camera turn limit (deg/s) | `camera_turn_rate` | slider | Input | Found |
 | Use Red Cannon | `cannon` | switch | Input | Found |
 | Open Changelogs | `changelogs_open` | button | Dispatch | Found |
 | Configure Color | `color` | colorpicker | Input | Found |

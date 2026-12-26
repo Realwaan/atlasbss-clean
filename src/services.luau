@@ -49,6 +49,7 @@ return {
 
 	VirtualUser = gs("VirtualUser") :: VirtualUser,
 	UserInputService = gs("UserInputService") :: UserInputService,
+	VRService = gs("VRService") :: VRService,
 	HttpService = gs("HttpService") :: HttpService,
 	TeleportService = gs("TeleportService") :: TeleportService,
 	Lighting = gs("Lighting") :: Lighting,
