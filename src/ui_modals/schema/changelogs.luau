@@ -1,5 +1,13 @@
 return {
 	{
+		Version = "v1.13.9 (Atlas Clean — Fix Follow Player)",
+		Changes = {
+			"Fixed empty Follow Player dropdown in ui_schema/2.farming.luau: added live Values callback listing sorted server players (excluding LocalPlayer)",
+			"Fixed dead follow task activation in 30.follow.luau, ui_config_actions/2.farming.luau, and tasks/tabs/2.farming.luau: Manager.EnabledTasks.follow was never set anywhere when selecting a player or loading a saved config",
+			"Fixed player lookup & stale state in 30.follow.luau: resolves via Players:FindFirstChild / DisplayName (with workspace fallback), clears stale Field/Following when switching target or setting 'None' or when the target leaves, safely checks follow_fields_bl, and cancels setfield immediately on selection",
+		},
+	},
+	{
 		Version = "v1.13.8 (Atlas Clean — Reactive Tunnel Bear Kite & Safe-Speed King Beetle Dodge)",
 		Changes = {
 			"Fixed Tunnel Bear combat in 18.combat.luau: enters safely at west drop-in (284, 6, -46) instead of walking straight into Tunnel Bear at (507, 5, -45), probes east only until Tunnel Bear spawns, kites live on every frame at a 34-stud standoff (19 studs outside AttackRadius=15) for up to 145s, and performs a wall-hug + jump slip-past bypass when cornered near either end",

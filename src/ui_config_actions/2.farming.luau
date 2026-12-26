@@ -17,6 +17,19 @@ const DupedToggle = require("@s/listeners/functions/duped")
 const MarksToggle = require("@s/listeners/functions/marks")
 const AlertsToggle = require("@s/listeners/events/alerts")
 const PassivesToggle = require("@s/listeners/events/passives")
+const StateFollow = require("@s/tasks/main/30.follow")
+
+const function sync_follow_task(value: Types.ConfigValue?)
+	const active = type(value) == "string" and value ~= "" and value ~= "None"
+	StateFollow.Field = nil
+	StateFollow.Following = nil
+	StateFollow.Followed = nil
+	EnabledTasks.follow = if active then true else nil
+	const t1 = State.Task1
+	if t1 and (t1.Name == "setfield" or t1.Name == "follow") then
+		Context.Cancelled = true
+	end
+end
 
 const function sync_duped_hooks()
 	const active = StateConfig.duped_tokens == true
@@ -82,6 +95,8 @@ do -- Features
 			EnabledTasks.guiding = nil
 		end
 	end)
+
+	OnChange("follow", sync_follow_task)
 
 	OnChange("badges", sync_badges_task)
 	OnChange("badges_claim", sync_badges_task)

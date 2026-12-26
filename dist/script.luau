@@ -33,7 +33,7 @@ end
 if _G.dev == nil then _G.dev = false end
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.13.8"
+return "Atlas Clean v1.13.9"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -27136,6 +27136,7 @@ local State = __ATLAS_REQUIRE("@s/state")
 local Manager = __ATLAS_REQUIRE("@s/core/manager")
 local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 local Field = __ATLAS_REQUIRE("@s/movement/field")
+local Services = __ATLAS_REQUIRE("@s/services")
 
 local StateFollow
 
@@ -27143,17 +27144,76 @@ local StateFollow
 
  = {}
 
+local last_target = nil
+
+local function is_valid_target(target)
+	return type(target) == "string" and target ~= "" and target ~= "None"
+end
+
+local function find_target_root(target_name)
+	local players = Services.Players
+	if players and type(players.FindFirstChild) == "function" then
+		local player = players:FindFirstChild(target_name)
+		if not player and type(players.GetPlayers) == "function" then
+			local lower = string.lower(target_name)
+			for _, p in players:GetPlayers() do
+				if
+					(type(p.Name) == "string" and string.lower(p.Name) == lower)
+					or (type(p.DisplayName) == "string" and string.lower(p.DisplayName) == lower)
+				then
+					player = p
+					break
+				end
+			end
+		end
+		if player then
+			local char = player.Character or (if workspace then workspace:FindFirstChild(player.Name) else nil)
+			local root = if char then char:FindFirstChild("HumanoidRootPart") else nil
+			return true, (if root and root:IsA("BasePart") then root else nil)
+		end
+	end
+
+	local ws_model = if workspace then workspace:FindFirstChild(target_name) else nil
+	if ws_model then
+		local root = ws_model:FindFirstChild("HumanoidRootPart")
+		return true, (if root and root:IsA("BasePart") then root else nil)
+	end
+
+	return false, nil
+end
+
 Manager.Add("follow", function(context)
+	local target = StateConfig.follow
+	if not is_valid_target(target) then
+		StateFollow.Field = nil
+		StateFollow.Following = nil
+		StateFollow.Followed = nil
+		last_target = nil
+		Manager.EnabledTasks.follow = nil
+		return true
+	end
+
+	if target ~= last_target then
+		last_target = target
+		StateFollow.Field = nil
+		StateFollow.Following = nil
+		StateFollow.Followed = nil
+	end
+
 	if (context).FarmClaimed then
 		return true
 	end
-	if not StateFollow.Field or not StateFollow.Following then
-		local player = workspace:FindFirstChild(StateConfig.follow)
-		local root = if player then player:FindFirstChild("HumanoidRootPart") else nil
-		local field = if root and root:IsA("BasePart") then Field.Find(root.Position) else nil
 
-		if field and field ~= StateFollow.Field and not StateConfig.follow_fields_bl[field] then
-			StateFollow.Field = field
+	if not StateFollow.Following then
+		local found, root = find_target_root(target)
+		if not found then
+			StateFollow.Field = nil
+		elseif root then
+			local field = Field.Find(root.Position)
+			local bl = StateConfig.follow_fields_bl
+			if field and field ~= StateFollow.Field and not (type(bl) == "table" and bl[field]) then
+				StateFollow.Field = field
+			end
 		end
 	end
 
@@ -27161,11 +27221,12 @@ Manager.Add("follow", function(context)
 	if field then
 		if not StateConfig.follow_sprinkler_only or State.SprinklersField ~= field then
 			if field ~= State.FieldName then
-				Field.Set(field, true)
+				Field.Set(field, true, true)
 			end
 
-			local console = assert(State.Console)
-			console.Status(true, "Following player in", field)
+			if State.Console then
+				State.Console.Status(true, "Following player in", field)
+			end
 
 			return "farm"
 		elseif StateConfig.follow_sprinkler_only then
@@ -27175,6 +27236,10 @@ Manager.Add("follow", function(context)
 
 	return true
 end)
+
+if is_valid_target(StateConfig.follow) then
+	Manager.EnabledTasks.follow = true
+end
 
 return StateFollow
 end
@@ -27389,6 +27454,10 @@ Config.OnChange("sprouts_plant", Sprouts)
 sync_clouds()
 sync_leaves()
 Sprouts()
+
+if type(StateConfig.follow) == "string" and StateConfig.follow ~= "" and StateConfig.follow ~= "None" then
+	Manager.EnabledTasks.follow = true
+end
 
 return true
 end
@@ -27696,6 +27765,19 @@ local DupedToggle = __ATLAS_REQUIRE("@s/listeners/functions/duped")
 local MarksToggle = __ATLAS_REQUIRE("@s/listeners/functions/marks")
 local AlertsToggle = __ATLAS_REQUIRE("@s/listeners/events/alerts")
 local PassivesToggle = __ATLAS_REQUIRE("@s/listeners/events/passives")
+local StateFollow = __ATLAS_REQUIRE("@s/tasks/main/30.follow")
+
+local function sync_follow_task(value)
+	local active = type(value) == "string" and value ~= "" and value ~= "None"
+	StateFollow.Field = nil
+	StateFollow.Following = nil
+	StateFollow.Followed = nil
+	EnabledTasks.follow = if active then true else nil
+	local t1 = State.Task1
+	if t1 and (t1.Name == "setfield" or t1.Name == "follow") then
+		Context.Cancelled = true
+	end
+end
 
 local function sync_duped_hooks()
 	local active = StateConfig.duped_tokens == true
@@ -27761,6 +27843,8 @@ do -- Features
 			EnabledTasks.guiding = nil
 		end
 	end)
+
+	OnChange("follow", sync_follow_task)
 
 	OnChange("badges", sync_badges_task)
 	OnChange("badges_claim", sync_badges_task)
@@ -30135,6 +30219,14 @@ end
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
 	{
+		Version = "v1.13.9 (Atlas Clean — Fix Follow Player)",
+		Changes = {
+			"Fixed empty Follow Player dropdown in ui_schema/2.farming.luau: added live Values callback listing sorted server players (excluding LocalPlayer)",
+			"Fixed dead follow task activation in 30.follow.luau, ui_config_actions/2.farming.luau, and tasks/tabs/2.farming.luau: Manager.EnabledTasks.follow was never set anywhere when selecting a player or loading a saved config",
+			"Fixed player lookup & stale state in 30.follow.luau: resolves via Players:FindFirstChild / DisplayName (with workspace fallback), clears stale Field/Following when switching target or setting 'None' or when the target leaves, safely checks follow_fields_bl, and cancels setfield immediately on selection",
+		},
+	},
+	{
 		Version = "v1.13.8 (Atlas Clean — Reactive Tunnel Bear Kite & Safe-Speed King Beetle Dodge)",
 		Changes = {
 			"Fixed Tunnel Bear combat in 18.combat.luau: enters safely at west drop-in (284, 6, -46) instead of walking straight into Tunnel Bear at (507, 5, -45), probes east only until Tunnel Bear spawns, kites live on every frame at a 34-stud standoff (19 studs outside AttackRadius=15) for up to 145s, and performs a wall-hug + jump slip-past bypass when cornered near either end",
@@ -31147,6 +31239,22 @@ __ATLAS_MODS["@s/ui_schema/2.farming"] = function()
 local UI = __ATLAS_REQUIRE("@s/ui_schema/builder")
 local Field = __ATLAS_REQUIRE("@s/movement/field")
 local IsBeesmas = __ATLAS_REQUIRE("@s/remotes").IsBeesmas
+local Services = __ATLAS_REQUIRE("@s/services")
+
+local function get_follow_players()
+	local list = {}
+	local players = Services.Players
+	local me = Services.LocalPlayer
+	if players and type(players.GetPlayers) == "function" then
+		for _, p in players:GetPlayers() do
+			if p ~= me and type(p.Name) == "string" and p.Name ~= "" then
+				table.insert(list, p.Name)
+			end
+		end
+		table.sort(list)
+	end
+	return list
+end
 
 return UI.Tab("Farming", "rbxassetid://10723407389", {
 	UI.NavBar("Features", {
@@ -31186,7 +31294,7 @@ return UI.Tab("Farming", "rbxassetid://10723407389", {
 			UI.Label("- Hide other players is enabled"),
 			UI.Label("- Websocket is disabled"),
 
-			UI.Dropdown("Follow Player", "follow", nil, "None", { Start = "None" }),
+			UI.Dropdown("Follow Player", "follow", nil, "None", { Start = "None", Values = get_follow_players }),
 			UI.Dropdown(
 				"Allowed Fields",
 				"follow_fields_bl",

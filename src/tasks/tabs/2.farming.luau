@@ -60,4 +60,8 @@ sync_clouds()
 sync_leaves()
 Sprouts()
 
+if type(StateConfig.follow) == "string" and StateConfig.follow ~= "" and StateConfig.follow ~= "None" then
+	Manager.EnabledTasks.follow = true
+end
+
 return true

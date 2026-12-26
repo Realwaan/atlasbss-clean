@@ -1937,4 +1937,101 @@ check("v1.13.8: Reactive Tunnel Bear kite, King Beetle proximity dodge & 36 stud
 	MODS["@s/movement/walk"] = saved_walk
 end)
 
+check("v1.13.9: Follow Player dropdown populates server players & 30.follow tracks/clears cleanly", function()
+	local saved_svc = MODS["@s/services"]
+	local saved_find = MODS["@s/movement/field"].Find
+	local saved_fname = MockState.FieldName
+	local saved_follow_mod = MODS["@s/tasks/main/30.follow"]
+	local saved_ws_find = workspace.FindFirstChild
+
+	local friend_root = { Position = Vector3.new(-320, 20, 125), IsA = function(_, c) return c == "BasePart" end }
+	local friend_char = { FindFirstChild = function(_, n) if n == "HumanoidRootPart" then return friend_root end return nil end }
+	local friend = { Name = "ZedBee", DisplayName = "Zed", Character = friend_char }
+	local ally = { Name = "AlphaBee", DisplayName = "Alpha", Character = nil }
+	local all_players = { MockPlayer, friend, ally }
+
+	local svc = {}
+	for k, val in pairs(saved_svc) do svc[k] = val end
+	svc.Players = {
+		GetPlayers = function() return all_players end,
+		FindFirstChild = function(_, name)
+			for _, p in ipairs(all_players) do
+				if p.Name == name then return p end
+			end
+			return nil
+		end,
+	}
+	MODS["@s/services"] = svc
+	workspace.FindFirstChild = function(self, n)
+		if n == "ZedBee" or n == "AlphaBee" or n == "GoneBee" then return nil end
+		return saved_ws_find(self, n)
+	end
+	MODS["@s/movement/field"].Find = function(pos)
+		if pos and pos.X == -320 then return "Pine Tree Forest" end
+		if pos and pos.X == -30 then return "Dandelion Field" end
+		return nil
+	end
+
+	-- 1. UI schema Follow Player dropdown returns sorted other players (excludes LocalPlayer)
+	local farming_schema = load_mod("ui_schema/2.farming", "@s/ui_schema/2.farming")
+	local follow_dd = nil
+	local function scan(nodes)
+		if type(nodes) ~= "table" then return end
+		for _, node in ipairs(nodes) do
+			if type(node) == "table" then
+				if node.ID == "follow" then follow_dd = node end
+				scan(node.Children)
+			end
+		end
+	end
+	scan(farming_schema.Children)
+	assert(follow_dd and follow_dd.Options and type(follow_dd.Options.Values) == "function", "Follow Player dropdown must provide live Options.Values()")
+	local plist = follow_dd.Options.Values()
+	assert(#plist == 2 and plist[1] == "AlphaBee" and plist[2] == "ZedBee",
+		"Follow Player dropdown must list sorted players excluding LocalPlayer")
+
+	-- 2. 30.follow activates on saved target, resolves via Players/DisplayName, respects blacklist & FarmClaimed, clears on None/leave
+	Config.Set("follow", "Zed", true) -- DisplayName match
+	Config.Set("follow_fields_bl", {}, true)
+	local mgr = MODS["@s/core/manager"]
+	local state_follow = load_mod("tasks/main/30.follow", "@s/tasks/main/30.follow")
+	assert(mgr.EnabledTasks.follow == true, "30.follow must enable Manager.EnabledTasks.follow when saved target is set")
+	MockState.FieldName = "Dandelion Field"
+	MockState.Context.FarmClaimed = nil
+	local r1 = registered_tasks.follow(MockState.Context)
+	assert(r1 == "farm" and state_follow.Field == "Pine Tree Forest" and MockState.FieldName == "Pine Tree Forest",
+		"30.follow must switch to followed player's field and return 'farm'")
+
+	-- Respects blacklist when player moves into blocked field
+	Config.Set("follow_fields_bl", { ["Dandelion Field"] = true }, true)
+	friend_root.Position = Vector3.new(-30, 4, 220)
+	local r_bl = registered_tasks.follow(MockState.Context)
+	assert(r_bl == "farm" and state_follow.Field == "Pine Tree Forest",
+		"30.follow must ignore blacklisted fields")
+
+	-- Respects Context.FarmClaimed
+	MockState.Context.FarmClaimed = true
+	assert(registered_tasks.follow(MockState.Context) == true)
+	MockState.Context.FarmClaimed = nil
+
+	-- Clears stale field if player left server
+	Config.Set("follow", "GoneBee", true)
+	local r_gone = registered_tasks.follow(MockState.Context)
+	assert(r_gone == true and state_follow.Field == nil,
+		"30.follow must clear stale Field when target left server")
+
+	-- Disables cleanly on "None"
+	Config.Set("follow", "None", true)
+	local r_none = registered_tasks.follow(MockState.Context)
+	assert(r_none == true and mgr.EnabledTasks.follow == nil and state_follow.Field == nil,
+		"30.follow must disable cleanly when follow='None'")
+
+	Config.Set("follow_fields_bl", {}, true)
+	MockState.FieldName = saved_fname
+	MODS["@s/movement/field"].Find = saved_find
+	MODS["@s/services"] = saved_svc
+	MODS["@s/tasks/main/30.follow"] = saved_follow_mod
+	workspace.FindFirstChild = saved_ws_find
+end)
+
 print("PASS_UNITS: original suite and regression checks passed")
