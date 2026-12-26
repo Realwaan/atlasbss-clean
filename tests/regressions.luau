@@ -1309,4 +1309,195 @@ check("v1.13.4: Accurate tween token collection (tight in-field radius, HoldAt s
 	MODS["@s/movement/pathfinding"] = saved_pf
 end)
 
+check("v1.13.5: Accurate Petal & Bloom collection (Pos schema, InitPlants, PetalCollected, landing schedule, 16-stud Bloom anchor)", function()
+	local saved_svc = MODS["@s/services"]
+	local saved_mov = MODS["@s/movement"]
+	local saved_tween = MODS["@s/movement/tween"]
+	local saved_blooms_fn = MODS["@s/listeners/functions/blooms"]
+	local saved_getconn = getconnections
+	local saved_hookfn = hookfunction
+	local saved_newccl = newcclosure
+	local saved_ishooked = isfunctionhooked
+	local saved_restore = restorefunction
+	local saved_root = MockState.Root
+	local saved_hum = MockState.Humanoid
+	local saved_fpos = MockState.FieldPosition
+	local saved_fname = MockState.FieldName
+	local saved_v3 = Vector3
+	local saved_ws_find = workspace.FindFirstChild
+	local saved_ws_st = workspace.ServerTime
+
+	local function v3(x, y, z)
+		return setmetatable({ X = x, Y = y, Z = z }, {
+			__add = function(a, b) return v3(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end,
+			__sub = function(a, b)
+				local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
+				return setmetatable({ X = dx, Y = dy, Z = dz, Magnitude = math.sqrt(dx * dx + dy * dy + dz * dz) }, getmetatable(a))
+			end,
+		})
+	end
+	Vector3 = { new = v3, zero = v3(0, 0, 0) }
+	workspace.ServerTime = { Value = os.clock() }
+
+	local items = MODS["@s/listeners/state"].Items
+	items.Bloom = {}
+	items.PetalsIdMap = {}
+	items.Field = items.Field or {}
+	items.Field["Rose Field"] = {
+		Token = {}, PriorityToken = {}, PriorityTokenLoot = {},
+		TreatToken = {}, TokenLink = {}, BuffToken = {}, Petal = {},
+	}
+	MODS["@s/listeners/state"].List = MODS["@s/listeners/state"].List or {}
+	MODS["@s/movement/field"].FieldNames["Rose Field"] = true
+	local old_find_fld = MODS["@s/movement/field"].Find
+	MODS["@s/movement/field"].Find = function() return "Rose Field" end
+
+	-- 1. Blooms hook parses real BSS `data.Pos` (not `data.Position`), `PoppablePlant_InitPlants`, & `PoppablePlant_Remove`
+	local spawn_orig, upd_orig, rem_orig, init_orig = function() end, function() end, function() end, function() end
+	local hooked_map = {}
+	local petal_collected_sig = signal()
+	local localfx_orig = function() end
+	MOCK_REMOTES.Events = MOCK_REMOTES.Events or {}
+	MOCK_REMOTES.Events.PoppablePlant_Spawn = { OnClientEvent = { _fn = spawn_orig } }
+	MOCK_REMOTES.Events.PoppablePlant_Update = { OnClientEvent = { _fn = upd_orig } }
+	MOCK_REMOTES.Events.PoppablePlant_Remove = { OnClientEvent = { _fn = rem_orig } }
+	MOCK_REMOTES.Events.PoppablePlant_InitPlants = { OnClientEvent = { _fn = init_orig } }
+	MOCK_REMOTES.Events.LocalFX = { OnClientEvent = { _fn = localfx_orig } }
+	MOCK_REMOTES.Events.PetalCollected = { OnClientEvent = petal_collected_sig }
+
+	getconnections = function(ev)
+		return { { Function = ev._fn } }
+	end
+	newcclosure = function(f) return f end
+	isfunctionhooked = function(f) return hooked_map[f] ~= nil end
+	hookfunction = function(orig, repl)
+		hooked_map[orig] = repl
+		return orig
+	end
+	restorefunction = function(orig)
+		hooked_map[orig] = nil
+	end
+
+	Config.Set("blooms", true, true)
+	Config.Set("petals", true, true)
+	local blooms_toggle = load_mod("listeners/functions/blooms", "@s/listeners/functions/blooms")
+	blooms_toggle(true)
+	assert(hooked_map[spawn_orig] ~= nil and hooked_map[init_orig] ~= nil, "Blooms spawn & InitPlants hooks must install")
+	hooked_map[spawn_orig]({ ID = 501, Pos = v3(-320, 20, 120) })
+	assert(items.Bloom[501] and items.Bloom[501].Position.X == -320, "PoppablePlant_Spawn must read BSS `data.Pos`")
+	hooked_map[init_orig]({ { ID = 502, Pos = v3(-330, 20, 130) } })
+	assert(items.Bloom[502] and items.Bloom[502].Position.X == -330, "PoppablePlant_InitPlants must register existing blooms")
+	hooked_map[rem_orig](502)
+	assert(items.Bloom[502] == nil, "PoppablePlant_Remove must remove bloom 502")
+
+	-- 2. PluckedPetal stores structured PetalEntry + PetalsIdMap, and Events.PetalCollected(id) purges immediately
+	load_mod("listeners/functions/particles", "@s/listeners/functions/particles")
+	assert(hooked_map[localfx_orig] ~= nil, "LocalFX hook must install")
+	hooked_map[localfx_orig]("PluckedPetal", {
+		ID = 801,
+		ZoneName = "Rose Field",
+		GoalPos = v3(-310, 20, 125),
+		Duration = 3.0,
+	})
+	assert(items.Field["Rose Field"].Petal[801] ~= nil and items.PetalsIdMap[801] ~= nil,
+		"PluckedPetal must track structured entry by ID in Petal bucket & PetalsIdMap")
+	petal_collected_sig:Fire(801)
+	assert(items.Field["Rose Field"].Petal[801] == nil and items.PetalsIdMap[801] == nil,
+		"Events.PetalCollected(801) must immediately remove caught petal")
+
+	-- 3. 21.petals schedules soonest-landing petal, skips high petals still >1.5s in sky, holds until PetalCollected, and returns false
+	local moved_to = nil
+	local held_calls = 0
+	local hb_sig = signal()
+	hb_sig.Wait = function() return 0.016 end
+	local svc = {}
+	for k, val in pairs(saved_svc) do svc[k] = val end
+	svc.RunService = { Heartbeat = hb_sig, PreRender = hb_sig }
+	MODS["@s/services"] = svc
+	MODS["@s/movement"] = {
+		FarmParticle = function(pos)
+			moved_to = pos
+			MockState.Root.Position = pos
+			return true
+		end,
+	}
+	MODS["@s/movement/tween"] = {
+		TweenTo = function(pos)
+			moved_to = pos
+			MockState.Root.Position = pos
+			return true
+		end,
+		HoldAt = function(_, _, is_done)
+			held_calls += 1
+			-- Simulate BSS firing PetalCollected while standing on GoalPos
+			petal_collected_sig:Fire(802)
+			return is_done()
+		end,
+	}
+	load_mod("tasks/farm/check_range", "@s/tasks/farm/check_range")
+	load_mod("tasks/farm/get_field", "@s/tasks/farm/get_field")
+	load_mod("utils/hit", "@s/utils/hit")
+	load_mod("tasks/farm/particles/21.petals", "@s/tasks/farm/particles/21.petals")
+	load_mod("tasks/farm/particles/27.blooms", "@s/tasks/farm/particles/27.blooms")
+
+	MockState.FieldName = "Rose Field"
+	MockState.FieldPosition = v3(-325, 20, 125)
+	MockState.Root = make_part(v3(-325, 23, 125))
+	MockState.Humanoid = { Health = 100, WalkSpeed = 40, Move = function() end }
+	MockState.Context.Cancelled = nil
+	MockState.Context.Cancelled2 = nil
+	Config.Set("tween_enabled", true, true)
+	Config.Set("tween_farm", true, true)
+	Config.Set("tween_speed", 100, true)
+
+	-- High petal (3.5s left, 5 studs away) -> skip for now so Atlas keeps farming instead of staring at sky
+	local now = os.clock()
+	items.Field["Rose Field"].Petal[803] = { Pos = v3(-320, 20, 125), Start = now, End = now + 3.5, Duration = 3.5, ID = 803 }
+	items.PetalsIdMap[803] = { Bucket = items.Field["Rose Field"].Petal, Key = 803 }
+	assert(registered_tasks.petals(MockState.Context) == true and moved_to == nil,
+		"21.petals must NOT freeze under high petal (>1.5s left) while still 25 studs in air")
+
+	-- Landing petal (0.8s left, 18 studs away) -> MUST intercept even though #803 is closer, hold for PetalCollected, return false
+	items.Field["Rose Field"].Petal[802] = { Pos = v3(-307, 20, 125), Start = now - 2.2, End = now + 0.8, Duration = 3.0, ID = 802 }
+	items.PetalsIdMap[802] = { Bucket = items.Field["Rose Field"].Petal, Key = 802 }
+	local pres = registered_tasks.petals(MockState.Context)
+	assert(pres == false, "21.petals must return false after catching petal so run_fallback() chains petals")
+	assert(moved_to and math.abs(moved_to.X - (-307)) < 0.01, "21.petals must prioritize soonest-landing petal #802")
+	assert(held_calls == 1 and items.Field["Rose Field"].Petal[802] == nil, "21.petals must hold until PetalCollected clears #802")
+	assert(items.Field["Rose Field"].Petal[803] ~= nil, "High petal #803 must remain intact until its landing window")
+
+	-- 4. 27.blooms anchors Origin & tight 16-stud Range and approaches when > 16 studs away
+	MockState.Root.Position = v3(-290, 23, 125) -- 30 studs from bloom #501 (-320, 20, 120)
+	moved_to = nil
+	local bctx = { Cancelled = nil, Cancelled2 = nil }
+	assert(registered_tasks.blooms(bctx) == true)
+	assert(bctx.Origin and bctx.Origin.X == -320 and bctx.Range == 16,
+		"27.blooms must anchor Origin to Bloom Pos with tight Range=16")
+	assert(moved_to and moved_to.X == -320, "27.blooms must move closer when >16 studs from Bloom")
+
+	-- Cleanup
+	blooms_toggle(false)
+	Config.Set("blooms", false, true)
+	Config.Set("petals", false, true)
+	Config.Set("tween_farm", false, true)
+	Config.Set("tween_enabled", false, true)
+	MODS["@s/movement/field"].Find = old_find_fld
+	MODS["@s/services"] = saved_svc
+	MODS["@s/movement"] = saved_mov
+	MODS["@s/movement/tween"] = saved_tween
+	MODS["@s/listeners/functions/blooms"] = saved_blooms_fn
+	getconnections = saved_getconn
+	hookfunction = saved_hookfn
+	newcclosure = saved_newccl
+	isfunctionhooked = saved_ishooked
+	restorefunction = saved_restore
+	MockState.Root = saved_root
+	MockState.Humanoid = saved_hum
+	MockState.FieldPosition = saved_fpos
+	MockState.FieldName = saved_fname
+	Vector3 = saved_v3
+	workspace.FindFirstChild = saved_ws_find
+	workspace.ServerTime = saved_ws_st
+end)
+
 print("PASS_UNITS: original suite and regression checks passed")

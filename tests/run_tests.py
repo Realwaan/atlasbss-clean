@@ -199,7 +199,8 @@ def run_luau_tests(args, root: str, luau_bin: str) -> int:
                 "tasks/main/12.rbc", "tasks/main/13.sprouts", "tasks/main/14.puffshrooms", "tasks/main/17.vicious", "tasks/main/19.windy", "tasks/main/21.ant",
                 "tasks/main/24.star_amulet", "tasks/main/26.hive", "tasks/main/27.badges", "tasks/main/28.progression", "tasks/main/39.setfield",
                 "core/listeners", "ui_config_actions/9.settings", "movement/init", "movement/field", "movement/tween", "movement/walk", "movement/pathfinding/paths/cannon_costs", "tasks/tabs/2.farming",
-                "listeners/events/clouds", "listeners/events/flowers", "listeners/events/sprouts", "listeners/functions/tokens"):
+                "tasks/farm/check_range", "tasks/farm/get_field", "tasks/farm/particles/21.petals", "tasks/farm/particles/27.blooms", "utils/hit",
+                "listeners/events/clouds", "listeners/events/flowers", "listeners/events/sprouts", "listeners/functions/tokens", "listeners/functions/blooms", "listeners/functions/particles"):
         pre_files[key] = (Path(src_dir) / (key + ".luau")).read_text(encoding="utf-8")
 
     return execute_harness(args, root, luau_bin, pre_files)
@@ -486,6 +487,7 @@ local MODS = {
     },
     ["@s/listeners/functions/duped"] = function() end,
     ["@s/listeners/functions/marks"] = function() end,
+    ["@s/listeners/functions/blooms"] = function() end,
     ["@s/listeners/functions/rbc_mobs"] = function() end,
     ["@s/movement/field"] = {
         AllFields = { "Sunflower Field", "Dandelion Field", "Pine Tree Forest", "Rose Field", "Spider Field", "Clover Field", "Stump Field" },

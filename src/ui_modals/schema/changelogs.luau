@@ -1,5 +1,14 @@
 return {
 	{
+		Version = "v1.13.5 (Atlas Clean — Accurate Petal & Bloom Collection)",
+		Changes = {
+			"Fixed critical Blooms schema bug in listeners/functions/blooms.luau: BSS PoppablePlant_Spawn sends `data.Pos` (not `data.Position`), plus hooked `PoppablePlant_InitPlants` and seeded existing `workspace.Happenings.PoppablePlants` models",
+			"Fixed Blooms hook activation in ui_config_actions/{2.farming,9.settings}.luau: turning on Farm Blooms, Farm Near Blooms, Face Blooms, or Hide Blooms (and saved-config startup) now properly activates the PoppablePlant hooks",
+			"Rebuilt falling Petal collection (listeners/functions/particles.luau + 21.petals.luau): tracks exact `{ Pos, Start, End, Duration, ID }`, listens to BSS `Events.PetalCollected` for instant collection confirmation, schedules by soonest catchable landing time instead of deleting petals 25 studs in the air, holds dead-center on `GoalPos` until caught/landed, and chains petal-to-petal cleanly",
+			"Improved 27.blooms.luau: live `PoppablePlants` fallback, dead-model cleanup, tightened anchor range (`16` studs) and auto-approach when outside range so pollen collection reliably pops Blooms",
+		},
+	},
+	{
 		Version = "v1.13.4 (Atlas Clean — Accurate Tween Token Collection)",
 		Changes = {
 			"Fixed TweenTo (movement/tween.luau): tight in-field skip (0.75 vs 4 studs) & arrival (2.5 vs 12 studs) radii, upright yaw-preserving CFrame (no rotation snapping), Stepped noclip/zero-velocity enforcement against Humanoid collision reset, exact post-tween CFrame pin, early should_abort cancellation, and HoldAt dwell helper",

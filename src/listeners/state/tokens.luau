@@ -23,6 +23,18 @@ export type Token = {
 }
 export type TokenBucket = { [number]: Vector3? } | { [number]: BuffToken? }
 
+export type PetalEntry = {
+	read Pos: Vector3,
+	read Start: number,
+	read End: number,
+	read Duration: number,
+	read ID: number?,
+}
+export type PetalRef = {
+	read Bucket: { [any]: (PetalEntry | number)? },
+	read Key: any,
+}
+
 export type FieldBucket = {
 	read Token: { [number]: Vector3? },
 	read PriorityToken: { [number]: Vector3? },
@@ -31,11 +43,12 @@ export type FieldBucket = {
 	read TokenLink: { [number]: Vector3? },
 
 	read BuffToken: { [number]: BuffToken? },
-	read Petal: { [Vector3]: number? },
+	read Petal: { [any]: (PetalEntry | number)? },
 }
 
 export type TokensState = {
 	TokensIdMap: { [number]: Token? },
+	PetalsIdMap: { [number]: PetalRef? },
 	Field: { [string]: FieldBucket? },
 	Rare: { [number]: Vector3? },
 }
@@ -61,5 +74,6 @@ return function(items: Types.ItemsState)
 
 	items.Field = fields
 	items.TokensIdMap = {}
+	items.PetalsIdMap = {}
 	items.Rare = {}
 end

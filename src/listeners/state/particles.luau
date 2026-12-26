@@ -13,9 +13,12 @@ export type ShowerData = {
 }
 
 export type PetalEventData = {
-	read ZoneName: string,
+	read ID: number?,
+	read ZoneName: string?,
+	read StartPos: Vector3?,
 	read GoalPos: Vector3,
-	read Duration: number,
+	read Duration: number?,
+	read Color: string?,
 }
 
 export type BubbleEventData = {

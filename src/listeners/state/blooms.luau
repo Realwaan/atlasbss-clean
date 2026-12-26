@@ -2,7 +2,8 @@ const Types = require("@s/types")
 
 export type BloomSpawnData = {
 	read ID: number,
-	read Position: Vector3,
+	read Pos: Vector3?,
+	read Position: Vector3?,
 }
 
 export type Bloom = {
@@ -11,7 +12,7 @@ export type Bloom = {
 }
 
 export type BloomsState = {
-	Bloom: { [number]: Bloom? },
+	Bloom: { [number | Instance]: Bloom? },
 }
 
 return function(items: Types.ItemsState)

@@ -204,7 +204,7 @@ local event_names = {
 	"RoboBearRoundStart", "RoboBearRoundEnd", "RoboBearBeeSelect", "RoboBearUpgradeSelect",
 	"RoboBearQuestSelect", "RoboBearChallengeEnd", "PlayerAbilityEvent", "CollectibleEvent",
 	"ServerOfferReward", "YesNoPromptPopUp", "LocalFX", "PoppablePlant_Spawn", "PoppablePlant_Remove",
-	"PoppablePlant_Update", "ReceiveAlert", "ServerMonsterEvent",
+	"PoppablePlant_Update", "PoppablePlant_InitPlants", "PetalCollected", "ReceiveAlert", "ServerMonsterEvent",
 }
 local ev_children = {}
 for _, en in ipairs(event_names) do

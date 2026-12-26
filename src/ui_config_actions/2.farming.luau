@@ -49,6 +49,25 @@ const function sync_puffs_task()
 	Manager.Cancel("puffshrooms", active, State.Task1, "Cancelled", true)
 end
 
+const function sync_blooms_hooks()
+	const active = StateConfig.blooms == true
+		or StateConfig.quest_near_blooms == true
+		or StateConfig.face_blooms == true
+		or StateConfig.hide_blooms == true
+	pcall(BloomsToggle, active)
+	if StateConfig.blooms == true or StateConfig.quest_near_blooms == true then
+		EnabledTasks.blooms = true
+	else
+		EnabledTasks.blooms = nil
+	end
+end
+
+const function sync_petals_task()
+	if not (StateConfig.petals or StateConfig.blooms or StateConfig.quest_petals) then
+		EnabledTasks.petals = nil
+	end
+end
+
 do -- Features
 	OnChange("field", function(value: Types.ConfigValue?)
 		const t1 = State.Task1
@@ -74,6 +93,14 @@ do -- Features
 	OnChange("precise_mark_stand", sync_marks_hooks)
 	OnChange("xflame", sync_passives_hooks)
 	OnChange("scorching", sync_passives_hooks)
+	OnChange("blooms", function()
+		sync_blooms_hooks()
+		sync_petals_task()
+	end)
+	OnChange("quest_near_blooms", sync_blooms_hooks)
+	OnChange("hide_blooms", sync_blooms_hooks)
+	OnChange("petals", sync_petals_task)
+	OnChange("quest_petals", sync_petals_task)
 
 	do -- Face
 		const balloons = function(value: Types.ConfigValue?)
@@ -90,7 +117,7 @@ do -- Features
 		end
 
 		OnChange("face_blooms", function(value: Types.ConfigValue?)
-			BloomsToggle(value)
+			sync_blooms_hooks()
 			FaceToggle(value)
 		end)
 	end

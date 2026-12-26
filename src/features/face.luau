@@ -82,8 +82,17 @@ const function face()
 			end
 
 			if StateConfig.face_blooms then
-				for i, data in Blooms do
-					const pos = data.Position
+				for i, data in pairs(Blooms) do
+					if typeof(i) == "Instance" and (i :: Instance).Parent == nil then
+						Blooms[i] = nil
+						continue
+					end
+
+					const pos = if data then data.Position else nil
+					if not pos then
+						Blooms[i] = nil
+						continue
+					end
 
 					if GetField(pos, data, Blooms, i) ~= field then
 						continue

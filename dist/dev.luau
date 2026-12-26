@@ -33,7 +33,7 @@ end
 _G.dev = true
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.13.4"
+return "Atlas Clean v1.13.5"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -1655,8 +1655,17 @@ local function face()
 			end
 
 			if StateConfig.face_blooms then
-				for i, data in Blooms do
-					local pos = data.Position
+				for i, data in pairs(Blooms) do
+					if typeof(i) == "Instance" and (i).Parent == nil then
+						Blooms[i] = nil
+						continue
+					end
+
+					local pos = if data then data.Position else nil
+					if not pos then
+						Blooms[i] = nil
+						continue
+					end
 
 					if GetField(pos, data, Blooms, i) ~= field then
 						continue
@@ -10345,20 +10354,42 @@ local Hooks = StateHooks.List
 local Blooms = StateHooks.Items.Bloom
 
 local Events = __ATLAS_REQUIRE("@s/remotes").Events
-local func_spawn = getconnections(Events.PoppablePlant_Spawn.OnClientEvent)[1].Function
-local func_update = getconnections(Events.PoppablePlant_Update.OnClientEvent)[1].Function
-local func_remove = getconnections(Events.PoppablePlant_Remove.OnClientEvent)[1].Function
+
+local function first_conn_fn(ev)
+	if not ev or not ev.OnClientEvent or type(getconnections) ~= "function" then
+		return nil
+	end
+	local ok, conns = pcall(getconnections, ev.OnClientEvent)
+	if ok and type(conns) == "table" and conns[1] then
+		return conns[1].Function
+	end
+	return nil
+end
+
+local func_spawn = first_conn_fn((Events).PoppablePlant_Spawn)
+local func_update = first_conn_fn((Events).PoppablePlant_Update)
+local func_remove = first_conn_fn((Events).PoppablePlant_Remove)
+local func_init = first_conn_fn((Events).PoppablePlant_InitPlants)
 
 local orig_spawn
 local orig_update
 local orig_remove
+local orig_init
 
-local function on_spawn(data, ...)
+local function register_bloom(data)
+	if type(data) ~= "table" or data.ID == nil then
+		return
+	end
+	-- Real BSS PoppablePlant_Spawn sends `Pos`; support `Position` fallback for mocks/legacy
+	local pos = data.Pos or data.Position
+	if not pos then
+		return
+	end
+
 	local farm = StateConfig.blooms or StateConfig.quest_near_blooms
-
 	if farm or StateConfig.face_blooms then
 		Blooms[data.ID] = {
-			Position = data.Position,
+			Position = pos,
 		}
 
 		if farm then
@@ -10366,36 +10397,106 @@ local function on_spawn(data, ...)
 			Manager.CancelTask2("blooms")
 		end
 	end
+end
 
-	if not StateConfig.hide_blooms then
+local function get_model_pos(model)
+	if model:IsA("Model") then
+		local primary = model.PrimaryPart or model:FindFirstChild("CorePart")
+		if primary and primary:IsA("BasePart") then
+			return primary.Position
+		end
+		local ok, cf = pcall(model.GetPivot, model)
+		if ok and cf then
+			return cf.Position
+		end
+	elseif model:IsA("BasePart") then
+		return model.Position
+	end
+	return nil
+end
+
+local function seed_existing_blooms()
+	local farm = StateConfig.blooms or StateConfig.quest_near_blooms
+	if not farm and not StateConfig.face_blooms then
+		return
+	end
+	local happenings = if workspace then workspace:FindFirstChild("Happenings") else nil
+	local folder = if happenings then happenings:FindFirstChild("PoppablePlants") else nil
+	if not folder then
+		return
+	end
+	local seeded = false
+	for _, child in folder:GetChildren() do
+		local pos = get_model_pos(child)
+		if pos then
+			Blooms[child] = { Position = pos }
+			seeded = true
+		end
+	end
+	if seeded and farm then
+		Manager.EnabledTasks.blooms = true
+	end
+end
+
+local function on_spawn(data, ...)
+	register_bloom(data)
+
+	if not StateConfig.hide_blooms and orig_spawn then
 		return orig_spawn(data, ...)
 	end
 end
 
+local function on_init(list, ...)
+	if type(list) == "table" then
+		for _, entry in pairs(list) do
+			register_bloom(entry)
+		end
+	end
+
+	if not StateConfig.hide_blooms and orig_init then
+		return orig_init(list, ...)
+	end
+end
+
 local function on_update(...)
-	if not StateConfig.hide_blooms then
+	if not StateConfig.hide_blooms and orig_update then
 		return orig_update(...)
 	end
 end
 
 local function on_remove(id, ...)
 	Blooms[id] = nil
-	return orig_remove(id, ...)
+	if orig_remove then
+		return orig_remove(id, ...)
+	end
+end
+
+local function is_blooms_needed(enabled)
+	return enabled == true
+		or StateConfig.blooms == true
+		or StateConfig.quest_near_blooms == true
+		or StateConfig.face_blooms == true
+		or StateConfig.hide_blooms == true
 end
 
 return function(enabled)
+	local needed = is_blooms_needed(enabled)
+
 	if func_spawn and func_update and func_remove then
 		local hooked = isfunctionhooked(func_spawn)
 
-		if not enabled and not StateConfig.face_blooms then
+		if not needed then
 			if hooked then
-				for _, func in { func_spawn, func_update, func_remove } do
-					restorefunction(func)
-					Hooks[func] = nil
+				for _, func in { func_spawn, func_update, func_remove, func_init } do
+					if func and isfunctionhooked(func) then
+						restorefunction(func)
+						Hooks[func] = nil
+					end
 				end
 			end
 
 			table.clear(Blooms)
+			Manager.EnabledTasks.blooms = nil
 		elseif not hooked then
 			orig_spawn = hookfunction(func_spawn, newcclosure(on_spawn))
 			Hooks[func_spawn] = true
@@ -10405,7 +10506,19 @@ return function(enabled)
 
 			orig_remove = hookfunction(func_remove, newcclosure(on_remove))
 			Hooks[func_remove] = true
+
+			if func_init then
+				orig_init = hookfunction(func_init, newcclosure(on_init))
+				Hooks[func_init] = true
+			end
 		end
+	elseif not needed then
+		table.clear(Blooms)
+		Manager.EnabledTasks.blooms = nil
+	end
+
+	if needed then
+		seed_existing_blooms()
 	end
 end
 end
@@ -10760,6 +10873,7 @@ end
 __ATLAS_MODS["@s/listeners/functions/particles"] = function()
 local Types = __ATLAS_REQUIRE("@s/types")
 local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local Listeners = __ATLAS_REQUIRE("@s/core/listeners")
 local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 local Player = __ATLAS_REQUIRE("@s/services").LocalPlayer
 
@@ -10791,12 +10905,30 @@ local Precise = Items.Precise
 local PreciseGroup = Items.PreciseGroup
 
 local Fields = Items.Field
+local PetalsIdMap = Items.PetalsIdMap
 local server_time = workspace.ServerTime
 local clock = os.clock
 
 local Events = __ATLAS_REQUIRE("@s/remotes").Events
 local func = getconnections(Events.LocalFX.OnClientEvent)[1].Function
 local original
+
+local petal_collected_ev = (Events).PetalCollected
+if petal_collected_ev and petal_collected_ev.OnClientEvent then
+	Listeners.Add(
+		"petal_collected",
+		petal_collected_ev.OnClientEvent:Connect(function(petal_id)
+			if petal_id == nil or not PetalsIdMap then
+				return
+			end
+			local ref = PetalsIdMap[petal_id]
+			if ref then
+				PetalsIdMap[petal_id] = nil
+				ref.Bucket[ref.Key] = nil
+			end
+		end)
+	)
+end
 
 local FAST_IGNORED = {
 	AquaWave = true,
@@ -10868,12 +11000,31 @@ local function on_event(name, t)
 	elseif name == "PluckedPetal" then
 		local data = t
 
-		if (StateConfig.petals or StateConfig.blooms or StateConfig.quest_petals) and FieldNames[data.ZoneName] then
-			local bucket = Fields[data.ZoneName]
-			bucket.Petal[data.GoalPos] = clock() + data.Duration
+		if (StateConfig.petals or StateConfig.blooms or StateConfig.quest_petals) and data and data.GoalPos then
+			local zone = if data.ZoneName and Fields[data.ZoneName] then data.ZoneName else FindField(data.GoalPos)
+			if zone and FieldNames[zone] and Fields[zone] then
+				local bucket = Fields[zone]
+				local now = clock()
+				local dur = if type(data.Duration) == "number" and data.Duration > 0 then data.Duration else 2
+				local key = if data.ID ~= nil then data.ID else data.GoalPos
 
-			EnabledTasks.petals = true
-			CancelTask2("petals")
+				bucket.Petal[key] = {
+					Pos = data.GoalPos,
+					Start = now,
+					End = now + dur,
+					Duration = dur,
+					ID = data.ID,
+				}
+				if data.ID ~= nil and PetalsIdMap then
+					PetalsIdMap[data.ID] = {
+						Bucket = bucket.Petal,
+						Key = key,
+					}
+				end
+
+				EnabledTasks.petals = true
+				CancelTask2("petals")
+			end
 		end
 
 		if is_hidden("Petals") then
@@ -11537,6 +11688,7 @@ Tasks.Add("items", function()
 
 	local duped_id_map = Items.DupedIdMap
 	local tokens_id_map = Items.TokensIdMap
+	local petals_id_map = Items.PetalsIdMap
 	local fields = Items.Field
 
 	local precise = Items.Precise
@@ -11636,13 +11788,19 @@ Tasks.Add("items", function()
 
 		for i = 1, petal_count do
 			local petals = petal_buckets[i]
-			for pos, end_time in petals do
+			for key, entry in petals do
+				local end_time = if type(entry) == "table" then (entry).End else (entry)
 				local remaining = end_time - now
 
-				if remaining <= 0 then
-					petals[pos] = nil
-				else
+				if remaining <= -0.25 then
+					petals[key] = nil
+					if type(entry) == "table" and (entry).ID ~= nil and petals_id_map then
+						petals_id_map[(entry).ID] = nil
+					end
+				elseif remaining > 0 then
 					nextwake = min(nextwake, remaining)
+				else
+					nextwake = min(nextwake, 0.25)
 				end
 			end
 		end
@@ -11738,6 +11896,7 @@ end
 
 __ATLAS_MODS["@s/listeners/state/blooms"] = function()
 local Types = __ATLAS_REQUIRE("@s/types")
+
 
 
 
@@ -12035,6 +12194,9 @@ local Types = __ATLAS_REQUIRE("@s/types")
 
 
 
+
+
+
 --Events
 
 
@@ -12225,6 +12387,19 @@ local Types = __ATLAS_REQUIRE("@s/types")
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
 local function create_field_bucket()
 	return {
 		Token = {},
@@ -12246,6 +12421,7 @@ return function(items)
 
 	items.Field = fields
 	items.TokensIdMap = {}
+	items.PetalsIdMap = {}
 	items.Rare = {}
 end
 end
@@ -19558,47 +19734,173 @@ end
 __ATLAS_MODS["@s/tasks/farm/particles/21.petals"] = function()
 local Manager = __ATLAS_REQUIRE("@s/core/manager")
 local State = __ATLAS_REQUIRE("@s/state")
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local StateConfig = Config.State
+local ConfigValues = Config.Values
 
-local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Field
-local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Bucket = Items.Field
+local Movement = __ATLAS_REQUIRE("@s/movement")
+local FarmParticle = Movement.FarmParticle
+local Tween = __ATLAS_REQUIRE("@s/movement/tween")
+local TweenTo = Tween.TweenTo
+local HoldAt = Tween.HoldAt
+
+local Services = __ATLAS_REQUIRE("@s/services")
+local Heartbeat = Services.RunService.Heartbeat
 
 local CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
 local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
+local CATCH_CUSHION = 1.0 -- seconds before landing to arrive and hold
+local MIN_INTERCEPT_WINDOW = 1.45 -- begin moving once petal is within final 1.45s of fall
+local POST_LAND_GRACE = 0.18 -- wait slightly past Duration for server PetalCollected replication
+local CATCH_RADIUS = 2.25
+local CATCH_RADIUS_SQ = CATCH_RADIUS * CATCH_RADIUS
+
 Manager.Add("petals", function(context)
+	if not (StateConfig.petals or StateConfig.blooms or StateConfig.quest_petals) then
+		return true
+	end
+
 	local field_name = State.FieldName
 	local field = if field_name then Bucket[field_name] else nil
 	local bucket = if field then field.Petal else nil
 
-	if not bucket then
-		return false
+	if not bucket or not next(bucket) then
+		return true
 	end
 
 	local root = State.Root
+	local humanoid = State.Humanoid
+	if not root or not humanoid then
+		return false
+	end
+
 	local start_pos = root.Position
+	local sx, sz = start_pos.X, start_pos.Z
+	local now = os.clock()
+	local use_tween = ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true
+	local speed = if use_tween
+		then math.clamp(if type(ConfigValues["tween_speed"]) == "number" then ConfigValues["tween_speed"] else 65, 16, 200)
+		else math.max(humanoid.WalkSpeed, 16)
 
-	local id
-	local nearest, nearestd
+	local best_key = nil
+	local best_pos = nil
+	local best_end = math.huge
+	local best_dist = math.huge
+	local best_id = nil
 
-	for pos in pairs(bucket) do
-		local dx = pos.X - start_pos.X
-		local dz = pos.Z - start_pos.Z
-		local distance = dx * dx + dz * dz
+	for key, entry in pairs(bucket) do
+		local pos
+		local end_time
+		local petal_id = nil
+		if type(entry) == "table" then
+			local e = entry
+			pos = e.Pos
+			end_time = e.End
+			petal_id = e.ID
+		else
+			pos = key
+			end_time = entry
+		end
 
-		if
-			nearestd and distance >= nearestd
-			or not CheckRange(pos, context.Origin, context.Range)
-			or context.Avoid and Hit(context.Avoid, start_pos, pos)
-		then
+		if not pos or not end_time or end_time + POST_LAND_GRACE <= now then
+			bucket[key] = nil
+			if petal_id ~= nil and Items.PetalsIdMap then
+				Items.PetalsIdMap[petal_id] = nil
+			end
 			continue
 		end
 
-		id = pos
-		nearest = pos
-		nearestd = distance
+		if not CheckRange(pos, context.Origin, context.Range) or context.Avoid and Hit(context.Avoid, start_pos, pos) then
+			continue
+		end
+
+		local dx = pos.X - sx
+		local dz = pos.Z - sz
+		local dist = math.sqrt(dx * dx + dz * dz)
+		local eta = dist / speed
+		local remaining = end_time - now
+
+		-- Skip petals already mathematically unreachable before landing
+		if eta > remaining + 0.1 then
+			continue
+		end
+
+		-- Don't freeze under empty sky while petal is still launching 25 studs high; intercept in final descent window
+		if remaining > math.max(eta + CATCH_CUSHION, MIN_INTERCEPT_WINDOW) then
+			continue
+		end
+
+		-- Schedule by soonest landing time (tie-break within 0.2s by closest distance)
+		if end_time < best_end - 0.2 or (math.abs(end_time - best_end) <= 0.2 and dist < best_dist) then
+			best_key = key
+			best_pos = pos
+			best_end = end_time
+			best_dist = dist
+			best_id = petal_id
+		end
 	end
 
-	return if nearest and id then FarmParticle(nearest, 5, bucket, id, true) else true
+	if not best_pos or best_key == nil then
+		return true
+	end
+
+	local stand_y = if State.FieldPosition then State.FieldPosition.Y + 3.0 else start_pos.Y
+	local catch_pos = Vector3.new(best_pos.X, stand_y, best_pos.Z)
+	local is_done = function()
+		return context.Cancelled == true
+			or context.Cancelled2 == true
+			or bucket[best_key] == nil
+			or (best_id ~= nil and Items.PetalsIdMap ~= nil and Items.PetalsIdMap[best_id] == nil)
+	end
+
+	-- 1. Move dead-center to landing GoalPos WITHOUT deleting the petal prematurely
+	if use_tween then
+		TweenTo(catch_pos, speed, false, true, is_done)
+	else
+		FarmParticle(best_pos, CATCH_RADIUS, bucket, best_key, false)
+	end
+
+	if is_done() then
+		return false
+	end
+
+	-- 2. Stand & catch at GoalPos until BSS server fires PetalCollected or petal finishes falling
+	local hold_time = math.max(0.05, (best_end + POST_LAND_GRACE) - os.clock())
+	if use_tween and HoldAt then
+		HoldAt(catch_pos, hold_time, is_done, true)
+	else
+		local deadline = os.clock() + hold_time
+		local gx, gz = best_pos.X, best_pos.Z
+		while os.clock() < deadline and not is_done() do
+			local cur = root.Position
+			local cdx, cdz = gx - cur.X, gz - cur.Z
+			local cd_sq = cdx * cdx + cdz * cdz
+			if cd_sq > CATCH_RADIUS_SQ then
+				local inv = 1 / math.sqrt(cd_sq)
+				humanoid:Move(Vector3.new(cdx * inv, 0, cdz * inv), false)
+			else
+				humanoid:Move(Vector3.zero, false)
+			end
+			Heartbeat:Wait()
+		end
+		pcall(function()
+			humanoid:Move(Vector3.zero, false)
+		end)
+	end
+
+	-- Clean up only after petal actually landed (or already cleared by PetalCollected)
+	if bucket[best_key] ~= nil and os.clock() >= best_end + 0.1 then
+		bucket[best_key] = nil
+		if best_id ~= nil and Items.PetalsIdMap then
+			Items.PetalsIdMap[best_id] = nil
+		end
+	end
+
+	-- Return false so run_fallback() loops immediately to catch the next landing petal instead of detouring to 34.flower
+	return false
 end, true, { "Loot" })
 return nil
 end
@@ -19610,13 +19912,48 @@ local State = __ATLAS_REQUIRE("@s/state")
 local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Bloom
 local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 
+local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
 local GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
 local GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
 local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
+local BLOOM_FARM_RANGE = 16
+local BLOOM_FARM_RANGE_SQ = BLOOM_FARM_RANGE * BLOOM_FARM_RANGE
+
+local function get_live_plant_pos(plant)
+	if plant:IsA("Model") then
+		local primary = plant.PrimaryPart or plant:FindFirstChild("CorePart")
+		if primary and primary:IsA("BasePart") then
+			return primary.Position
+		end
+		local ok, cf = pcall(plant.GetPivot, plant)
+		if ok and cf then
+			return cf.Position
+		end
+	elseif plant:IsA("BasePart") then
+		return plant.Position
+	end
+	return nil
+end
+
+local function sync_live_blooms()
+	local happenings = if workspace then workspace:FindFirstChild("Happenings") else nil
+	local folder = if happenings then happenings:FindFirstChild("PoppablePlants") else nil
+	if not folder then
+		return
+	end
+	for _, child in folder:GetChildren() do
+		if not Bucket[child] then
+			local pos = get_live_plant_pos(child)
+			if pos then
+				Bucket[child] = { Position = pos }
+			end
+		end
+	end
+end
+
 Manager.Add("blooms", function(context)
-	if not next(Bucket) then
-		Manager.EnabledTasks.blooms = nil
+	if not (StateConfig.blooms or StateConfig.quest_near_blooms) then
 		return true
 	end
 
@@ -19633,12 +19970,29 @@ Manager.Add("blooms", function(context)
 		return true
 	end
 
+	if not next(Bucket) then
+		sync_live_blooms()
+		if not next(Bucket) then
+			return true
+		end
+	end
+
 	local root = State.Root
 	local start_pos = root.Position
-	local nearest, nearestd
+	local nearest = nil
+	local nearestd = nil
 
-	for i, data in Bucket do
-		local pos = data.Position
+	for i, data in pairs(Bucket) do
+		if typeof(i) == "Instance" and (i).Parent == nil then
+			Bucket[i] = nil
+			continue
+		end
+
+		local pos = if data then data.Position else nil
+		if not pos then
+			Bucket[i] = nil
+			continue
+		end
 
 		if GetField(pos, data, Bucket, i) ~= field then
 			continue
@@ -19658,7 +20012,11 @@ Manager.Add("blooms", function(context)
 
 	if nearest then
 		context.Origin = nearest
-		context.Range = 25
+		context.Range = BLOOM_FARM_RANGE
+
+		if nearestd and nearestd > BLOOM_FARM_RANGE_SQ then
+			FarmParticle(nearest, 10)
+		end
 	end
 
 	return true
@@ -26687,6 +27045,25 @@ local function sync_puffs_task()
 	Manager.Cancel("puffshrooms", active, State.Task1, "Cancelled", true)
 end
 
+local function sync_blooms_hooks()
+	local active = StateConfig.blooms == true
+		or StateConfig.quest_near_blooms == true
+		or StateConfig.face_blooms == true
+		or StateConfig.hide_blooms == true
+	pcall(BloomsToggle, active)
+	if StateConfig.blooms == true or StateConfig.quest_near_blooms == true then
+		EnabledTasks.blooms = true
+	else
+		EnabledTasks.blooms = nil
+	end
+end
+
+local function sync_petals_task()
+	if not (StateConfig.petals or StateConfig.blooms or StateConfig.quest_petals) then
+		EnabledTasks.petals = nil
+	end
+end
+
 do -- Features
 	OnChange("field", function(value)
 		local t1 = State.Task1
@@ -26712,6 +27089,14 @@ do -- Features
 	OnChange("precise_mark_stand", sync_marks_hooks)
 	OnChange("xflame", sync_passives_hooks)
 	OnChange("scorching", sync_passives_hooks)
+	OnChange("blooms", function()
+		sync_blooms_hooks()
+		sync_petals_task()
+	end)
+	OnChange("quest_near_blooms", sync_blooms_hooks)
+	OnChange("hide_blooms", sync_blooms_hooks)
+	OnChange("petals", sync_petals_task)
+	OnChange("quest_petals", sync_petals_task)
 
 	do -- Face
 		local balloons = function(value)
@@ -26728,7 +27113,7 @@ do -- Features
 		end
 
 		OnChange("face_blooms", function(value)
-			BloomsToggle(value)
+			sync_blooms_hooks()
 			FaceToggle(value)
 		end)
 	end
@@ -27321,6 +27706,7 @@ local State = __ATLAS_REQUIRE("@s/state")
 local TweenTo = __ATLAS_REQUIRE("@s/movement/tween").TweenTo
 local DupedToggle = __ATLAS_REQUIRE("@s/listeners/functions/duped")
 local MarksToggle = __ATLAS_REQUIRE("@s/listeners/functions/marks")
+local BloomsToggle = __ATLAS_REQUIRE("@s/listeners/functions/blooms")
 local RbcMobsToggle = __ATLAS_REQUIRE("@s/listeners/functions/rbc_mobs")
 
 local function sync_hide_duped()
@@ -27331,6 +27717,11 @@ end
 local function sync_hide_marks()
 	local s = Config.Values
 	pcall(MarksToggle, s["hide_marks"] == true or s["marks"] == true or s["precise_mark"] == true or s["precise_mark_stand"] == true)
+end
+
+local function sync_hide_blooms()
+	local s = Config.Values
+	pcall(BloomsToggle, s["hide_blooms"] == true or s["blooms"] == true or s["quest_near_blooms"] == true or s["face_blooms"] == true)
 end
 
 local function sync_hide_bees()
@@ -27621,6 +28012,7 @@ OnChange("hide_flowers", apply_hide_flowers)
 OnChange("hide_textures", apply_hide_textures)
 OnChange("hide_duped_tokens", sync_hide_duped)
 OnChange("hide_marks", sync_hide_marks)
+OnChange("hide_blooms", sync_hide_blooms)
 OnChange("hide_bees", sync_hide_bees)
 
 return {
@@ -27634,6 +28026,7 @@ return {
 		apply_hide_textures(s.hide_textures)
 		sync_hide_duped()
 		sync_hide_marks()
+		sync_hide_blooms()
 		sync_hide_bees()
 		apply_walkspeed(Config.Values["walkspeed_enabled"])
 		if s.enable_websocket == true then
@@ -29047,6 +29440,15 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.13.5 (Atlas Clean — Accurate Petal & Bloom Collection)",
+		Changes = {
+			"Fixed critical Blooms schema bug in listeners/functions/blooms.luau: BSS PoppablePlant_Spawn sends `data.Pos` (not `data.Position`), plus hooked `PoppablePlant_InitPlants` and seeded existing `workspace.Happenings.PoppablePlants` models",
+			"Fixed Blooms hook activation in ui_config_actions/{2.farming,9.settings}.luau: turning on Farm Blooms, Farm Near Blooms, Face Blooms, or Hide Blooms (and saved-config startup) now properly activates the PoppablePlant hooks",
+			"Rebuilt falling Petal collection (listeners/functions/particles.luau + 21.petals.luau): tracks exact `{ Pos, Start, End, Duration, ID }`, listens to BSS `Events.PetalCollected` for instant collection confirmation, schedules by soonest catchable landing time instead of deleting petals 25 studs in the air, holds dead-center on `GoalPos` until caught/landed, and chains petal-to-petal cleanly",
+			"Improved 27.blooms.luau: live `PoppablePlants` fallback, dead-model cleanup, tightened anchor range (`16` studs) and auto-approach when outside range so pollen collection reliably pops Blooms",
+		},
+	},
 	{
 		Version = "v1.13.4 (Atlas Clean — Accurate Tween Token Collection)",
 		Changes = {

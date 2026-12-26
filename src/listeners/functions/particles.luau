@@ -1,5 +1,6 @@
 const Types = require("@s/types")
 const Manager = require("@s/core/manager")
+const Listeners = require("@s/core/listeners")
 const StateConfig = require("@s/core/config").State
 const Player = require("@s/services").LocalPlayer
 
@@ -31,12 +32,30 @@ const Precise = Items.Precise
 const PreciseGroup = Items.PreciseGroup
 
 const Fields = Items.Field
+const PetalsIdMap = Items.PetalsIdMap
 const server_time = workspace.ServerTime
 const clock = os.clock
 
 const Events = require("@s/remotes").Events
 const func = getconnections(Events.LocalFX.OnClientEvent)[1].Function
 local original: (...unknown) -> ...unknown
+
+const petal_collected_ev = (Events :: any).PetalCollected
+if petal_collected_ev and petal_collected_ev.OnClientEvent then
+	Listeners.Add(
+		"petal_collected",
+		petal_collected_ev.OnClientEvent:Connect(function(petal_id: number)
+			if petal_id == nil or not PetalsIdMap then
+				return
+			end
+			const ref = PetalsIdMap[petal_id]
+			if ref then
+				PetalsIdMap[petal_id] = nil
+				ref.Bucket[ref.Key] = nil
+			end
+		end)
+	)
+end
 
 const FAST_IGNORED: { read [string]: boolean? } = {
 	AquaWave = true,
@@ -108,12 +127,31 @@ const function on_event(name: string, t: unknown): ...unknown
 	elseif name == "PluckedPetal" then
 		const data = t :: Types.PetalEventData
 
-		if (StateConfig.petals or StateConfig.blooms or StateConfig.quest_petals) and FieldNames[data.ZoneName] then
-			local bucket = Fields[data.ZoneName] :: Types.FieldBucket
-			bucket.Petal[data.GoalPos] = clock() + data.Duration
+		if (StateConfig.petals or StateConfig.blooms or StateConfig.quest_petals) and data and data.GoalPos then
+			const zone = if data.ZoneName and Fields[data.ZoneName] then data.ZoneName else FindField(data.GoalPos)
+			if zone and FieldNames[zone] and Fields[zone] then
+				const bucket = Fields[zone] :: Types.FieldBucket
+				const now = clock()
+				const dur = if type(data.Duration) == "number" and data.Duration > 0 then data.Duration else 2
+				const key: any = if data.ID ~= nil then data.ID else data.GoalPos
 
-			EnabledTasks.petals = true
-			CancelTask2("petals")
+				bucket.Petal[key] = {
+					Pos = data.GoalPos,
+					Start = now,
+					End = now + dur,
+					Duration = dur,
+					ID = data.ID,
+				}
+				if data.ID ~= nil and PetalsIdMap then
+					PetalsIdMap[data.ID] = {
+						Bucket = bucket.Petal,
+						Key = key,
+					}
+				end
+
+				EnabledTasks.petals = true
+				CancelTask2("petals")
+			end
 		end
 
 		if is_hidden("Petals") then

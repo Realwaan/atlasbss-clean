@@ -12,6 +12,7 @@ const State = require("@s/state")
 const TweenTo = require("@s/movement/tween").TweenTo
 const DupedToggle = require("@s/listeners/functions/duped")
 const MarksToggle = require("@s/listeners/functions/marks")
+const BloomsToggle = require("@s/listeners/functions/blooms")
 const RbcMobsToggle = require("@s/listeners/functions/rbc_mobs")
 
 const function sync_hide_duped()
@@ -22,6 +23,11 @@ end
 const function sync_hide_marks()
 	const s = Config.Values
 	pcall(MarksToggle, s["hide_marks"] == true or s["marks"] == true or s["precise_mark"] == true or s["precise_mark_stand"] == true)
+end
+
+const function sync_hide_blooms()
+	const s = Config.Values
+	pcall(BloomsToggle, s["hide_blooms"] == true or s["blooms"] == true or s["quest_near_blooms"] == true or s["face_blooms"] == true)
 end
 
 const function sync_hide_bees()
@@ -312,6 +318,7 @@ OnChange("hide_flowers", apply_hide_flowers)
 OnChange("hide_textures", apply_hide_textures)
 OnChange("hide_duped_tokens", sync_hide_duped)
 OnChange("hide_marks", sync_hide_marks)
+OnChange("hide_blooms", sync_hide_blooms)
 OnChange("hide_bees", sync_hide_bees)
 
 return {
@@ -325,6 +332,7 @@ return {
 		apply_hide_textures(s.hide_textures)
 		sync_hide_duped()
 		sync_hide_marks()
+		sync_hide_blooms()
 		sync_hide_bees()
 		apply_walkspeed(Config.Values["walkspeed_enabled"])
 		if s.enable_websocket == true then
