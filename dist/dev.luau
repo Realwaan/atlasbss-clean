@@ -33,7 +33,7 @@ end
 _G.dev = true
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.13.1"
+return "Atlas Clean v1.13.2"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -10314,26 +10314,15 @@ local StateHooks = __ATLAS_REQUIRE("@s/listeners/state")
 local Hooks = StateHooks.List
 local Items = StateHooks.Items
 
-local func = getconnections(Events.ReceiveAlert.OnClientEvent)[1].Function
+local conns = if type(getconnections) == "function" and Events and Events.ReceiveAlert
+	then getconnections(Events.ReceiveAlert.OnClientEvent)
+	else nil
+local func = if conns and conns[1] then conns[1].Function else nil
 local original
 
 local function on_event(text, ...)
-	if text == "The Gummy Bee wants Gumdrops" then
+	if type(text) == "string" and string.find(text, "The Gummy Bee wants", 1, true) then
 		Items.GummyBee = os.clock()
-
-		task.spawn(function()
-			local root = State.Root
-			local claimer = workspace.Toys:FindFirstChild("Gummy Bee Claimer")
-			local platform = if claimer then claimer:FindFirstChild("Platform") else nil
-
-			if platform and platform:IsA("BasePart") then
-				while (root.Position - platform.Position).Magnitude < 50 do
-					task.wait(1)
-				end
-			end
-
-			Items.GummyBee = nil
-		end)
 	end
 
 	return original(text, ...)
@@ -12292,6 +12281,8 @@ local Dialog = MenuTask.Dialog
 
 local CAVE_RANGE = 500
 local CAVE_RANGE_SQ = CAVE_RANGE * CAVE_RANGE
+local LAIR_MIN_Y = 10000
+local GUMMY_TOUCH_WINDOW = 1.75
 local JUMP_POS = Vector3.new(-2, 0, 8)
 
 local params = RaycastParams.new()
@@ -12301,12 +12292,48 @@ params.FilterType = Enum.RaycastFilterType.Include
 local GummyLeave
 local MoveToGlueDispenser
 
---todo pathfinding to glue dispenser > use cannon
---todo if glider is active, disable it
---todo use glider for movement
+local function is_lair_destination(waypoint, name)
+	return waypoint.Y > LAIR_MIN_Y
+		or name == "Glue Dispenser"
+		or name == "Gummy Mask"
+		or name == "Gummyballer"
+		or name == "Gummy Boots"
+		or name == "Gummy Bear"
+end
+
+local function is_gummy_touch_fresh(now)
+	local ts = Items.GummyBee
+	if type(ts) ~= "number" then
+		return false
+	end
+	return ((now or os.clock()) - ts) < GUMMY_TOUCH_WINDOW
+end
+
+local function get_gummy_statue_target(claimer, platform)
+	local best_pos = nil
+	local best_y = platform.Position.Y
+	if type(claimer.GetDescendants) == "function" then
+		for _, desc in claimer:GetDescendants() do
+			if desc ~= platform and desc:IsA("BasePart") and desc.Position.Y > best_y + 1.5 then
+				best_y = desc.Position.Y
+				best_pos = desc.Position
+			end
+		end
+	end
+	if best_pos then
+		return best_pos
+	end
+	if claimer:IsA("Model") and type(claimer.GetBoundingBox) == "function" then
+		local ok, cf, size = pcall(claimer.GetBoundingBox, claimer)
+		if ok and cf and size then
+			return cf.Position + Vector3.new(0, size.Y * 0.35, 0)
+		end
+	end
+	return platform.Position + Vector3.new(0, 7, 0)
+end
 
 local function Move(waypoint, name, waypoints, skip_cave_exit)
-	if name == "Glue Dispenser" or name == "Gummy Mask" or name == "Gummyballer" then
+	if not skip_cave_exit and is_lair_destination(waypoint, name) then
 		return MoveToGlueDispenser(waypoint)
 	end
 
@@ -12337,48 +12364,132 @@ local function Move(waypoint, name, waypoints, skip_cave_exit)
 	return true
 end
 
---todo update glue dispenser
 MoveToGlueDispenser = function(waypoint)
 	local character = State.Character
 	local humanoid = State.Humanoid
 	local root = State.Root
 
-	if (root.Position - waypoint).Magnitude > CAVE_RANGE then
-		local claimer = workspace.Toys:FindFirstChild("Gummy Bee Claimer")
-		local platform = if claimer then claimer:FindFirstChild("Platform") else nil
-
-		if
-			not platform
-			or not platform:IsA("BasePart")
-			or not Move(platform.Position + JUMP_POS, "Gummy Bee Claimer", nil, true)
-		then
+	if root.Position.Y < LAIR_MIN_Y and (root.Position - waypoint).Magnitude > CAVE_RANGE then
+		local ok_c, cache = pcall(Remotes.Cache)
+		local gumdrops = if ok_c and type(cache) == "table" and type(cache.Eggs) == "table"
+			then (cache.Eggs.Gumdrops or 0)
+			else 1
+		if gumdrops <= 0 then
+			if State.Console then
+				State.Console.Warn("Gummy Lair: No Gumdrops available to enter")
+			end
 			return false
 		end
 
-		local now = workspace:GetServerTimeNow()
-		local last = Remotes.Cache().PlayerActiveTimes.Gumdrops
-		local cooldown = if type(last) == "number" then math.clamp(2 - (now - last), 0, 2) else 0
+		local toys = workspace:FindFirstChild("Toys")
+		local claimer = if toys then toys:FindFirstChild("Gummy Bee Claimer") else nil
+		local platform = if claimer then claimer:FindFirstChild("Platform") else nil
+
+		if not claimer or not platform or not platform:IsA("BasePart") then
+			return false
+		end
+
+		local approach_pos = platform.Position + JUMP_POS
+		if not Move(approach_pos, "Gummy Bee Claimer", nil, true) then
+			return false
+		end
+
+		-- Wait out Gumdrops 2s cooldown BEFORE jumping so Gumdrops fires immediately inside the 2s touch window
+		local now_srv = workspace:GetServerTimeNow()
+		local last = if ok_c and type(cache) == "table" and type(cache.PlayerActiveTimes) == "table"
+			then cache.PlayerActiveTimes.Gumdrops
+			else nil
+		local cooldown = if type(last) == "number" then math.clamp(2.1 - (now_srv - last), 0, 2.1) else 0
 
 		while cooldown > 0 and not Stopped(humanoid) do
 			cooldown -= Heartbeat:Wait()
 		end
-
-		if not Walk.WaitUntilLanded(character, humanoid) then
+		if Stopped(humanoid) then
 			return false
 		end
 
-		Walk.Jump()
-		local end_time = os.clock() + 4
-
-		while not Items.GummyBee and os.clock() < end_time and Heartbeat:Wait() do
-			if Stopped(humanoid) then
-				return false
-			end
+		-- Backup GUI Alerts listener in case ReceiveAlert hook missed the alert callback
+		local alert_conn = nil
+		local pgui = if Player and type(Player.FindFirstChild) == "function"
+			then Player:FindFirstChild("PlayerGui")
+			else (if Player then (Player).PlayerGui else nil)
+		local sgui = if pgui and type(pgui.FindFirstChild) == "function" then pgui:FindFirstChild("ScreenGui") else nil
+		local alerts_gui = if sgui and type(sgui.FindFirstChild) == "function" then sgui:FindFirstChild("Alerts") else nil
+		if alerts_gui and alerts_gui.ChildAdded then
+			alert_conn = alerts_gui.ChildAdded:Connect(function(child)
+				if child:IsA("TextLabel") then
+					task.defer(function()
+						if child.Parent and string.find(child.Text, "The Gummy Bee wants", 1, true) then
+							Items.GummyBee = os.clock()
+						end
+					end)
+				end
+			end)
 		end
 
+		local statue_pos = get_gummy_statue_target(claimer, platform)
+		local plat_pos = platform.Position
+		Items.GummyBee = nil
+
+		-- Actively jump and walk onto the Gummy Bee statue (up to 4 attempts) until fresh server touch alert fires
+		local triggered = false
+		for attempt = 1, 4 do
+			if Stopped(humanoid) then
+				break
+			end
+			if not Walk.WaitUntilLanded(character, humanoid) then
+				break
+			end
+
+			local climb_target = if attempt % 2 == 1 then statue_pos else plat_pos + Vector3.new(0, 6, 0)
+			if attempt > 1 then
+				Walk.WalkTo(humanoid, root, approach_pos, 4, false, nil, nil, false, true)
+			end
+
+			Walk.Jump()
+			local attempt_end = os.clock() + 1.15
+			local cx, cz = climb_target.X, climb_target.Z
+
+			while os.clock() < attempt_end and not Stopped(humanoid) do
+				if is_gummy_touch_fresh() then
+					triggered = true
+					break
+				end
+				local p = root.Position
+				local dx, dz = cx - p.X, cz - p.Z
+				local dsq = dx * dx + dz * dz
+				if dsq > 1 then
+					local inv = 1 / math.sqrt(dsq)
+					humanoid:Move(Vector3.new(dx * inv, 0, dz * inv), false)
+				else
+					humanoid:Move(Vector3.zero, false)
+				end
+				PreRender:Wait()
+			end
+
+			if triggered then
+				break
+			end
+			task.wait(0.15)
+		end
+
+		if alert_conn then
+			pcall(alert_conn.Disconnect, alert_conn)
+		end
+
+		-- Never waste Gumdrops if the Gummy Bee statue did not ask for them within the 2s BSS server window
+		if not triggered and not is_gummy_touch_fresh() then
+			if State.Console then
+				State.Console.Warn("Gummy Lair: Gummy Bee prompt did not trigger — skipped Gumdrops")
+			end
+			return false
+		end
+
+		humanoid:Move(Vector3.zero, false)
 		Remotes.Event.PlayerActivesCommand({
 			Name = "Gumdrops",
 		})
+		Items.GummyBee = nil
 
 		local wx, wy, wz = waypoint.X, waypoint.Y, waypoint.Z
 		if
@@ -12387,10 +12498,17 @@ MoveToGlueDispenser = function(waypoint)
 					return false
 				end
 				local p = root.Position
+				if p.Y > LAIR_MIN_Y then
+					return false
+				end
 				local dx, dy, dz = p.X - wx, p.Y - wy, p.Z - wz
 				return dx * dx + dy * dy + dz * dz > CAVE_RANGE_SQ
 			end, 4) or Stopped(humanoid)
 		then
+			return false
+		end
+
+		if root.Position.Y < LAIR_MIN_Y and (root.Position - waypoint).Magnitude > CAVE_RANGE then
 			return false
 		end
 
@@ -12593,6 +12711,9 @@ return {
 	TweenTo = TweenTo,
 	GummyLeave = GummyLeave,
 	FarmParticle = FarmParticle,
+	IsLairDestination = is_lair_destination,
+	IsGummyTouchFresh = is_gummy_touch_fresh,
+	GetGummyStatueTarget = get_gummy_statue_target,
 }
 end
 
@@ -28549,6 +28670,14 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.13.2 (Atlas Clean — Gummy Bear / Glue Dispenser Lair Entry Fix)",
+		Changes = {
+			"Fixed MoveToGlueDispenser in movement/init.luau: actively jumps and climbs onto the Gummy Bee statue part (up to 4 attempts) instead of jumping in place beneath it, waits out Gumdrops 2s cooldown before jumping, and adds a live PlayerGui.ScreenGui.Alerts fallback listener",
+			"Fixed Gumdrops waste bug: enforces BSS's strict 2s GummyBeeTouchTime window (1.75s guard) and aborts without firing Gumdrops if 'The Gummy Bee wants Gumdrops' never triggered",
+			"Extended Gummy Lair routing in Move() to cover Gummy Bear, Gummy Boots, and any destination at Y > 10000 (not only Glue Dispenser / Gummy Mask / Gummyballer), and widened alerts.luau ReceiveAlert match to substring 'The Gummy Bee wants'",
+		},
+	},
 	{
 		Version = "v1.13.1 (Atlas Clean — Auto Progression & Auto Quest Priority Fixes)",
 		Changes = {

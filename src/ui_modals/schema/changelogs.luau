@@ -1,5 +1,13 @@
 return {
 	{
+		Version = "v1.13.2 (Atlas Clean — Gummy Bear / Glue Dispenser Lair Entry Fix)",
+		Changes = {
+			"Fixed MoveToGlueDispenser in movement/init.luau: actively jumps and climbs onto the Gummy Bee statue part (up to 4 attempts) instead of jumping in place beneath it, waits out Gumdrops 2s cooldown before jumping, and adds a live PlayerGui.ScreenGui.Alerts fallback listener",
+			"Fixed Gumdrops waste bug: enforces BSS's strict 2s GummyBeeTouchTime window (1.75s guard) and aborts without firing Gumdrops if 'The Gummy Bee wants Gumdrops' never triggered",
+			"Extended Gummy Lair routing in Move() to cover Gummy Bear, Gummy Boots, and any destination at Y > 10000 (not only Glue Dispenser / Gummy Mask / Gummyballer), and widened alerts.luau ReceiveAlert match to substring 'The Gummy Bee wants'",
+		},
+	},
+	{
 		Version = "v1.13.1 (Atlas Clean — Auto Progression & Auto Quest Priority Fixes)",
 		Changes = {
 			"Fixed Auto Progression (features/progression.luau): wired real BSS ReplicatedStorage.ItemPackages (PlayerHas, GetCost, CanPurchase/CheckRequirements), array+dict ownership detection across Accessories/Backpacks/Collectors, real cache.UnlockedCells slot count, fixed AceShop -> BadgeBearersGuild & Coconut Canister RefreshingVial, exact itemToPack Purchase + Auto-Equip payload, and 60s failed-purchase backoff eliminating infinite shop loops",

@@ -27,6 +27,8 @@ const Dialog = MenuTask.Dialog
 
 const CAVE_RANGE = 500
 const CAVE_RANGE_SQ = CAVE_RANGE * CAVE_RANGE
+const LAIR_MIN_Y = 10000
+const GUMMY_TOUCH_WINDOW = 1.75
 const JUMP_POS = Vector3.new(-2, 0, 8)
 
 const params = RaycastParams.new()
@@ -36,12 +38,48 @@ params.FilterType = Enum.RaycastFilterType.Include
 local GummyLeave: () -> boolean
 local MoveToGlueDispenser: (Vector3) -> boolean
 
---todo pathfinding to glue dispenser > use cannon
---todo if glider is active, disable it
---todo use glider for movement
+const function is_lair_destination(waypoint: Vector3, name: string?): boolean
+	return waypoint.Y > LAIR_MIN_Y
+		or name == "Glue Dispenser"
+		or name == "Gummy Mask"
+		or name == "Gummyballer"
+		or name == "Gummy Boots"
+		or name == "Gummy Bear"
+end
+
+const function is_gummy_touch_fresh(now: number?): boolean
+	const ts = Items.GummyBee
+	if type(ts) ~= "number" then
+		return false
+	end
+	return ((now or os.clock()) - ts) < GUMMY_TOUCH_WINDOW
+end
+
+const function get_gummy_statue_target(claimer: Instance, platform: BasePart): Vector3
+	local best_pos: Vector3? = nil
+	local best_y = platform.Position.Y
+	if type(claimer.GetDescendants) == "function" then
+		for _, desc in claimer:GetDescendants() do
+			if desc ~= platform and desc:IsA("BasePart") and desc.Position.Y > best_y + 1.5 then
+				best_y = desc.Position.Y
+				best_pos = desc.Position
+			end
+		end
+	end
+	if best_pos then
+		return best_pos
+	end
+	if claimer:IsA("Model") and type(claimer.GetBoundingBox) == "function" then
+		const ok, cf, size = pcall(claimer.GetBoundingBox, claimer)
+		if ok and cf and size then
+			return cf.Position + Vector3.new(0, size.Y * 0.35, 0)
+		end
+	end
+	return platform.Position + Vector3.new(0, 7, 0)
+end
 
 const function Move(waypoint: Vector3, name: string?, waypoints: { Types.Waypoint }?, skip_cave_exit: boolean?): boolean
-	if name == "Glue Dispenser" or name == "Gummy Mask" or name == "Gummyballer" then
+	if not skip_cave_exit and is_lair_destination(waypoint, name) then
 		return MoveToGlueDispenser(waypoint)
 	end
 
@@ -72,48 +110,132 @@ const function Move(waypoint: Vector3, name: string?, waypoints: { Types.Waypoin
 	return true
 end
 
---todo update glue dispenser
 MoveToGlueDispenser = function(waypoint: Vector3): boolean
 	const character = State.Character
 	const humanoid = State.Humanoid
 	const root = State.Root
 
-	if (root.Position - waypoint).Magnitude > CAVE_RANGE then
-		const claimer = workspace.Toys:FindFirstChild("Gummy Bee Claimer")
-		const platform = if claimer then claimer:FindFirstChild("Platform") else nil
-
-		if
-			not platform
-			or not platform:IsA("BasePart")
-			or not Move(platform.Position + JUMP_POS, "Gummy Bee Claimer", nil, true)
-		then
+	if root.Position.Y < LAIR_MIN_Y and (root.Position - waypoint).Magnitude > CAVE_RANGE then
+		const ok_c, cache = pcall(Remotes.Cache)
+		const gumdrops = if ok_c and type(cache) == "table" and type(cache.Eggs) == "table"
+			then (cache.Eggs.Gumdrops or 0)
+			else 1
+		if gumdrops <= 0 then
+			if State.Console then
+				State.Console.Warn("Gummy Lair: No Gumdrops available to enter")
+			end
 			return false
 		end
 
-		const now = workspace:GetServerTimeNow()
-		const last = Remotes.Cache().PlayerActiveTimes.Gumdrops
-		local cooldown = if type(last) == "number" then math.clamp(2 - (now - last), 0, 2) else 0
+		const toys = workspace:FindFirstChild("Toys")
+		const claimer = if toys then toys:FindFirstChild("Gummy Bee Claimer") else nil
+		const platform = if claimer then claimer:FindFirstChild("Platform") else nil
+
+		if not claimer or not platform or not platform:IsA("BasePart") then
+			return false
+		end
+
+		const approach_pos = platform.Position + JUMP_POS
+		if not Move(approach_pos, "Gummy Bee Claimer", nil, true) then
+			return false
+		end
+
+		-- Wait out Gumdrops 2s cooldown BEFORE jumping so Gumdrops fires immediately inside the 2s touch window
+		const now_srv = workspace:GetServerTimeNow()
+		const last = if ok_c and type(cache) == "table" and type(cache.PlayerActiveTimes) == "table"
+			then cache.PlayerActiveTimes.Gumdrops
+			else nil
+		local cooldown = if type(last) == "number" then math.clamp(2.1 - (now_srv - last), 0, 2.1) else 0
 
 		while cooldown > 0 and not Stopped(humanoid) do
 			cooldown -= Heartbeat:Wait()
 		end
-
-		if not Walk.WaitUntilLanded(character, humanoid) then
+		if Stopped(humanoid) then
 			return false
 		end
 
-		Walk.Jump()
-		const end_time = os.clock() + 4
-
-		while not Items.GummyBee and os.clock() < end_time and Heartbeat:Wait() do
-			if Stopped(humanoid) then
-				return false
-			end
+		-- Backup GUI Alerts listener in case ReceiveAlert hook missed the alert callback
+		local alert_conn: RBXScriptConnection? = nil
+		const pgui = if Player and type(Player.FindFirstChild) == "function"
+			then Player:FindFirstChild("PlayerGui")
+			else (if Player then (Player :: any).PlayerGui else nil)
+		const sgui = if pgui and type(pgui.FindFirstChild) == "function" then pgui:FindFirstChild("ScreenGui") else nil
+		const alerts_gui = if sgui and type(sgui.FindFirstChild) == "function" then sgui:FindFirstChild("Alerts") else nil
+		if alerts_gui and alerts_gui.ChildAdded then
+			alert_conn = alerts_gui.ChildAdded:Connect(function(child: Instance)
+				if child:IsA("TextLabel") then
+					task.defer(function()
+						if child.Parent and string.find(child.Text, "The Gummy Bee wants", 1, true) then
+							Items.GummyBee = os.clock()
+						end
+					end)
+				end
+			end)
 		end
 
+		const statue_pos = get_gummy_statue_target(claimer, platform)
+		const plat_pos = platform.Position
+		Items.GummyBee = nil
+
+		-- Actively jump and walk onto the Gummy Bee statue (up to 4 attempts) until fresh server touch alert fires
+		local triggered = false
+		for attempt = 1, 4 do
+			if Stopped(humanoid) then
+				break
+			end
+			if not Walk.WaitUntilLanded(character, humanoid) then
+				break
+			end
+
+			const climb_target = if attempt % 2 == 1 then statue_pos else plat_pos + Vector3.new(0, 6, 0)
+			if attempt > 1 then
+				Walk.WalkTo(humanoid, root, approach_pos, 4, false, nil, nil, false, true)
+			end
+
+			Walk.Jump()
+			const attempt_end = os.clock() + 1.15
+			const cx, cz = climb_target.X, climb_target.Z
+
+			while os.clock() < attempt_end and not Stopped(humanoid) do
+				if is_gummy_touch_fresh() then
+					triggered = true
+					break
+				end
+				const p = root.Position
+				const dx, dz = cx - p.X, cz - p.Z
+				const dsq = dx * dx + dz * dz
+				if dsq > 1 then
+					const inv = 1 / math.sqrt(dsq)
+					humanoid:Move(Vector3.new(dx * inv, 0, dz * inv), false)
+				else
+					humanoid:Move(Vector3.zero, false)
+				end
+				PreRender:Wait()
+			end
+
+			if triggered then
+				break
+			end
+			task.wait(0.15)
+		end
+
+		if alert_conn then
+			pcall(alert_conn.Disconnect, alert_conn)
+		end
+
+		-- Never waste Gumdrops if the Gummy Bee statue did not ask for them within the 2s BSS server window
+		if not triggered and not is_gummy_touch_fresh() then
+			if State.Console then
+				State.Console.Warn("Gummy Lair: Gummy Bee prompt did not trigger — skipped Gumdrops")
+			end
+			return false
+		end
+
+		humanoid:Move(Vector3.zero, false)
 		Remotes.Event.PlayerActivesCommand({
 			Name = "Gumdrops",
 		})
+		Items.GummyBee = nil
 
 		const wx, wy, wz = waypoint.X, waypoint.Y, waypoint.Z
 		if
@@ -122,10 +244,17 @@ MoveToGlueDispenser = function(waypoint: Vector3): boolean
 					return false
 				end
 				const p = root.Position
+				if p.Y > LAIR_MIN_Y then
+					return false
+				end
 				const dx, dy, dz = p.X - wx, p.Y - wy, p.Z - wz
 				return dx * dx + dy * dy + dz * dz > CAVE_RANGE_SQ
 			end, 4) or Stopped(humanoid)
 		then
+			return false
+		end
+
+		if root.Position.Y < LAIR_MIN_Y and (root.Position - waypoint).Magnitude > CAVE_RANGE then
 			return false
 		end
 
@@ -328,4 +457,7 @@ return {
 	TweenTo = TweenTo,
 	GummyLeave = GummyLeave,
 	FarmParticle = FarmParticle,
+	IsLairDestination = is_lair_destination,
+	IsGummyTouchFresh = is_gummy_touch_fresh,
+	GetGummyStatueTarget = get_gummy_statue_target,
 }

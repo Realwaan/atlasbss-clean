@@ -961,4 +961,143 @@ check("v1.13.1: Auto Progression ItemPackages/array ownership/backoff & Auto Que
 	qm.ResetQuestSelection()
 end)
 
+check("v1.13.2: Gummy Bear / Glue Dispenser lair routing, statue climb target & Gumdrops touch-window guard", function()
+	local saved_rp = RaycastParams
+	local saved_enum = Enum
+	local saved_svc = MODS["@s/services"]
+	local saved_pf = MODS["@s/movement/pathfinding"]
+	local saved_walk = MODS["@s/movement/walk"]
+	local saved_mov = MODS["@s/movement"]
+
+	RaycastParams = { new = function() return {} end }
+	Enum = { RaycastFilterType = { Include = 1 } }
+	local gumdrop_fires = 0
+	local saved_active_cmd = MOCK_REMOTES.Event.PlayerActivesCommand
+	local saved_cache = MOCK_REMOTES.Cache
+	MOCK_REMOTES.Cache = function() return { Eggs = { Gumdrops = 10 }, PlayerActiveTimes = {} } end
+	MOCK_REMOTES.Event.PlayerActivesCommand = function(data)
+		if data and data.Name == "Gumdrops" then gumdrop_fires += 1 end
+	end
+
+	local climb_jumps = 0
+	local trigger_on_jump = false
+	local items = MODS["@s/listeners/state"].Items
+	local fake_statue_part = { Position = Vector3.new(270, 78, -50), IsA = function(_, c) return c == "BasePart" end }
+	local fake_plat = { Position = Vector3.new(270, 68, -50), IsA = function(_, c) return c == "BasePart" end }
+	local fake_claimer = {
+		FindFirstChild = function(_, n) if n == "Platform" then return fake_plat end return nil end,
+		GetDescendants = function() return { fake_plat, fake_statue_part } end,
+		IsA = function(_, c) return c == "Model" end,
+	}
+	local old_ws_find = workspace.FindFirstChild
+	local old_ws_cave = workspace.Cave
+	workspace.Cave = {}
+	workspace.FindFirstChild = function(self, name)
+		if name == "Toys" then
+			return { FindFirstChild = function(_, t) if t == "Gummy Bee Claimer" then return fake_claimer end return nil end }
+		end
+		return old_ws_find(self, name)
+	end
+
+	local wait_ticks = 0
+	MODS["@s/services"] = {
+		LocalPlayer = MockPlayer,
+		RunService = {
+			Heartbeat = { Wait = function() return 0.5 end },
+			PreRender = { Wait = function() wait_ticks += 1; return 0.5 end },
+		},
+		WaitWhile = function(fn)
+			if fn() then return true end
+			return true
+		end,
+	}
+	MODS["@s/movement/pathfinding"] = { Pathfind = function() return true end }
+	MODS["@s/movement/walk"] = {
+		Stopped = function() return false end,
+		WaitUntilLanded = function() return true end,
+		WalkTo = function() return true end,
+		Jump = function()
+			climb_jumps += 1
+			if trigger_on_jump then
+				items.GummyBee = os.clock()
+			end
+		end,
+	}
+
+	load_mod("movement/pathfinding/kinematics", "@s/movement/pathfinding/kinematics")
+	local mov = load_mod("movement/init", "@s/movement_real")
+	-- 1. Lair routing covers Gummy Bear, Gummy Boots, Glue Dispenser, and Y > 10000
+	assert(mov.IsLairDestination(Vector3.new(273, 25270, -785), "Gummy Bear"))
+	assert(mov.IsLairDestination(Vector3.new(273, 25270, -785), "Gummy Boots"))
+	assert(mov.IsLairDestination(Vector3.new(273, 25270, -785), "Glue Dispenser"))
+	assert(mov.IsLairDestination(Vector3.new(0, 25000, 0), "Unknown Lair Spot"))
+	assert(not mov.IsLairDestination(Vector3.new(0, 50, 0), "Rose Field"))
+
+	-- 2. Statue target locates elevated Gummy Bee part above Platform
+	local st = mov.GetGummyStatueTarget(fake_claimer, fake_plat)
+	assert(st.Y == 78, "Must target elevated Gummy Bee statue part above Platform, got Y=" .. tostring(st.Y))
+
+	-- 3. Touch-window freshness rejects stale timestamps (> 1.75s)
+	items.GummyBee = os.clock() - 3.0
+	assert(not mov.IsGummyTouchFresh(), "Stale >2s GummyBee touch must not pass freshness check")
+	items.GummyBee = os.clock()
+	assert(mov.IsGummyTouchFresh(), "Fresh GummyBee touch must pass")
+
+	-- 4. When Gummy Bee prompt never triggers -> aborts cleanly WITHOUT wasting Gumdrops!
+	local saved_root = MockState.Root
+	local saved_hum = MockState.Humanoid
+	MockState.Root = { Position = Vector3.new(268, 68, -42), AssemblyLinearVelocity = Vector3.new(0, 0, 0) }
+	MockState.Humanoid = { Health = 100, Move = function() end }
+	-- Add Magnitude on Vector3 subtraction for Move() checks
+	local saved_v3 = Vector3
+	Vector3 = {
+		zero = { X = 0, Y = 0, Z = 0 },
+		new = function(x, y, z)
+			local m = math.sqrt(x*x + y*y + z*z)
+			return setmetatable({ X = x, Y = y, Z = z, Magnitude = m }, {
+				__add = function(a, b) return Vector3.new(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end,
+				__sub = function(a, b) return Vector3.new(a.X - b.X, a.Y - b.Y, a.Z - b.Z) end,
+			})
+		end,
+	}
+	MockState.Root.Position = Vector3.new(268, 68, -42)
+	fake_plat.Position = Vector3.new(270, 68, -50)
+	fake_statue_part.Position = Vector3.new(270, 78, -50)
+
+	trigger_on_jump = false
+	gumdrop_fires = 0
+	climb_jumps = 0
+	local entered_fail = mov.Move(Vector3.new(273, 25270, -785), "Glue Dispenser")
+	assert(entered_fail == false and gumdrop_fires == 0 and climb_jumps >= 1,
+		"Must NOT waste Gumdrops when Gummy Bee did not ask! fires=" .. tostring(gumdrop_fires) .. " jumps=" .. tostring(climb_jumps))
+
+	-- 5. When Gummy Bee prompt fires on climb -> throws Gumdrops once and teleports into lair
+	trigger_on_jump = true
+	gumdrop_fires = 0
+	MOCK_REMOTES.Event.PlayerActivesCommand = function(data)
+		if data and data.Name == "Gumdrops" then
+			gumdrop_fires += 1
+			MockState.Root.Position = Vector3.new(273, 25270, -785) -- simulate BSS teleport to GummyBox.PortPos
+		end
+	end
+	local entered_ok = mov.Move(Vector3.new(273, 25270, -785), "Gummy Bear")
+	assert(entered_ok == true and gumdrop_fires == 1,
+		"Must enter Gummy Lair once prompt triggers! ok=" .. tostring(entered_ok) .. " fires=" .. tostring(gumdrop_fires))
+
+	Vector3 = saved_v3
+	MockState.Root = saved_root
+	MockState.Humanoid = saved_hum
+	workspace.FindFirstChild = old_ws_find
+	workspace.Cave = old_ws_cave
+	MOCK_REMOTES.Cache = saved_cache
+	MOCK_REMOTES.Event.PlayerActivesCommand = saved_active_cmd
+	RaycastParams = saved_rp
+	Enum = saved_enum
+	MODS["@s/services"] = saved_svc
+	MODS["@s/movement/pathfinding"] = saved_pf
+	MODS["@s/movement/walk"] = saved_walk
+	MODS["@s/movement"] = saved_mov
+	items.GummyBee = nil
+end)
+
 print("PASS_UNITS: original suite and regression checks passed")

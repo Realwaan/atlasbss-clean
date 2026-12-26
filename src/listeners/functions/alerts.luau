@@ -5,26 +5,15 @@ const StateHooks = require("@s/listeners/state")
 const Hooks = StateHooks.List
 const Items = StateHooks.Items
 
-const func = getconnections(Events.ReceiveAlert.OnClientEvent)[1].Function
+const conns = if type(getconnections) == "function" and Events and Events.ReceiveAlert
+	then getconnections(Events.ReceiveAlert.OnClientEvent)
+	else nil
+const func = if conns and conns[1] then conns[1].Function else nil
 local original: (...unknown) -> ...unknown
 
 const function on_event(text: string, ...: unknown): ...unknown
-	if text == "The Gummy Bee wants Gumdrops" then
+	if type(text) == "string" and string.find(text, "The Gummy Bee wants", 1, true) then
 		Items.GummyBee = os.clock()
-
-		task.spawn(function()
-			const root = State.Root
-			const claimer = workspace.Toys:FindFirstChild("Gummy Bee Claimer")
-			const platform = if claimer then claimer:FindFirstChild("Platform") else nil
-
-			if platform and platform:IsA("BasePart") then
-				while (root.Position - platform.Position).Magnitude < 50 do
-					task.wait(1)
-				end
-			end
-
-			Items.GummyBee = nil
-		end)
 	end
 
 	return original(text, ...)
