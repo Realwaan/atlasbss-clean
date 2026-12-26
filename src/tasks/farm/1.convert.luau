@@ -1,6 +1,8 @@
 const Types = require("@s/types")
 const Manager = require("@s/core/manager")
-const StateConfig = require("@s/core/config").State
+const Config = require("@s/core/config")
+const StateConfig = Config.State
+const ConfigValues = Config.Values
 
 const Remotes = require("@s/remotes")
 const Cache = Remotes.Cache
@@ -10,6 +12,9 @@ const Materials = require("@s/features/materials").Run
 const FindField = require("@s/movement/field").Find
 const Equip = require("@s/features/equipment").Equip
 const Move = require("@s/movement").Move
+const Tween = require("@s/movement/tween")
+const TweenTo = Tween.TweenTo
+const HoldAt = Tween.HoldAt
 const WalkTo = require("@s/movement/walk").WalkTo
 
 const FESTIVE_GIFT_ICON = "1874564120"
@@ -453,8 +458,17 @@ Manager.Add("convert", function(context, rbc)
 								rp.FilterDescendantsInstances = { State.Character, collectibles }
 								const blocked = workspace:Raycast(root_pos, Vector3.new(dx, dy, dz), rp)
 								if not blocked then
-									WalkTo(State.Humanoid, root, tok_pos, 4)
-									task.wait(0.3)
+									if ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true then
+										const gift_done = function(): boolean
+											return Context.Cancelled == true or tok.Parent == nil or tok.Transparency >= 0.9
+										end
+										if TweenTo(tok_pos, ConfigValues["tween_speed"], false, true, gift_done) then
+											HoldAt(tok_pos, 0.28, gift_done, true)
+										end
+									else
+										WalkTo(State.Humanoid, root, tok_pos, 4)
+										task.wait(0.3)
+									end
 									break
 								end
 							end

@@ -245,7 +245,7 @@ check("Visual toggles preserve original visibility and clean up respawn listener
 	end
 	MockScreenGui.Enabled = false
 	MockScreenGui.IsA = function(_, kind) return kind == "ScreenGui" end
-	MODS["@s/movement/tween"] = MODS["@s/movement/tween"] or { TweenTo = function() return true end }
+	MODS["@s/movement/tween"] = MODS["@s/movement/tween"] or { TweenTo = function() return true end, HoldAt = function() return true end }
 	local listeners = load_mod("core/listeners", "@s/core/listeners")
 	local settings = load_mod("ui_config_actions/9.settings", "@s/ui_config_actions/9.settings")
 	settings.RestoreVisuals()
@@ -1117,6 +1117,196 @@ check("v1.13.3: Context.FarmClaimed prevents 39.setfield & lower farm tasks from
 	local res_free = registered_tasks.setfield(MockState.Context)
 	assert(res_free == "farm" and MockState.FieldName == "Pumpkin Patch",
 		"39.setfield must farm default field when no higher task claimed the farm turn")
+end)
+
+check("v1.13.4: Accurate tween token collection (tight in-field radius, HoldAt server confirm, ResolveTweenY, Destroy cleanup)", function()
+	local saved_svc = MODS["@s/services"]
+	local saved_tween = MODS["@s/movement/tween"]
+	local saved_mov = MODS["@s/movement"]
+	local saved_walk = MODS["@s/movement/walk"]
+	local saved_pf = MODS["@s/movement/pathfinding"]
+	local saved_v3 = Vector3
+	local saved_cf = CFrame
+	local saved_enum = Enum
+	local saved_ti = TweenInfo
+	local saved_rp = RaycastParams
+	local saved_root = MockState.Root
+	local saved_hum = MockState.Humanoid
+	local saved_char = MockState.Character
+	local saved_fpos = MockState.FieldPosition
+	local saved_ws_cave = workspace.Cave
+	local saved_getconn = getconnections
+	local saved_hookfn = hookfunction
+	local saved_newccl = newcclosure
+
+	local function v3(x, y, z)
+		return setmetatable({ X = x, Y = y, Z = z }, {
+			__add = function(a, b) return v3(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end,
+			__sub = function(a, b)
+				local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
+				return setmetatable({ X = dx, Y = dy, Z = dz, Magnitude = math.sqrt(dx * dx + dy * dy + dz * dz) }, getmetatable(a))
+			end,
+		})
+	end
+	Vector3 = { new = v3, zero = v3(0, 0, 0) }
+	CFrame = { new = function(v) return { Position = v } end }
+	Enum = { EasingStyle = { Linear = 1 }, EasingDirection = { Out = 1 }, RaycastFilterType = { Include = 1 } }
+	TweenInfo = { new = function(dur, style, dir) return { Time = dur, EasingStyle = style, EasingDirection = dir } end }
+	RaycastParams = { new = function() return {} end }
+	workspace.Cave = {}
+
+	local tween_plays = 0
+	local hb_waits = 0
+	local stepped_sig = signal()
+	local hb_sig = signal()
+	local on_hb_wait = nil
+	hb_sig.Wait = function()
+		hb_waits += 1
+		if on_hb_wait then on_hb_wait(hb_waits) end
+		return 0.016
+	end
+	local pre_sig = signal()
+	pre_sig.Wait = function() return 0.016 end
+
+	local svc = {}
+	for k, val in pairs(saved_svc) do svc[k] = val end
+	svc.RunService = { Heartbeat = hb_sig, PreRender = pre_sig, Stepped = stepped_sig }
+	svc.TweenService = {
+		Create = function(_, inst, info, props)
+			local done_cb
+			return {
+				Completed = { Connect = function(_, fn) done_cb = fn; return { Disconnect = function() end } end },
+				Play = function()
+					tween_plays += 1
+					inst.Position = props.CFrame.Position
+					if done_cb then done_cb() end
+				end,
+				Cancel = function() end,
+			}
+		end,
+	}
+	MODS["@s/services"] = svc
+	MODS["@s/movement/walk"] = {
+		Stopped = function(h) return h.Health == 0 or MockState.Context.Cancelled == true end,
+		WalkTo = function() return true end,
+		Jump = function() end,
+		WaitUntilLanded = function() return true end,
+	}
+	MODS["@s/movement/pathfinding"] = { Pathfind = function() return true end }
+
+	local char_part = { Parent = {}, CanCollide = true, IsA = function(_, c) return c == "BasePart" end }
+	MockState.Character = { GetDescendants = function() return { char_part } end }
+	MockState.Humanoid = { Health = 100, WalkSpeed = 28, Move = function() end }
+	MockState.Root = make_part(v3(0, 7, 0))
+	MockState.FieldPosition = v3(0, 4, 0) -- stand_y = 7.0
+	MockState.Context.Cancelled = nil
+	MockState.Context.Cancelled2 = nil
+
+	local tween_mod = load_mod("movement/tween", "@s/movement/tween")
+	MODS["@s/movement/tween"] = tween_mod
+	local mov = load_mod("movement/init", "@s/movement")
+	MODS["@s/movement"] = mov
+
+	Config.Set("tween_enabled", true, true)
+	Config.Set("tween_farm", true, true)
+	Config.Set("tween_speed", 100, true)
+
+	-- 1. Close in-field token (3.5 studs away) MUST actually tween (old code skipped <= 4 studs!)
+	tween_plays = 0
+	assert(tween_mod.TweenTo(v3(3.5, 7, 0), 100, false, true) == true)
+	assert(tween_plays == 1 and math.abs(MockState.Root.Position.X - 3.5) < 0.01,
+		"in_field TweenTo must move onto 3.5-stud targets! plays=" .. tostring(tween_plays))
+	assert(char_part.CanCollide == true, "CanCollide must be restored after TweenTo")
+
+	-- 2. Early should_abort stops TweenTo before playing
+	tween_plays = 0
+	assert(tween_mod.TweenTo(v3(50, 7, 0), 100, false, true, function() return true end) == false)
+	assert(tween_plays == 0, "should_abort=true must abort before tween plays")
+
+	-- 3. ResolveTweenY safety: flat/sprinkler/cloud -> stand_y=7; low token -> floor-safe inside 3D <5 sphere
+	assert(mov.ResolveTweenY(0, 12, false, false) == 7.0, "flat flower target must recover to stand_y=7.0")
+	assert(mov.ResolveTweenY(4, 7, false, false) == 7.0, "sprinkler target (bucket=nil) must stay at stand_y=7.0, not floor Y=4")
+	assert(mov.ResolveTweenY(22, 7, true, true) == 7.0, "cloud target must stay at ground stand_y=7.0")
+	local low_y = mov.ResolveTweenY(5.0, 7, true, false)
+	assert(low_y >= 6.5 and math.abs(low_y - 5.0) <= 2.5, "low token Y must stay floor-safe & within 2.5 studs of token: " .. tostring(low_y))
+
+	-- 4. FarmParticle with tracked server token: tweens to 3.5-stud token, waits in HoldAt until server clears bucket[id], returns false (chains to next token without 34.flower detour!)
+	local items = MODS["@s/listeners/state"].Items
+	items.TokensIdMap = items.TokensIdMap or {}
+	local tok_bucket = { [77] = v3(7.0, 6.5, 0) }
+	items.TokensIdMap[77] = { End = os.clock() + 10, Bucket1 = tok_bucket }
+	MockState.Root.Position = v3(3.5, 7, 0) -- 3.5 studs away from token #77
+	tween_plays = 0
+	hb_waits = 0
+	on_hb_wait = function(n)
+		if n >= 2 then
+			-- Simulate BSS server CollectibleEvent("Collect", { ID = 77 }) on Heartbeat #2
+			tok_bucket[77] = nil
+			items.TokensIdMap[77] = nil
+		end
+	end
+	local farm_res = mov.FarmParticle(v3(7.0, 6.5, 0), 4, tok_bucket, 77, true)
+	on_hb_wait = nil
+	assert(farm_res == false, "Tracked token pickup must return false so run_fallback() chains tokens instead of detouring to 34.flower")
+	assert(tween_plays == 1 and math.abs(MockState.Root.Position.X - 7.0) < 0.01,
+		"FarmParticle must tween onto close 3.5-stud token instead of skipping it")
+	assert(hb_waits == 2, "HoldAt must exit immediately when server clears bucket[id] (got waits=" .. tostring(hb_waits) .. ")")
+
+	-- 5. Non-token target (sprinkler/flower, bucket=nil) still returns true on arrival
+	MockState.Root.Position = v3(0, 7, 0)
+	assert(mov.FarmParticle(v3(15, 4, 0), 4) == true, "Non-token FarmParticle (sprinkler/flower) must return true on arrival")
+	assert(math.abs(MockState.Root.Position.Y - 7.0) < 0.01, "Sprinkler tween must land at stand_y=7.0, not underground Y=4")
+
+	-- 6. CollectibleEvent("Destroy", id) immediately purges token from bucket & TokensIdMap
+	local hooked_cb = nil
+	local orig_called = 0
+	MOCK_REMOTES.Events = MOCK_REMOTES.Events or {}
+	MOCK_REMOTES.Events.CollectibleEvent = { OnClientEvent = {} }
+	getconnections = function()
+		return { { Function = function() orig_called += 1 end } }
+	end
+	newcclosure = function(f) return f end
+	hookfunction = function(orig, repl)
+		hooked_cb = repl
+		return orig
+	end
+	items.Field = items.Field or {}
+	items.Field["Rose Field"] = {
+		Token = {}, PriorityToken = {}, PriorityTokenLoot = {},
+		TreatToken = {}, TokenLink = {}, BuffToken = {}, Petal = {},
+	}
+	local old_find_fld = MODS["@s/movement/field"].Find
+	MODS["@s/movement/field"].Find = function() return "Rose Field" end
+	MODS["@s/listeners/state"].List = MODS["@s/listeners/state"].List or {}
+	load_mod("utils/constants/priority_tokens", "@s/utils/constants/priority_tokens")
+	load_mod("listeners/functions/tokens", "@s/listeners/functions/tokens")
+	assert(hooked_cb ~= nil, "tokens listener hook did not install")
+	hooked_cb("Spawn", { ID = 909, Pos = v3(10, 7, 10), Dur = 10, Icon = "rbxassetid://999999" })
+	assert(items.TokensIdMap[909] ~= nil and items.Field["Rose Field"].Token[909] ~= nil, "Spawn must register token 909")
+	hooked_cb("Destroy", 909)
+	assert(items.TokensIdMap[909] == nil and items.Field["Rose Field"].Token[909] == nil, "Destroy event must purge token 909 immediately")
+
+	MODS["@s/movement/field"].Find = old_find_fld
+	getconnections = saved_getconn
+	hookfunction = saved_hookfn
+	newcclosure = saved_newccl
+	Config.Set("tween_farm", false, true)
+	Config.Set("tween_enabled", false, true)
+	Vector3 = saved_v3
+	CFrame = saved_cf
+	Enum = saved_enum
+	TweenInfo = saved_ti
+	RaycastParams = saved_rp
+	workspace.Cave = saved_ws_cave
+	MockState.Root = saved_root
+	MockState.Humanoid = saved_hum
+	MockState.Character = saved_char
+	MockState.FieldPosition = saved_fpos
+	MODS["@s/services"] = saved_svc
+	MODS["@s/movement/tween"] = saved_tween
+	MODS["@s/movement"] = saved_mov
+	MODS["@s/movement/walk"] = saved_walk
+	MODS["@s/movement/pathfinding"] = saved_pf
 end)
 
 print("PASS_UNITS: original suite and regression checks passed")

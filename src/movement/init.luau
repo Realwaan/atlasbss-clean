@@ -17,7 +17,9 @@ const Shops = require("@s/movement/shops")
 
 const Pathfind = require("@s/movement/pathfinding").Pathfind
 const Kinematics = require("@s/movement/pathfinding/kinematics")
-const TweenTo = require("@s/movement/tween").TweenTo
+const Tween = require("@s/movement/tween")
+const TweenTo = Tween.TweenTo
+const HoldAt = Tween.HoldAt
 const Walk = require("@s/movement/walk")
 const Stopped = Walk.Stopped
 
@@ -317,6 +319,29 @@ const CLOUD_BOOSTS = {
 	"Cloud Boost",
 	"Cloud Boost+",
 }
+const TOKEN_CONFIRM_TIMEOUT = 0.28
+const TWEEN_TOKEN_ARRIVE_XZ_SQ = 4.0 -- 2.0 studs XZ
+const TWEEN_TOKEN_ARRIVE_3D_SQ = 16.0 -- < 4.0 studs 3D (strictly inside BSS < 5.0 stud sphere)
+const MOVING_DRIFT_SQ = 12.25 -- 3.5 studs
+
+const function resolve_tween_y(ty: number, player_y: number, has_bucket: boolean, is_cloud: boolean?): number
+	const field_pos = State.FieldPosition
+	const stand_y = if field_pos then field_pos.Y + 3.0 else player_y
+	if is_cloud or not has_bucket or ty == 0 then
+		if field_pos and math.abs(stand_y - player_y) <= 12 then
+			return stand_y
+		end
+		return player_y
+	end
+	if math.abs(ty - stand_y) > 10 then
+		return if field_pos and math.abs(stand_y - player_y) <= 12 then stand_y else player_y
+	end
+	const floor_safe = math.max(ty, stand_y - 0.5)
+	if floor_safe - ty > 2.5 then
+		return ty + 2.5
+	end
+	return floor_safe
+end
 
 const function FarmParticle<K, V>(
 	target: Vector3 | BasePart,
@@ -337,10 +362,13 @@ const function FarmParticle<K, V>(
 	const static_x = if static_pos then static_pos.X else 0
 	const static_y = if static_pos then static_pos.Y else 0
 	const static_z = if static_pos then static_pos.Z else 0
+	const tokens_id_map = Items.TokensIdMap
+	const max_tween_hops = if moving then 8 else 4
 
 	local walking = nil
 	local win_dt = 0
 	local win_start_dist: number? = nil
+	local tween_hops = 0
 	local player_pos = root.Position
 
 	while true do
@@ -360,7 +388,47 @@ const function FarmParticle<K, V>(
 		const dz = tz - player_pos.Z
 		const distance = dx * dx + dz * dz
 
-		if distance < range_sq then
+		const use_tween = StateConfig["tween_enabled"] == true and StateConfig["tween_farm"] == true
+		const is_tracked_token = remove == true
+			and bucket ~= nil
+			and id ~= nil
+			and tokens_id_map ~= nil
+			and (tokens_id_map :: any)[id] ~= nil
+
+		if use_tween and is_tracked_token then
+			const target_y = resolve_tween_y(ty, player_pos.Y, true, cloud)
+			const dy_tok = ty - player_pos.Y
+			const dy_goal = math.abs(target_y - player_pos.Y)
+
+			if
+				distance <= TWEEN_TOKEN_ARRIVE_XZ_SQ
+				and dy_goal <= 1.5
+				and (distance + dy_tok * dy_tok) < TWEEN_TOKEN_ARRIVE_3D_SQ
+			then
+				const exact_pos = Vector3.new(tx, ty, tz)
+				const hold_pos = Vector3.new(tx, target_y, tz)
+				const is_collected = function(): boolean
+					return Context.Cancelled == true
+						or Context.Cancelled2 == true
+						or (bucket :: any)[id] == nil
+						or (tokens_id_map :: any)[id] == nil
+				end
+
+				if HoldAt then
+					HoldAt(hold_pos, TOKEN_CONFIRM_TIMEOUT, is_collected, true, exact_pos)
+				else
+					Heartbeat:Wait()
+				end
+
+				const b_any: any = bucket
+				if b_any[id] ~= nil then
+					b_any[id] = nil
+				end
+				-- Return false just like walking when BSS server collects a token so run_fallback()
+				-- immediately chains to the next token instead of detouring to 34.flower
+				return false
+			end
+		elseif distance < range_sq then
 			if cloud then
 				const now = os.time()
 				for _, v in CLOUD_BOOSTS do
@@ -380,6 +448,9 @@ const function FarmParticle<K, V>(
 					continue
 				end
 			else
+				if use_tween and remove and bucket and id then
+					Heartbeat:Wait()
+				end
 				if collect and id then
 					Items.PreciseCollected[id] = true
 				elseif remove and bucket and id then
@@ -390,9 +461,46 @@ const function FarmParticle<K, V>(
 			end
 		end
 
-		if StateConfig["tween_enabled"] == true and StateConfig["tween_farm"] == true then
-			const target_y = if ty > 1 and math.abs(ty - player_pos.Y) <= 10 then ty else player_pos.Y
-			if not TweenTo(Vector3.new(tx, target_y, tz), StateConfig["tween_speed"], false, true) then
+		if use_tween then
+			tween_hops += 1
+			if tween_hops > max_tween_hops then
+				if remove and bucket and id then
+					const b_any: any = bucket
+					b_any[id] = nil
+				end
+				return false
+			end
+
+			const target_y = resolve_tween_y(ty, player_pos.Y, bucket ~= nil, cloud)
+			const aim_x, aim_z = tx, tz
+			local drifted = false
+			const should_abort = if moving or (bucket ~= nil and id ~= nil)
+				then function(): boolean
+					if bucket and id and not (bucket :: any)[id] then
+						return true
+					end
+					if is_tracked_token and (tokens_id_map :: any)[id] == nil then
+						return true
+					end
+					if moving then
+						const cur = (target :: any).Position
+						const mx = cur.X - aim_x
+						const mz = cur.Z - aim_z
+						if mx * mx + mz * mz > MOVING_DRIFT_SQ then
+							drifted = true
+							return true
+						end
+					end
+					return false
+				end
+				else nil
+
+			const ok = TweenTo(Vector3.new(tx, target_y, tz), StateConfig["tween_speed"], false, true, should_abort)
+			if not ok then
+				if drifted and not Context.Cancelled and not Context.Cancelled2 and (not bucket or not id or (bucket :: any)[id]) then
+					player_pos = root.Position
+					continue
+				end
 				return false
 			end
 			walking = true
@@ -460,4 +568,5 @@ return {
 	IsLairDestination = is_lair_destination,
 	IsGummyTouchFresh = is_gummy_touch_fresh,
 	GetGummyStatueTarget = get_gummy_statue_target,
+	ResolveTweenY = resolve_tween_y,
 }

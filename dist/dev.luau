@@ -33,7 +33,7 @@ end
 _G.dev = true
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.13.3"
+return "Atlas Clean v1.13.4"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -11450,10 +11450,9 @@ local function on_event(name, t)
 		if not StateConfig.hide_tokens or StateConfig.hide_honey_tokens and icon ~= "rbxassetid://1472135114" then
 			return original(name, data)
 		end
-	elseif name == "Collect" then
-		local data = t
-		local id = data.ID
-		local token = TokensIdMap[id]
+	elseif name == "Collect" or name == "Destroy" then
+		local id = if type(t) == "table" then (t).ID else (t)
+		local token = if id ~= nil then TokensIdMap[id] else nil
 
 		if token then
 			TokensIdMap[id] = nil
@@ -12271,7 +12270,9 @@ local Shops = __ATLAS_REQUIRE("@s/movement/shops")
 
 local Pathfind = __ATLAS_REQUIRE("@s/movement/pathfinding").Pathfind
 local Kinematics = __ATLAS_REQUIRE("@s/movement/pathfinding/kinematics")
-local TweenTo = __ATLAS_REQUIRE("@s/movement/tween").TweenTo
+local Tween = __ATLAS_REQUIRE("@s/movement/tween")
+local TweenTo = Tween.TweenTo
+local HoldAt = Tween.HoldAt
 local Walk = __ATLAS_REQUIRE("@s/movement/walk")
 local Stopped = Walk.Stopped
 
@@ -12571,6 +12572,29 @@ local CLOUD_BOOSTS = {
 	"Cloud Boost",
 	"Cloud Boost+",
 }
+local TOKEN_CONFIRM_TIMEOUT = 0.28
+local TWEEN_TOKEN_ARRIVE_XZ_SQ = 4.0 -- 2.0 studs XZ
+local TWEEN_TOKEN_ARRIVE_3D_SQ = 16.0 -- < 4.0 studs 3D (strictly inside BSS < 5.0 stud sphere)
+local MOVING_DRIFT_SQ = 12.25 -- 3.5 studs
+
+local function resolve_tween_y(ty, player_y, has_bucket, is_cloud)
+	local field_pos = State.FieldPosition
+	local stand_y = if field_pos then field_pos.Y + 3.0 else player_y
+	if is_cloud or not has_bucket or ty == 0 then
+		if field_pos and math.abs(stand_y - player_y) <= 12 then
+			return stand_y
+		end
+		return player_y
+	end
+	if math.abs(ty - stand_y) > 10 then
+		return if field_pos and math.abs(stand_y - player_y) <= 12 then stand_y else player_y
+	end
+	local floor_safe = math.max(ty, stand_y - 0.5)
+	if floor_safe - ty > 2.5 then
+		return ty + 2.5
+	end
+	return floor_safe
+end
 
 local function FarmParticle(
 	target,
@@ -12591,10 +12615,13 @@ local function FarmParticle(
 	local static_x = if static_pos then static_pos.X else 0
 	local static_y = if static_pos then static_pos.Y else 0
 	local static_z = if static_pos then static_pos.Z else 0
+	local tokens_id_map = Items.TokensIdMap
+	local max_tween_hops = if moving then 8 else 4
 
 	local walking = nil
 	local win_dt = 0
 	local win_start_dist = nil
+	local tween_hops = 0
 	local player_pos = root.Position
 
 	while true do
@@ -12614,7 +12641,47 @@ local function FarmParticle(
 		local dz = tz - player_pos.Z
 		local distance = dx * dx + dz * dz
 
-		if distance < range_sq then
+		local use_tween = StateConfig["tween_enabled"] == true and StateConfig["tween_farm"] == true
+		local is_tracked_token = remove == true
+			and bucket ~= nil
+			and id ~= nil
+			and tokens_id_map ~= nil
+			and (tokens_id_map)[id] ~= nil
+
+		if use_tween and is_tracked_token then
+			local target_y = resolve_tween_y(ty, player_pos.Y, true, cloud)
+			local dy_tok = ty - player_pos.Y
+			local dy_goal = math.abs(target_y - player_pos.Y)
+
+			if
+				distance <= TWEEN_TOKEN_ARRIVE_XZ_SQ
+				and dy_goal <= 1.5
+				and (distance + dy_tok * dy_tok) < TWEEN_TOKEN_ARRIVE_3D_SQ
+			then
+				local exact_pos = Vector3.new(tx, ty, tz)
+				local hold_pos = Vector3.new(tx, target_y, tz)
+				local is_collected = function()
+					return Context.Cancelled == true
+						or Context.Cancelled2 == true
+						or (bucket)[id] == nil
+						or (tokens_id_map)[id] == nil
+				end
+
+				if HoldAt then
+					HoldAt(hold_pos, TOKEN_CONFIRM_TIMEOUT, is_collected, true, exact_pos)
+				else
+					Heartbeat:Wait()
+				end
+
+				local b_any = bucket
+				if b_any[id] ~= nil then
+					b_any[id] = nil
+				end
+				-- Return false just like walking when BSS server collects a token so run_fallback()
+				-- immediately chains to the next token instead of detouring to 34.flower
+				return false
+			end
+		elseif distance < range_sq then
 			if cloud then
 				local now = os.time()
 				for _, v in CLOUD_BOOSTS do
@@ -12634,6 +12701,9 @@ local function FarmParticle(
 					continue
 				end
 			else
+				if use_tween and remove and bucket and id then
+					Heartbeat:Wait()
+				end
 				if collect and id then
 					Items.PreciseCollected[id] = true
 				elseif remove and bucket and id then
@@ -12644,9 +12714,46 @@ local function FarmParticle(
 			end
 		end
 
-		if StateConfig["tween_enabled"] == true and StateConfig["tween_farm"] == true then
-			local target_y = if ty > 1 and math.abs(ty - player_pos.Y) <= 10 then ty else player_pos.Y
-			if not TweenTo(Vector3.new(tx, target_y, tz), StateConfig["tween_speed"], false, true) then
+		if use_tween then
+			tween_hops += 1
+			if tween_hops > max_tween_hops then
+				if remove and bucket and id then
+					local b_any = bucket
+					b_any[id] = nil
+				end
+				return false
+			end
+
+			local target_y = resolve_tween_y(ty, player_pos.Y, bucket ~= nil, cloud)
+			local aim_x, aim_z = tx, tz
+			local drifted = false
+			local should_abort = if moving or (bucket ~= nil and id ~= nil)
+				then function()
+					if bucket and id and not (bucket)[id] then
+						return true
+					end
+					if is_tracked_token and (tokens_id_map)[id] == nil then
+						return true
+					end
+					if moving then
+						local cur = (target).Position
+						local mx = cur.X - aim_x
+						local mz = cur.Z - aim_z
+						if mx * mx + mz * mz > MOVING_DRIFT_SQ then
+							drifted = true
+							return true
+						end
+					end
+					return false
+				end
+				else nil
+
+			local ok = TweenTo(Vector3.new(tx, target_y, tz), StateConfig["tween_speed"], false, true, should_abort)
+			if not ok then
+				if drifted and not Context.Cancelled and not Context.Cancelled2 and (not bucket or not id or (bucket)[id]) then
+					player_pos = root.Position
+					continue
+				end
 				return false
 			end
 			walking = true
@@ -12714,6 +12821,7 @@ return {
 	IsLairDestination = is_lair_destination,
 	IsGummyTouchFresh = is_gummy_touch_fresh,
 	GetGummyStatueTarget = get_gummy_statue_target,
+	ResolveTweenY = resolve_tween_y,
 }
 end
 
@@ -15545,7 +15653,8 @@ local StateConfig = __ATLAS_REQUIRE("@s/core/config").Values
 
 local Services = __ATLAS_REQUIRE("@s/services")
 local TweenService = Services.TweenService
-local Heartbeat = Services.RunService.Heartbeat
+local RunService = Services.RunService
+local Heartbeat = RunService.Heartbeat
 
 local Walk = __ATLAS_REQUIRE("@s/movement/walk")
 local Stopped = Walk.Stopped
@@ -15554,6 +15663,9 @@ local DEFAULT_TWEEN_SPEED = 65
 local MIN_TWEEN_SPEED = 16
 local MAX_TWEEN_SPEED = 200
 local ARRIVAL_RADIUS = 12
+local FIELD_ARRIVAL_RADIUS = 2.5
+local SKIP_RADIUS = 4
+local FIELD_SKIP_RADIUS = 0.75
 
 local function set_noclip(character)
 	local saved = {}
@@ -15569,6 +15681,16 @@ local function set_noclip(character)
 		end
 	end)
 	return saved
+end
+
+local function enforce_noclip(saved)
+	pcall(function()
+		for part in saved do
+			if part and part.Parent and part.CanCollide then
+				part.CanCollide = false
+			end
+		end
+	end)
 end
 
 local function restore_noclip(saved)
@@ -15588,7 +15710,27 @@ local function zero_velocity(root)
 	end)
 end
 
-local function TweenTo(target, speed, force, in_field)
+local function make_goal_cf(root, target)
+	local cur_cf = (root).CFrame
+	if cur_cf and typeof(cur_cf) == "CFrame" and type((CFrame).Angles) == "function" then
+		local ok, _, ry = pcall(function()
+			local _, y = cur_cf:ToOrientation()
+			return nil, y
+		end)
+		if ok and type(ry) == "number" then
+			return CFrame.new(target) * (CFrame).Angles(0, ry, 0)
+		end
+	end
+	return CFrame.new(target)
+end
+
+local function TweenTo(
+	target,
+	speed,
+	force,
+	in_field,
+	should_abort
+)
 	local character = State.Character
 	local humanoid = State.Humanoid
 	local root = State.Root
@@ -15599,9 +15741,14 @@ local function TweenTo(target, speed, force, in_field)
 	if in_field and Context.Cancelled2 then
 		return false
 	end
+	if should_abort and should_abort() then
+		return false
+	end
 
 	local distance = (root.Position - target).Magnitude
-	if distance <= 4 then
+	local skip_r = if in_field then FIELD_SKIP_RADIUS else SKIP_RADIUS
+	if distance <= skip_r then
+		zero_velocity(root)
 		return true
 	end
 
@@ -15610,7 +15757,9 @@ local function TweenTo(target, speed, force, in_field)
 		elseif type(StateConfig["tween_speed"]) == "number" then StateConfig["tween_speed"]
 		else DEFAULT_TWEEN_SPEED
 	local spd = math.clamp(raw_speed, MIN_TWEEN_SPEED, MAX_TWEEN_SPEED)
-	local duration = math.clamp(distance / spd, 0.05, 30)
+	local min_dur = if in_field then 0.02 else 0.05
+	local max_dur = if in_field then 15 else 30
+	local duration = math.clamp(distance / spd, min_dur, max_dur)
 
 	local saved_collide = set_noclip(character)
 	pcall(function()
@@ -15618,13 +15767,23 @@ local function TweenTo(target, speed, force, in_field)
 	end)
 	zero_velocity(root)
 
+	local goal_cf = make_goal_cf(root, target)
 	local info = TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
-	local tween = TweenService:Create(root, info, { CFrame = CFrame.new(target) })
+	local tween = TweenService:Create(root, info, { CFrame = goal_cf })
 
 	local finished = false
 	local completed_conn = tween.Completed:Connect(function()
 		finished = true
 	end)
+
+	local stepped_conn = nil
+	local stepped = (RunService).Stepped
+	if stepped and type(stepped.Connect) == "function" then
+		stepped_conn = stepped:Connect(function()
+			enforce_noclip(saved_collide)
+			zero_velocity(root)
+		end)
+	end
 
 	tween:Play()
 
@@ -15637,6 +15796,7 @@ local function TweenTo(target, speed, force, in_field)
 			or not State.Active
 			or (not force and StateConfig["tween_enabled"] ~= true)
 			or (in_field and (Context.Cancelled2 or StateConfig["tween_farm"] ~= true))
+			or (should_abort ~= nil and should_abort())
 		then
 			aborted = true
 			break
@@ -15655,6 +15815,17 @@ local function TweenTo(target, speed, force, in_field)
 			completed_conn:Disconnect()
 		end)
 	end
+	if stepped_conn then
+		pcall(function()
+			stepped_conn:Disconnect()
+		end)
+	end
+
+	if finished and not aborted and not Stopped(humanoid) then
+		pcall(function()
+			root.CFrame = goal_cf
+		end)
+	end
 
 	zero_velocity(root)
 	restore_noclip(saved_collide)
@@ -15663,11 +15834,70 @@ local function TweenTo(target, speed, force, in_field)
 		return false
 	end
 
-	return (root.Position - target).Magnitude <= ARRIVAL_RADIUS
+	local arrival_r = if in_field then FIELD_ARRIVAL_RADIUS else ARRIVAL_RADIUS
+	return (root.Position - target).Magnitude <= arrival_r
+end
+
+local function HoldAt(
+	target,
+	max_duration,
+	is_done,
+	in_field,
+	exact_fallback
+)
+	local humanoid = State.Humanoid
+	local root = State.Root
+	if not root or not humanoid or Stopped(humanoid) or not State.Active then
+		return false
+	end
+	if is_done() then
+		return true
+	end
+
+	local goal_cf = make_goal_cf(root, target)
+	local shifted = false
+	local start = os.clock()
+	local mid = start + max_duration * 0.5
+	local deadline = start + max_duration
+
+	pcall(function()
+		humanoid:Move(Vector3.zero, false)
+	end)
+
+	while os.clock() < deadline do
+		if is_done() then
+			return true
+		end
+		if
+			Stopped(humanoid)
+			or not State.Active
+			or (in_field and (Context.Cancelled2 or StateConfig["tween_farm"] ~= true))
+		then
+			return false
+		end
+
+		if not shifted and exact_fallback and os.clock() >= mid then
+			shifted = true
+			if (root.Position - exact_fallback).Magnitude > 1.0 then
+				goal_cf = make_goal_cf(root, exact_fallback)
+			end
+		end
+
+		pcall(function()
+			if typeof((root).CFrame) == "CFrame" then
+				root.CFrame = goal_cf
+			end
+		end)
+		zero_velocity(root)
+		Heartbeat:Wait()
+	end
+
+	return is_done()
 end
 
 return {
 	TweenTo = TweenTo,
+	HoldAt = HoldAt,
 }
 end
 
@@ -17070,7 +17300,9 @@ end
 __ATLAS_MODS["@s/tasks/farm/1.convert"] = function()
 local Types = __ATLAS_REQUIRE("@s/types")
 local Manager = __ATLAS_REQUIRE("@s/core/manager")
-local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local StateConfig = Config.State
+local ConfigValues = Config.Values
 
 local Remotes = __ATLAS_REQUIRE("@s/remotes")
 local Cache = Remotes.Cache
@@ -17080,6 +17312,9 @@ local Materials = __ATLAS_REQUIRE("@s/features/materials").Run
 local FindField = __ATLAS_REQUIRE("@s/movement/field").Find
 local Equip = __ATLAS_REQUIRE("@s/features/equipment").Equip
 local Move = __ATLAS_REQUIRE("@s/movement").Move
+local Tween = __ATLAS_REQUIRE("@s/movement/tween")
+local TweenTo = Tween.TweenTo
+local HoldAt = Tween.HoldAt
 local WalkTo = __ATLAS_REQUIRE("@s/movement/walk").WalkTo
 
 local FESTIVE_GIFT_ICON = "1874564120"
@@ -17523,8 +17758,17 @@ Manager.Add("convert", function(context, rbc)
 								rp.FilterDescendantsInstances = { State.Character, collectibles }
 								local blocked = workspace:Raycast(root_pos, Vector3.new(dx, dy, dz), rp)
 								if not blocked then
-									WalkTo(State.Humanoid, root, tok_pos, 4)
-									task.wait(0.3)
+									if ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true then
+										local gift_done = function()
+											return Context.Cancelled == true or tok.Parent == nil or tok.Transparency >= 0.9
+										end
+										if TweenTo(tok_pos, ConfigValues["tween_speed"], false, true, gift_done) then
+											HoldAt(tok_pos, 0.28, gift_done, true)
+										end
+									else
+										WalkTo(State.Humanoid, root, tok_pos, 4)
+										task.wait(0.3)
+									end
 									break
 								end
 							end
@@ -18370,6 +18614,8 @@ local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 local Bucket = Items.DupedSmiley
 
 local Config = __ATLAS_REQUIRE("@s/core/config")
+local ConfigValues = Config.Values
+local TweenTo = __ATLAS_REQUIRE("@s/movement/tween").TweenTo
 local Smiley = __ATLAS_REQUIRE("@s/utils/constants/smiley")
 local BearMorphIcons = __ATLAS_REQUIRE("@s/utils/constants/bear_morph")
 local GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
@@ -18507,7 +18753,24 @@ Manager.Add("dupedsmiley", function(context)
 	local mdz = nearest.Position.Z - sz
 	local mdist_sq = mdx * mdx + mdz * mdz
 
-	if mdist_sq >= 16 then
+	if ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true then
+		if mdist_sq >= 4 and not nearest.ChargeStart then
+			local stand_y = if State.FieldPosition then State.FieldPosition.Y + 3.0 else start_pos.Y
+			local ny = math.max(nearest.Position.Y, stand_y - 0.5)
+			TweenTo(
+				Vector3.new(nearest.Position.X, math.min(ny, nearest.Position.Y + 2.5), nearest.Position.Z),
+				ConfigValues["tween_speed"],
+				false,
+				true,
+				function()
+					return context.Cancelled == true
+						or context.Cancelled2 == true
+						or (id ~= nil and not Bucket[id])
+						or nearest.ChargeStart ~= nil
+				end
+			)
+		end
+	elseif mdist_sq >= 16 then
 		local inv = 1 / math.sqrt(mdist_sq)
 		local move_dir = Vector3.new(mdx * inv, 0, mdz * inv)
 		local start = os.clock()
@@ -18559,6 +18822,8 @@ local Manager = __ATLAS_REQUIRE("@s/core/manager")
 local State = __ATLAS_REQUIRE("@s/state")
 
 local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.DupedBear
+local ConfigValues = __ATLAS_REQUIRE("@s/core/config").Values
+local TweenTo = __ATLAS_REQUIRE("@s/movement/tween").TweenTo
 local BearMorphIcons = __ATLAS_REQUIRE("@s/utils/constants/bear_morph")
 local GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
 
@@ -18630,7 +18895,24 @@ Manager.Add("dupedbear", function(context)
 	local mdz = nearest.Position.Z - sz
 	local mdist_sq = mdx * mdx + mdz * mdz
 
-	if mdist_sq >= 16 then
+	if ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true then
+		if mdist_sq >= 4 and not nearest.ChargeStart then
+			local stand_y = if State.FieldPosition then State.FieldPosition.Y + 3.0 else start_pos.Y
+			local ny = math.max(nearest.Position.Y, stand_y - 0.5)
+			TweenTo(
+				Vector3.new(nearest.Position.X, math.min(ny, nearest.Position.Y + 2.5), nearest.Position.Z),
+				ConfigValues["tween_speed"],
+				false,
+				true,
+				function()
+					return context.Cancelled == true
+						or context.Cancelled2 == true
+						or (id ~= nil and not Bucket[id])
+						or nearest.ChargeStart ~= nil
+				end
+			)
+		end
+	elseif mdist_sq >= 16 then
 		local inv = 1 / math.sqrt(mdist_sq)
 		local move_dir = Vector3.new(mdx * inv, 0, mdz * inv)
 		local start = os.clock()
@@ -18682,7 +18964,10 @@ local Manager = __ATLAS_REQUIRE("@s/core/manager")
 local State = __ATLAS_REQUIRE("@s/state")
 
 local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.DupedTokens
-local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local Config = __ATLAS_REQUIRE("@s/core/config")
+local StateConfig = Config.State
+local ConfigValues = Config.Values
+local TweenTo = __ATLAS_REQUIRE("@s/movement/tween").TweenTo
 local DupedCatalog = __ATLAS_REQUIRE("@s/utils/constants/duped_tokens")
 
 local ICON_TO_NAME = {}
@@ -18765,7 +19050,24 @@ Manager.Add("dupedtokens", function(context)
 	local mdz = nearest.Position.Z - sz
 	local mdist_sq = mdx * mdx + mdz * mdz
 
-	if mdist_sq >= 16 then
+	if ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true then
+		if mdist_sq >= 4 and not nearest.ChargeStart then
+			local stand_y = if State.FieldPosition then State.FieldPosition.Y + 3.0 else start_pos.Y
+			local ny = math.max(nearest.Position.Y, stand_y - 0.5)
+			TweenTo(
+				Vector3.new(nearest.Position.X, math.min(ny, nearest.Position.Y + 2.5), nearest.Position.Z),
+				ConfigValues["tween_speed"],
+				false,
+				true,
+				function()
+					return context.Cancelled == true
+						or context.Cancelled2 == true
+						or (id ~= nil and not Bucket[id])
+						or nearest.ChargeStart ~= nil
+				end
+			)
+		end
+	elseif mdist_sq >= 16 then
 		local inv = 1 / math.sqrt(mdist_sq)
 		local move_dir = Vector3.new(mdx * inv, 0, mdz * inv)
 		local start = os.clock()
@@ -18960,6 +19262,8 @@ end
 __ATLAS_MODS["@s/tasks/farm/falling/farm"] = function()
 local Types = __ATLAS_REQUIRE("@s/types")
 local State = __ATLAS_REQUIRE("@s/state")
+local ConfigValues = __ATLAS_REQUIRE("@s/core/config").Values
+local TweenTo = __ATLAS_REQUIRE("@s/movement/tween").TweenTo
 local RunService = __ATLAS_REQUIRE("@s/services").RunService
 local PreRender = RunService.PreRender
 local Heartbeat = RunService.Heartbeat
@@ -19002,6 +19306,24 @@ return function(
 
 		if distance < eff_r_sq then
 			break
+		end
+
+		if ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true then
+			local stand_y = if State.FieldPosition then State.FieldPosition.Y + 3.0 else position.Y
+			local ok = TweenTo(
+				Vector3.new(tx, stand_y, tz),
+				ConfigValues["tween_speed"],
+				false,
+				true,
+				function()
+					return context.Cancelled == true or context.Cancelled2 == true or not bucket[target]
+				end
+			)
+			if not ok then
+				return false
+			end
+			position = root.Position
+			continue
 		end
 
 		if distance > 0 then
@@ -24797,6 +25119,9 @@ local Player = Services.LocalPlayer
 local Lighting = Services.Lighting
 local Field = __ATLAS_REQUIRE("@s/movement/field")
 local Move = __ATLAS_REQUIRE("@s/movement").Move
+local Tween = __ATLAS_REQUIRE("@s/movement/tween")
+local TweenTo = Tween.TweenTo
+local HoldAt = Tween.HoldAt
 local WalkTo = __ATLAS_REQUIRE("@s/movement/walk").WalkTo
 local DoMemoryMatch = __ATLAS_REQUIRE("@s/features/memory_match")
 local WindShrine = __ATLAS_REQUIRE("@s/features/wind_shrine")
@@ -24841,6 +25166,7 @@ local function sweep_nearby_toy_loot(origin, duration_sec)
 	local ox, oy, oz = origin.X, origin.Y, origin.Z
 	local deadline = os.clock() + duration_sec
 	while os.clock() < deadline and State.Active and not Context.Cancelled do
+		local best_tok = nil
 		local best_pos = nil
 		local best_dist_sq = SWEEP_RANGE_SQ
 		for _, tok in collectibles:GetChildren() do
@@ -24853,14 +25179,25 @@ local function sweep_nearby_toy_loot(origin, duration_sec)
 					local d_sq = dx * dx + dy * dy + dz * dz
 					if d_sq < best_dist_sq then
 						best_dist_sq = d_sq
+						best_tok = tok
 						best_pos = pos
 					end
 				end
 			end
 		end
-		if best_pos then
-			WalkTo(State.Humanoid, State.Root, best_pos, 4)
-			task.wait(0.2)
+		if best_pos and best_tok then
+			if StateConfig["tween_enabled"] == true and StateConfig["tween_farm"] == true then
+				local target_tok = best_tok
+				local tok_done = function()
+					return Context.Cancelled == true or target_tok.Parent == nil or target_tok.Transparency >= 0.9
+				end
+				if TweenTo(best_pos, StateConfig["tween_speed"], false, true, tok_done) then
+					HoldAt(best_pos, 0.25, tok_done, true)
+				end
+			else
+				WalkTo(State.Humanoid, State.Root, best_pos, 4)
+				task.wait(0.2)
+			end
 		else
 			task.wait(0.35)
 		end
@@ -28710,6 +29047,15 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.13.4 (Atlas Clean — Accurate Tween Token Collection)",
+		Changes = {
+			"Fixed TweenTo (movement/tween.luau): tight in-field skip (0.75 vs 4 studs) & arrival (2.5 vs 12 studs) radii, upright yaw-preserving CFrame (no rotation snapping), Stepped noclip/zero-velocity enforcement against Humanoid collision reset, exact post-tween CFrame pin, early should_abort cancellation, and HoldAt dwell helper",
+			"Fixed FarmParticle (movement/init.luau): matches BSS's exact 3D <5-stud server Collectible sphere (resolve_tween_y prevents floor clipping & hovering), confirms server CollectibleEvent('Collect'/'Destroy') via HoldAt (up to 0.28s, exits immediately on collect) instead of deleting tokens locally and bolting away, and returns false on tracked token pickup so run_fallback() chains token-to-token without detouring to random 34.flower spots",
+			"Added CollectibleEvent 'Destroy' cleanup in listeners/functions/tokens.luau so expired tokens never linger as ghost tween targets",
+			"Wired in-field tween_farm accuracy into falling showers/coconuts (falling/farm.luau), duped tokens/bear/smiley, toy loot sweeps (25.toys.luau), and Festive Gift pickup (1.convert.luau)",
+		},
+	},
 	{
 		Version = "v1.13.3 (Atlas Clean — Fix Quest / SetField Ping-Pong Scheduler Bug)",
 		Changes = {

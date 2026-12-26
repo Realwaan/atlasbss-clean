@@ -1,5 +1,7 @@
 const Types = require("@s/types")
 const State = require("@s/state")
+const ConfigValues = require("@s/core/config").Values
+const TweenTo = require("@s/movement/tween").TweenTo
 const RunService = require("@s/services").RunService
 const PreRender = RunService.PreRender
 const Heartbeat = RunService.Heartbeat
@@ -42,6 +44,24 @@ return function<V>(
 
 		if distance < eff_r_sq then
 			break
+		end
+
+		if ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true then
+			const stand_y = if State.FieldPosition then State.FieldPosition.Y + 3.0 else position.Y
+			const ok = TweenTo(
+				Vector3.new(tx, stand_y, tz),
+				ConfigValues["tween_speed"],
+				false,
+				true,
+				function()
+					return context.Cancelled == true or context.Cancelled2 == true or not bucket[target]
+				end
+			)
+			if not ok then
+				return false
+			end
+			position = root.Position
+			continue
 		end
 
 		if distance > 0 then

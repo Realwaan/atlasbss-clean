@@ -9,6 +9,9 @@ const Player = Services.LocalPlayer
 const Lighting = Services.Lighting
 const Field = require("@s/movement/field")
 const Move = require("@s/movement").Move
+const Tween = require("@s/movement/tween")
+const TweenTo = Tween.TweenTo
+const HoldAt = Tween.HoldAt
 const WalkTo = require("@s/movement/walk").WalkTo
 const DoMemoryMatch = require("@s/features/memory_match")
 const WindShrine = require("@s/features/wind_shrine")
@@ -53,6 +56,7 @@ const function sweep_nearby_toy_loot(origin: Vector3, duration_sec: number)
 	const ox, oy, oz = origin.X, origin.Y, origin.Z
 	const deadline = os.clock() + duration_sec
 	while os.clock() < deadline and State.Active and not Context.Cancelled do
+		local best_tok: BasePart? = nil
 		local best_pos: Vector3? = nil
 		local best_dist_sq = SWEEP_RANGE_SQ
 		for _, tok in collectibles:GetChildren() do
@@ -65,14 +69,25 @@ const function sweep_nearby_toy_loot(origin: Vector3, duration_sec: number)
 					const d_sq = dx * dx + dy * dy + dz * dz
 					if d_sq < best_dist_sq then
 						best_dist_sq = d_sq
+						best_tok = tok
 						best_pos = pos
 					end
 				end
 			end
 		end
-		if best_pos then
-			WalkTo(State.Humanoid, State.Root, best_pos, 4)
-			task.wait(0.2)
+		if best_pos and best_tok then
+			if StateConfig["tween_enabled"] == true and StateConfig["tween_farm"] == true then
+				const target_tok = best_tok
+				const tok_done = function(): boolean
+					return Context.Cancelled == true or target_tok.Parent == nil or target_tok.Transparency >= 0.9
+				end
+				if TweenTo(best_pos, StateConfig["tween_speed"], false, true, tok_done) then
+					HoldAt(best_pos, 0.25, tok_done, true)
+				end
+			else
+				WalkTo(State.Humanoid, State.Root, best_pos, 4)
+				task.wait(0.2)
+			end
 		else
 			task.wait(0.35)
 		end

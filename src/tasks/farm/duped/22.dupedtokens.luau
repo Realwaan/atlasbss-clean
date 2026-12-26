@@ -2,7 +2,10 @@ const Manager = require("@s/core/manager")
 const State = require("@s/state")
 
 const Bucket = require("@s/listeners/state").Items.DupedTokens
-const StateConfig = require("@s/core/config").State
+const Config = require("@s/core/config")
+const StateConfig = Config.State
+const ConfigValues = Config.Values
+const TweenTo = require("@s/movement/tween").TweenTo
 const DupedCatalog = require("@s/utils/constants/duped_tokens")
 
 const ICON_TO_NAME: { [string]: string } = {}
@@ -85,7 +88,24 @@ Manager.Add("dupedtokens", function(context)
 	const mdz = nearest.Position.Z - sz
 	const mdist_sq = mdx * mdx + mdz * mdz
 
-	if mdist_sq >= 16 then
+	if ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true then
+		if mdist_sq >= 4 and not nearest.ChargeStart then
+			const stand_y = if State.FieldPosition then State.FieldPosition.Y + 3.0 else start_pos.Y
+			const ny = math.max(nearest.Position.Y, stand_y - 0.5)
+			TweenTo(
+				Vector3.new(nearest.Position.X, math.min(ny, nearest.Position.Y + 2.5), nearest.Position.Z),
+				ConfigValues["tween_speed"],
+				false,
+				true,
+				function()
+					return context.Cancelled == true
+						or context.Cancelled2 == true
+						or (id ~= nil and not Bucket[id])
+						or nearest.ChargeStart ~= nil
+				end
+			)
+		end
+	elseif mdist_sq >= 16 then
 		const inv = 1 / math.sqrt(mdist_sq)
 		const move_dir = Vector3.new(mdx * inv, 0, mdz * inv)
 		const start = os.clock()

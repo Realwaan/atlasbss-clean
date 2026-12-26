@@ -199,7 +199,7 @@ def run_luau_tests(args, root: str, luau_bin: str) -> int:
                 "tasks/main/12.rbc", "tasks/main/13.sprouts", "tasks/main/14.puffshrooms", "tasks/main/17.vicious", "tasks/main/19.windy", "tasks/main/21.ant",
                 "tasks/main/24.star_amulet", "tasks/main/26.hive", "tasks/main/27.badges", "tasks/main/28.progression", "tasks/main/39.setfield",
                 "core/listeners", "ui_config_actions/9.settings", "movement/init", "movement/field", "movement/tween", "movement/walk", "movement/pathfinding/paths/cannon_costs", "tasks/tabs/2.farming",
-                "listeners/events/clouds", "listeners/events/flowers", "listeners/events/sprouts"):
+                "listeners/events/clouds", "listeners/events/flowers", "listeners/events/sprouts", "listeners/functions/tokens"):
         pre_files[key] = (Path(src_dir) / (key + ".luau")).read_text(encoding="utf-8")
 
     return execute_harness(args, root, luau_bin, pre_files)
@@ -505,6 +505,7 @@ local MODS = {
         end,
     },
     ["@s/utils/autoload"] = { Redirect = function() return true, nil end },
+    ["@s/movement/tween"] = { TweenTo = function() return true end, HoldAt = function() return true end },
     ["@s/remotes/secure_call"] = function(fn, _, ...) return fn(...) end,
     ["@s/tasks/main/2.menus"] = {
         Dialog = { ButtonOverlay = { MouseButton1Click = {} } },

@@ -1,5 +1,14 @@
 return {
 	{
+		Version = "v1.13.4 (Atlas Clean — Accurate Tween Token Collection)",
+		Changes = {
+			"Fixed TweenTo (movement/tween.luau): tight in-field skip (0.75 vs 4 studs) & arrival (2.5 vs 12 studs) radii, upright yaw-preserving CFrame (no rotation snapping), Stepped noclip/zero-velocity enforcement against Humanoid collision reset, exact post-tween CFrame pin, early should_abort cancellation, and HoldAt dwell helper",
+			"Fixed FarmParticle (movement/init.luau): matches BSS's exact 3D <5-stud server Collectible sphere (resolve_tween_y prevents floor clipping & hovering), confirms server CollectibleEvent('Collect'/'Destroy') via HoldAt (up to 0.28s, exits immediately on collect) instead of deleting tokens locally and bolting away, and returns false on tracked token pickup so run_fallback() chains token-to-token without detouring to random 34.flower spots",
+			"Added CollectibleEvent 'Destroy' cleanup in listeners/functions/tokens.luau so expired tokens never linger as ghost tween targets",
+			"Wired in-field tween_farm accuracy into falling showers/coconuts (falling/farm.luau), duped tokens/bear/smiley, toy loot sweeps (25.toys.luau), and Festive Gift pickup (1.convert.luau)",
+		},
+	},
+	{
 		Version = "v1.13.3 (Atlas Clean — Fix Quest / SetField Ping-Pong Scheduler Bug)",
 		Changes = {
 			"Fixed critical scheduler bug in tasks/init.luau: previously when 20.quests (or combat/planters/toys/badges/follow) returned 'farm', the main Queue loop continued straight into 39.setfield and overwrote State.FieldName back to the default field on every single tick, causing infinite ping-pong",

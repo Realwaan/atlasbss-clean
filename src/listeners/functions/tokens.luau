@@ -154,10 +154,9 @@ const function on_event(name: string, t: unknown): ...unknown
 		if not StateConfig.hide_tokens or StateConfig.hide_honey_tokens and icon ~= "rbxassetid://1472135114" then
 			return original(name, data)
 		end
-	elseif name == "Collect" then
-		const data = t :: Types.TokenCollectData
-		const id = data.ID
-		const token = TokensIdMap[id]
+	elseif name == "Collect" or name == "Destroy" then
+		const id = if type(t) == "table" then (t :: Types.TokenCollectData).ID else (t :: number)
+		const token = if id ~= nil then TokensIdMap[id] else nil
 
 		if token then
 			TokensIdMap[id] = nil

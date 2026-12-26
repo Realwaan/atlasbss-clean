@@ -5,6 +5,8 @@ const Items = require("@s/listeners/state").Items
 const Bucket = Items.DupedSmiley
 
 const Config = require("@s/core/config")
+const ConfigValues = Config.Values
+const TweenTo = require("@s/movement/tween").TweenTo
 const Smiley = require("@s/utils/constants/smiley")
 const BearMorphIcons = require("@s/utils/constants/bear_morph")
 const GetBuffInfo = require("@s/remotes").GetBuffInfo
@@ -142,7 +144,24 @@ Manager.Add("dupedsmiley", function(context)
 	const mdz = nearest.Position.Z - sz
 	const mdist_sq = mdx * mdx + mdz * mdz
 
-	if mdist_sq >= 16 then
+	if ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true then
+		if mdist_sq >= 4 and not nearest.ChargeStart then
+			const stand_y = if State.FieldPosition then State.FieldPosition.Y + 3.0 else start_pos.Y
+			const ny = math.max(nearest.Position.Y, stand_y - 0.5)
+			TweenTo(
+				Vector3.new(nearest.Position.X, math.min(ny, nearest.Position.Y + 2.5), nearest.Position.Z),
+				ConfigValues["tween_speed"],
+				false,
+				true,
+				function()
+					return context.Cancelled == true
+						or context.Cancelled2 == true
+						or (id ~= nil and not Bucket[id])
+						or nearest.ChargeStart ~= nil
+				end
+			)
+		end
+	elseif mdist_sq >= 16 then
 		const inv = 1 / math.sqrt(mdist_sq)
 		const move_dir = Vector3.new(mdx * inv, 0, mdz * inv)
 		const start = os.clock()
