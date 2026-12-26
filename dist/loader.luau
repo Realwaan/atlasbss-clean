@@ -1,6 +1,7 @@
 -- Atlas Clean (Hardened Open-Source Fork of Chris12089/atlasbss)
 -- Licensed under GNU AGPL-3.0-only (see LICENSE)
--- Loads local workspace/atlasbss/script.luau if present, otherwise fetches dist/script.luau over HTTPS.
+-- Always fetches latest cache-busted dist/script.luau from GitHub main.
+-- Set _G.ATLAS_LOCAL = true before running to opt in to local workspace/atlasbss/script.luau.
 
 local LOCAL_PATH = "atlasbss/script.luau"
 local REMOTE_URL = "https://raw.githubusercontent.com/Realwaan/atlasbss-clean/main/dist/script.luau"
@@ -17,12 +18,12 @@ local function notify_error(title, text)
 end
 
 local function load_source()
-	if isfile and readfile then
+	if _G.ATLAS_LOCAL == true and isfile and readfile then
 		local exists_ok, exists = pcall(isfile, LOCAL_PATH)
 		if exists_ok and exists then
 			local ok, data = pcall(readfile, LOCAL_PATH)
 			if ok and type(data) == "string" and #data > 0 then
-				warn("[Atlas Clean] Loading LOCAL override workspace/" .. LOCAL_PATH .. " — delete it to fetch latest GitHub build")
+				warn("[Atlas Clean] _G.ATLAS_LOCAL enabled — loading workspace/" .. LOCAL_PATH)
 				return data, "local:" .. LOCAL_PATH
 			end
 		end
@@ -37,6 +38,12 @@ local function load_source()
 		return game:HttpGet(bust_url)
 	end)
 	if ok and type(data) == "string" and #data > 0 then
+		if _G.ATLAS_LOCAL ~= true and isfile and delfile then
+			local has_ok, has_stale = pcall(isfile, LOCAL_PATH)
+			if has_ok and has_stale then
+				pcall(delfile, LOCAL_PATH)
+			end
+		end
 		return data, "remote:" .. REMOTE_URL
 	end
 
