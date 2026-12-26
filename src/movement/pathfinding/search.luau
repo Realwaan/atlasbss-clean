@@ -10,6 +10,7 @@ export type SearchOptions = {
 	Gravity: number?,
 	CannonCosts: { [string]: number }?,
 	JumpLinks: Types.Connections?,
+	EdgePenalties: { [number]: { [number]: number } }?,
 }
 
 type CannonPad = {
@@ -106,10 +107,8 @@ const function build_path(
 		const point = {
 			Position = waypoints[serial],
 			Label = node.Label,
+			Id = serial,
 		}
-		if _G.dev then
-			point.Id = serial
-		end
 
 		serial = parent
 		node = nodes[serial]
@@ -125,11 +124,8 @@ const function build_path(
 	const point = {
 		Position = destination,
 		Label = "",
+		Id = goal,
 	}
-
-	if _G.dev then
-		point.Id = goal
-	end
 
 	path[count + 1] = point
 	return path
@@ -248,6 +244,7 @@ return function(
 	const gravity = if options then options.Gravity else nil
 	const cannon_costs = if options then options.CannonCosts else nil
 	const jump_links = if options then options.JumpLinks else nil
+	const edge_penalties = if options then options.EdgePenalties else nil
 
 	const goal = waypoints[goal_serial]
 	const gx, gy, gz = goal.X, goal.Y, goal.Z
@@ -295,6 +292,7 @@ return function(
 		const shortcuts = if discounted_links then discounted_links[serial] else nil
 		const time_cannons = if time_ws and has_cannons and cannon_links then cannon_links[serial] else nil
 		const jump_shortcuts = if time_ws and jump_links then jump_links[serial] else nil
+		const pen_row = if edge_penalties then edge_penalties[serial] else nil
 		local cannon_cost: number?
 
 		for neighbor, label in neighbors do
@@ -341,7 +339,8 @@ return function(
 				edge_cost = math.sqrt(dx * dx + dy * dy + dz * dz)
 			end
 
-			const cost = current.Cost + edge_cost
+			const edge_pen = if pen_row then pen_row[neighbor] else nil
+			const cost = current.Cost + edge_cost + (edge_pen or 0)
 
 			if known then
 				if cost >= known.Cost then

@@ -1,5 +1,14 @@
 return {
 	{
+		Version = "v1.15.0 (Atlas Clean — Natro/Revolution Upgrade: A* Recovery, Token Chain AI, Boss Overhaul & Gather Patterns)",
+		Changes = {
+			"1. No-reset A* path recovery: ephemeral 60s edge failure penalties (+18s in search.luau, route_rules.luau), always-on node IDs, escalating sidestep -> back-out+jump escape, and relaxed +4Y LOS retry before resetting character on nil path",
+			"2. Token Chain AI (utils/token_scorer.luau + token_profile Auto/Blue/Red/White): reachability gate (skips tokens where eta + 0.25s > remaining), hive-color buff weights, urgency multipliers, and 2-step 18-stud neighbor cluster scoring wired across 24.tokenlink, 25.prioritytoken, and 32.token",
+			"3. Boss Combat Overhaul (18.combat.luau): Coconut Crab falling-coconut & body dodge + 15m cap/30m retry; Mondo Chick 4 modes (Kill/Tag/Buff/Guid) + live body evade; Snowbear reactive kite + battle tokens; King Beetle Amulet-first loot check; Stump Snail max session timer (snail_max_mins); dynamic nearest-spawner Bug Run",
+			"4. Deterministic Idle Gather Patterns (movement/patterns.luau + gather_pattern Random/CornerXSnake/Diamonds/Figure8/Stationary): anchored to State.Sprinkler/field center and clamped strictly inside field bounds (zero OCR/vision cost)",
+		},
+	},
+	{
 		Version = "v1.14.3 (Atlas Clean — Swept-Touch Telemetry, Contact Fix & Smooth Tween Camera)",
 		Changes = {
 			"Added bounded O(1) utils/token_telemetry.luau tracking WalkSpeed vs Tween independently: unique ID dedupe, 3D swept-segment contact check (<5.0 stud BSS sphere), strict CollectibleEvent('Collect')-only confirmation (0% false client reports), late-confirm migration, explicit Destroy / silent End expiry, GhostTouches (swept & uncollected), DupEvents, and read-only Totals.Collectibles delta",

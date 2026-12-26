@@ -180,6 +180,7 @@ def run_luau_tests(args, root: str, luau_bin: str) -> int:
         "utils/format": open(os.path.join(src_dir, "utils", "format.luau"), encoding="utf-8").read(),
         "utils/hive_cells": open(os.path.join(src_dir, "utils", "hive_cells.luau"), encoding="utf-8").read(),
         "utils/token_telemetry": open(os.path.join(src_dir, "utils", "token_telemetry.luau"), encoding="utf-8").read(),
+        "utils/token_scorer": open(os.path.join(src_dir, "utils", "token_scorer.luau"), encoding="utf-8").read(),
         "core/manager": open(os.path.join(src_dir, "core", "manager.luau"), encoding="utf-8").read(),
     }
 
@@ -190,7 +191,7 @@ def run_luau_tests(args, root: str, luau_bin: str) -> int:
         "library": ("features/confirm", "show_if", "render_schema", "features/search/init", "features/search/prefabs", "features/camera_comfort"),
         "ui_modals/schema": ("smiley", "duped_tokens", "materials", "memory_match", "stickers", "priority_tokens", "bear_priority", "planters_rewards", "amulet", "beequips", "hive", "rbc"),
         "utils/constants": ("duped_tokens", "smiley", "priority_tokens", "bees"),
-        "movement/pathfinding": ("kinematics", "search", "nearest", "mesh", "mesh_cache", "los_filter", "init", "paths/cannon"),
+        "movement/pathfinding": ("kinematics", "search", "nearest", "mesh", "mesh_cache", "los_filter", "route_rules", "find_nodes", "init", "paths/cannon"),
         "features": ("boss_loot", "materials", "amulets", "wind_shrine", "stickers", "beequips", "hive", "progression", "rbc"),
     }.items():
         for module in modules:
@@ -199,7 +200,7 @@ def run_luau_tests(args, root: str, luau_bin: str) -> int:
     for key in ("utils/autoload", "integrations/websocket", "integrations/dashboard", "ui_config_actions/7.rbc", "ui_config_actions/8.webhook", "ui_config_actions/5.planters", "ui_config_actions/6.toys",
                 "tasks/main/12.rbc", "tasks/main/13.sprouts", "tasks/main/14.puffshrooms", "tasks/main/17.vicious", "tasks/main/19.windy", "tasks/main/21.ant",
                 "tasks/main/24.star_amulet", "tasks/main/26.hive", "tasks/main/27.badges", "tasks/main/28.progression", "tasks/main/30.follow", "tasks/main/39.setfield",
-                "core/listeners", "ui_config_actions/9.settings", "movement/init", "movement/field", "movement/tween", "movement/walk", "movement/pathfinding/paths/cannon_costs", "tasks/tabs/2.farming",
+                "core/listeners", "ui_config_actions/9.settings", "movement/init", "movement/field", "movement/tween", "movement/walk", "movement/patterns", "movement/pathfinding/paths/cannon_costs", "tasks/tabs/2.farming",
                 "tasks/farm/check_range", "tasks/farm/get_field", "tasks/farm/duped/22.dupedtokens", "tasks/farm/falling/farm", "tasks/farm/particles/21.petals", "tasks/farm/particles/27.blooms", "utils/hit",
                 "listeners/events/clouds", "listeners/events/flowers", "listeners/events/sprouts", "listeners/functions/tokens", "listeners/functions/blooms", "listeners/functions/particles"):
         pre_files[key] = (Path(src_dir) / (key + ".luau")).read_text(encoding="utf-8")
@@ -656,6 +657,7 @@ local Webhook = load_mod("integrations/webhook", "@s/integrations/webhook")
 load_mod("integrations/dashboard", "@s/integrations/dashboard")
 load_mod("utils/hive_cells", "@s/utils/hive_cells")
 load_mod("utils/token_telemetry", "@s/utils/token_telemetry")
+load_mod("utils/token_scorer", "@s/utils/token_scorer")
 -- Spy on NotifyQuestDone
 local orig_nqd = Webhook.NotifyQuestDone
 Webhook.NotifyQuestDone = function(npc, title)

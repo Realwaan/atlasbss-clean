@@ -8,8 +8,10 @@ const WaitWhile = require("@s/services").WaitWhile
 const GetMesh = require("@s/movement/pathfinding/mesh_cache")
 const GetPath = require("@s/movement/pathfinding").GetPath
 const FarmParticle = require("@s/movement").FarmParticle
+const Patterns = require("@s/movement/patterns")
 
 const StateConfig = require("@s/core/config").State
+const ConfigValues = require("@s/core/config").Values
 const ATTEMPTS = 100
 
 Manager.Add("flower", function(context)
@@ -23,6 +25,27 @@ Manager.Add("flower", function(context)
 
 	const start_pos = State.Root.Position
 	const x, z = field_size.X, field_size.Z
+	const pattern_name = ConfigValues["gather_pattern"]
+	const anchor = if context.Origin then context.Origin else (State :: any).Sprinkler or field_pos
+
+	if type(pattern_name) == "string" and pattern_name ~= "Random" and not context.Avoid then
+		const pt = Patterns.GetNextPoint(pattern_name, field_pos, field_size, anchor)
+		if pt then
+			if pattern_name == "Stationary" then
+				const dx = pt.X - start_pos.X
+				const dz = pt.Z - start_pos.Z
+				if dx * dx + dz * dz <= 16 then
+					WaitWhile(function()
+						return not context.Cancelled and not context.Cancelled2
+					end, 0.25)
+					return true
+				end
+			end
+			if CheckRange(pt, context.Origin, context.Range) then
+				return FarmParticle(pt, 4)
+			end
+		end
+	end
 
 	if context.Avoid then
 		const mesh = GetMesh(field_pos, field_size, context.Avoid)

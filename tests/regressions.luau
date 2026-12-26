@@ -2798,4 +2798,105 @@ check("v1.14.3: Client-side swept-touch & ghost-touch telemetry (WalkSpeed vs Tw
 	Vector3 = saved_v3
 end)
 
+check("v1.15.0: Edge-penalty A*, Token Chain AI, Boss Overhaul (Crab/BugRun/BattleToken) & Gather Patterns", function()
+	local saved_v3 = Vector3
+	local saved_ws_find = workspace.FindFirstChild
+	local old_is_ready = MOCK_REMOTES.IsMobReady
+	local function mkv3(x, y, z)
+		return setmetatable({ X = x, Y = y, Z = z }, {
+			__add = function(a, b) return mkv3(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end,
+			__sub = function(a, b)
+				local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
+				return setmetatable({ X = dx, Y = dy, Z = dz, Magnitude = math.sqrt(dx * dx + dy * dy + dz * dz) }, getmetatable(a))
+			end,
+		})
+	end
+	Vector3 = { new = mkv3, zero = mkv3(0, 0, 0) }
+
+	-- 1. Ephemeral edge penalty routes A* around failed edge (1->2->4 penalized -> chooses 1->3->4)
+	local rr = load_mod("movement/pathfinding/route_rules", "@s/movement/pathfinding/route_rules")
+	local search = load_mod("movement/pathfinding/search", "@s/movement/pathfinding/search")
+	rr.ClearEdgePenalties()
+	rr.PenalizeEdge(1, 2, 30)
+	local pens = rr.GetEdgePenalties()
+	assert(pens and pens[1] and pens[1][2] and pens[1][2] > 0, "PenalizeEdge must store active edge penalty")
+	local wps = { mkv3(0, 0, 0), mkv3(10, 0, 0), mkv3(10, 0, 12), mkv3(20, 0, 0) }
+	local conns = { [1] = { [2] = "", [3] = "" }, [2] = { [4] = "" }, [3] = { [4] = "" }, [4] = {} }
+	local p_norm = search(wps, conns, 1, 4, wps[1], wps[4], nil, nil, { WalkSpeed = 28 })
+	local p_pen = search(wps, conns, 1, 4, wps[1], wps[4], nil, nil, { WalkSpeed = 28, EdgePenalties = pens })
+	assert(p_norm and p_norm[1].Id == 2, "Unpenalized route should take direct node 2 (always-on Id)")
+	assert(p_pen and p_pen[1].Id == 3, "Penalized route must detour via node 3 instead of looping through stuck edge 1->2")
+	rr.ClearEdgePenalties()
+
+	-- 2. TokenScorer: reachability gate, hive-profile weighting, 2-step cluster & urgency boost
+	local ts = load_mod("utils/token_scorer", "@s/utils/token_scorer")
+	assert(ts.IsReachable(100 * 100, 1.0, 50) == false, "100 studs at 50 WS with 1.0s left must be pruned")
+	assert(ts.IsReachable(20 * 20, 2.0, 50) == true, "20 studs at 50 WS with 2.0s left must be reachable")
+	assert(ts.GetWeight("Blue", "Blue Boost") > ts.GetWeight("Blue", "Red Boost"), "Blue profile must prefer Blue Boost")
+	assert(ts.GetWeight("Red", "Precision") > ts.GetWeight("Red", "Blue Boost"), "Red profile must prefer Precision")
+	local sc_solo = ts.ScoreCandidate(15 * 15, 6.0, 50, 1.0, 0)
+	local sc_cluster = ts.ScoreCandidate(15 * 15, 6.0, 50, 1.0, 3)
+	local sc_urgent = ts.ScoreCandidate(15 * 15, 2.0, 50, 1.0, 0)
+	assert(sc_cluster > sc_solo and sc_urgent > sc_solo, "Cluster & urgency must outscore isolated long-lived token")
+
+	-- 3. Gather Patterns: deterministic cycle anchored to sprinkler & clamped inside field bounds
+	local pat = load_mod("movement/patterns", "@s/movement/patterns")
+	pat.Reset()
+	local fp, fs = mkv3(0, 4, 0), mkv3(80, 0, 80)
+	local pt1 = pat.GetNextPoint("Diamonds", fp, fs, mkv3(50, 4, 50))
+	local pt2 = pat.GetNextPoint("Diamonds", fp, fs, mkv3(0, 4, 0))
+	assert(pt1 and math.abs(pt1.X) <= fs.X * 0.42 + 0.01 and math.abs(pt1.Z) <= fs.Z * 0.42 + 0.01,
+		"Pattern point must clamp strictly inside field bounds even for edge sprinkler")
+	assert(pt2 and (pt2.X ~= pt1.X or pt2.Z ~= pt1.Z), "Diamonds must advance through distinct waypoints")
+	local st = pat.GetNextPoint("Stationary", fp, fs, mkv3(10, 4, -8))
+	assert(st and st.X == 10 and st.Z == -8, "Stationary pattern must anchor directly on sprinkler")
+
+	-- 4. Boss Overhaul: Coconut Crab dodges falling coconut & body, BattleToken ignores near-boss tokens, BugRun picks nearest
+	local combat = load_mod("tasks/main/18.combat", "@s/tasks/main/18.combat")
+	local center = mkv3(-260, 70, 470)
+	local coco_dodge = combat.ComputeCoconutCrabStep(center, center, 0, nil, { [mkv3(center.X + 4, 70, center.Z)] = true })
+	assert(coco_dodge.X < center.X, "Must dodge west away from falling coconut east of player")
+	local body_dodge = combat.ComputeCoconutCrabStep(center, center, 0, mkv3(center.X, 70, center.Z + 10), nil)
+	assert(body_dodge.Z < center.Z, "Must dodge north away from Coconut Crab body south of player")
+
+	local items = MODS["@s/listeners/state"].Items
+	items.Field = items.Field or {}
+	items.Field["King Beetle Cave"] = {
+		TokenLink = { [1] = mkv3(140, 4, 165), [2] = mkv3(180, 4, 194) },
+		BuffToken = {},
+	}
+	assert(combat.FindBattleToken(mkv3(145, 4, 165), mkv3(150, 4, 165), "King Beetle Cave", combat.KingBeetleBounds) == nil,
+		"Must NOT chase battle tokens when boss is closer than 24 studs")
+	local bt = combat.FindBattleToken(mkv3(145, 4, 165), mkv3(180, 4, 210), "King Beetle Cave", combat.KingBeetleBounds)
+	assert(bt and bt.X == 140 and bt.Z == 165, "Should pick safe TokenLink outside boss radius")
+
+	workspace.FindFirstChild = function(self, name)
+		if name == "FlowerZones" then
+			return {
+				FindFirstChild = function(_, fn)
+					local coords = {
+						["Clover Field"] = mkv3(160, 30, 190),
+						["Strawberry Field"] = mkv3(-180, 20, -10),
+						["Rose Field"] = mkv3(-325, 20, 125),
+					}
+					if coords[fn] then return { Position = coords[fn], IsA = function(_, c) return c == "BasePart" end } end
+					return nil
+				end,
+			}
+		end
+		return saved_ws_find(self, name)
+	end
+	Config.Set("ladybug", true, true)
+	Config.Set("scorpion", true, true)
+	MOCK_REMOTES.IsMobReady = function(sp) return sp == "Ladybug Bush" or sp == "RoseBush" end
+	local near_bug = combat.PickNearestReadyBug(mkv3(-310, 20, 120))
+	assert(near_bug and near_bug.Field == "Rose Field", "BugRun must chain to nearest ready field (Rose), not static list order")
+	Config.Set("ladybug", false, true)
+	Config.Set("scorpion", false, true)
+
+	MOCK_REMOTES.IsMobReady = old_is_ready
+	workspace.FindFirstChild = saved_ws_find
+	Vector3 = saved_v3
+end)
+
 print("PASS_UNITS: original suite and regression checks passed")

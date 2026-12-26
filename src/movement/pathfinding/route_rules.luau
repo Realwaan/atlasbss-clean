@@ -45,7 +45,50 @@ const function block_edge(blocked: BlockedEdges, from: number, to: number)
 	row[to] = true
 end
 
-return function(edge_rules: EdgeRules, node_rules: NodeRules): Blocked?
+const EDGE_PENALTY_SEC = 18.0
+const EDGE_PENALTY_TTL = 60.0
+const failed_edges: { [number]: { [number]: number } } = {}
+
+const function PenalizeEdge(from: number, to: number, ttl: number?)
+	local row = failed_edges[from]
+	if not row then
+		row = {}
+		failed_edges[from] = row
+	end
+	row[to] = os.clock() + (ttl or EDGE_PENALTY_TTL)
+end
+
+const function GetEdgePenalties(now: number?): { [number]: { [number]: number } }?
+	const t = now or os.clock()
+	local out: { [number]: { [number]: number } }? = nil
+	for from, row in failed_edges do
+		for to, expiry in row do
+			if expiry <= t then
+				row[to] = nil
+			else
+				if not out then
+					out = {}
+				end
+				local orow = out[from]
+				if not orow then
+					orow = {}
+					out[from] = orow
+				end
+				orow[to] = EDGE_PENALTY_SEC
+			end
+		end
+		if next(row) == nil then
+			failed_edges[from] = nil
+		end
+	end
+	return out
+end
+
+const function ClearEdgePenalties()
+	table.clear(failed_edges)
+end
+
+const function ComputeBlocked(edge_rules: EdgeRules, node_rules: NodeRules): Blocked?
 	const blocked_edges: BlockedEdges = {}
 	const blocked_nodes: BlockedNodes = {}
 	const checked: { [string]: boolean? } = {}
@@ -93,3 +136,13 @@ return function(edge_rules: EdgeRules, node_rules: NodeRules): Blocked?
 	const nodes = if next(blocked_nodes) then blocked_nodes else nil
 	return if edges or nodes then { Edges = edges, Nodes = nodes } else nil
 end
+
+return setmetatable({
+	PenalizeEdge = PenalizeEdge,
+	GetEdgePenalties = GetEdgePenalties,
+	ClearEdgePenalties = ClearEdgePenalties,
+}, {
+	__call = function(_, edge_rules: EdgeRules, node_rules: NodeRules): Blocked?
+		return ComputeBlocked(edge_rules, node_rules)
+	end,
+})

@@ -8,8 +8,8 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Tab | Named controls | Code reference | No match | Input or display tested | Limited |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Home | 6 | 6 | 0 | 6 | 0 |
-| Farming | 91 | 91 | 0 | 90 | 1 |
-| Combat | 57 | 57 | 0 | 57 | 0 |
+| Farming | 93 | 93 | 0 | 92 | 1 |
+| Combat | 59 | 59 | 0 | 59 | 0 |
 | Quests | 48 | 48 | 0 | 48 | 0 |
 | Planters | 129 | 129 | 0 | 129 | 0 |
 | Toys | 99 | 99 | 0 | 99 | 0 |
@@ -17,7 +17,7 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Webhook | 22 | 22 | 0 | 22 | 0 |
 | Settings | 39 | 39 | 0 | 39 | 0 |
 | Config | 15 | 15 | 0 | 15 | 0 |
-| **Production** | **558** | **558** | **0** | **557** | **1** |
+| **Production** | **562** | **562** | **0** | **561** | **1** |
 
 **100.0%** of named production controls have matching references. The table excludes 138 modal settings and 2 gear buttons listed separately below.
 
@@ -97,6 +97,7 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Allowed Fields | `follow_fields_bl` | dropdown | Selection | Found |
 | Place Sprinkler Only | `follow_sprinkler_only` | switch | Input | Found |
 | Farm Fuzz Bombs | `fuzzbombs` | switch | Input | Found |
+| Idle Gather Pattern | `gather_pattern` | dropdown | Selection | Found |
 | Farm Guiding Star | `guiding` | switch | Input | Found |
 | Allowed Fields | `guidingfieldsbl` | dropdown | Selection | Found |
 | Auto Gummy Star | `gummy_star` | switch | Input | Found |
@@ -131,6 +132,7 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Day Only | `sprouts_plant_day` | switch | Input | Found |
 | Night Only | `sprouts_plant_night` | switch | Input | Found |
 | Sprout Rarity | `sprouts_rarity_bl` | dropdown | Selection | Found |
+| Token AI Profile | `token_profile` | dropdown | Selection | Found |
 | Auto Line Up X-Flame (When >= 18) | `xflame` | switch | Input | Found |
 | Minimum Scorching Tokens To Line Up | `xflame_tokens` | slider | Input | Found |
 
@@ -166,6 +168,7 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Auto Kill Mantis | `mantis` | switch | Input | Found |
 | Auto Kill Mondo Chick | `mondo` | switch | Input | Found |
 | Collect Mondo Chick Loot | `mondo_loot` | switch | Input | Found |
+| Mondo Mode | `mondo_mode` | dropdown | Selection | Found |
 | Prepare To Kill Mondo Chick | `mondo_prep` | switch | Input | Found |
 | Time Before Spawning (seconds) | `mondo_prep_time` | slider | Input | Found |
 | Time To Kill Mondo Chick At (minutes) | `mondo_time` | slider | Input | Found |
@@ -174,6 +177,7 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Auto Spawn Robo Party | `roboparty_spawn` | switch | Input | Found |
 | Auto Kill Scorpion | `scorpion` | switch | Input | Found |
 | Train Stump Snail | `snail` | switch | Input | Found |
+| Max Session Minutes (0 = unlimited) | `snail_max_mins` | slider | Input | Found |
 | Auto Snowbear | `snowbear` | switch | Input | Found |
 | Auto Kill Spider | `spider` | switch | Input | Found |
 | Auto Star Saw | `starsaw` | switch | Input | Found |

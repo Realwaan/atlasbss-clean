@@ -5,6 +5,8 @@ const Items = require("@s/listeners/state").Items
 const Bucket = Items.Field
 const TokensIdMap = Items.TokensIdMap
 const Telemetry = require("@s/utils/token_telemetry")
+const TokenScorer = require("@s/utils/token_scorer")
+const ConfigValues = require("@s/core/config").Values
 const FarmParticle = require("@s/movement").FarmParticle
 
 const CheckRange = require("@s/tasks/farm/check_range")
@@ -21,9 +23,13 @@ Manager.Add("tokenlink", function(context)
 
 	const root = State.Root
 	const start_pos = root.Position
+	const speed = if ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true
+		then (if type(ConfigValues["tween_speed"]) == "number" then ConfigValues["tween_speed"] else 65)
+		else (if State.Humanoid then State.Humanoid.WalkSpeed else 28)
+	const profile = ConfigValues["token_profile"]
 
 	local id, nearest
-	local nearestd
+	local best_score = -math.huge
 	const now = os.clock()
 
 	for i, pos in bucket do
@@ -46,19 +52,24 @@ Manager.Add("tokenlink", function(context)
 		const dz = pos.Z - start_pos.Z
 		const raw_dist = dx * dx + dz * dz
 		const rem = if entry and entry.End then (entry.End - now) else math.huge
-		const distance = if rem <= 2.5 and raw_dist <= 2025 then raw_dist * 0.45 else raw_dist
-
+		if not TokenScorer.IsReachable(raw_dist, rem, speed) then
+			continue
+		end
 		if
-			nearestd and distance >= nearestd
-			or context.XFlame and not CheckRange(pos, context.Origin, context.Range)
+			context.XFlame and not CheckRange(pos, context.Origin, context.Range)
 			or context.Avoid and Hit(context.Avoid, start_pos, pos)
 		then
 			continue
 		end
 
-		id = i
-		nearest = pos
-		nearestd = distance
+		const weight = TokenScorer.GetWeight(profile, "TokenLink", false)
+		const cluster = TokenScorer.CountCluster(pos, bucket, i, 12)
+		const score = TokenScorer.ScoreCandidate(raw_dist, rem, speed, weight, cluster)
+		if score > best_score then
+			id = i
+			nearest = pos
+			best_score = score
+		end
 	end
 
 	return if nearest and id then FarmParticle(nearest, 4, bucket, id, true) else true

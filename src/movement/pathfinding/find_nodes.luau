@@ -12,14 +12,16 @@ const function FindNodes(
 	start: Vector3,
 	destination: Vector3?,
 	points: Types.Waypoints,
-	blocked_nodes: Types.BlockedNodes?
+	blocked_nodes: Types.BlockedNodes?,
+	relaxed_los: boolean?
 ): (number?, number?)
-	const params = LosFilter.GetParams()
+	const params = if relaxed_los then nil else LosFilter.GetParams()
+	const query_start = if relaxed_los then start + Vector3.new(0, 4, 0) else start
 	if points == Waypoints then
 		const nearest = nearest_index or BuildNearestIndex(Waypoints)
 		nearest_index = nearest
 
-		const from = nearest(start, START_LIMIT, params, blocked_nodes)
+		const from = nearest(query_start, START_LIMIT, params, blocked_nodes)
 		return from, if from and destination then nearest(destination, nil, nil, blocked_nodes) else nil
 	end
 

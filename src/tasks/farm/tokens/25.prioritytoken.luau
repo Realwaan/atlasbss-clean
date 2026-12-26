@@ -8,6 +8,8 @@ const Items = require("@s/listeners/state").Items
 const Bucket = Items.Field
 const TokensIdMap = Items.TokensIdMap
 const Telemetry = require("@s/utils/token_telemetry")
+const TokenScorer = require("@s/utils/token_scorer")
+const ConfigValues = require("@s/core/config").Values
 const GetBuffTile = require("@s/remotes").GetBuffTile
 
 Manager.Add("prioritytoken", function(context, loot: boolean?)
@@ -30,9 +32,14 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 	const ox = if origin then origin.X else 0
 	const oz = if origin then origin.Z else 0
 	const range_sq = if range then range * range else 0
+	const speed = if ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true
+		then (if type(ConfigValues["tween_speed"]) == "number" then ConfigValues["tween_speed"] else 65)
+		else (if State.Humanoid then State.Humanoid.WalkSpeed else 28)
+	const profile = ConfigValues["token_profile"]
 
 	local id_bucket
-	local id, nearest, nearestd
+	local id, nearest
+	local best_score = -math.huge
 	const now = os.clock()
 
 	const bucket_loot = bucket.PriorityTokenLoot
@@ -58,9 +65,7 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 		const dz = pz - sz
 		const raw_dist = dx * dx + dz * dz
 		const rem = if entry and entry.End then (entry.End - now) else math.huge
-		const distance = if rem <= 2.5 and raw_dist <= 2025 then raw_dist * 0.45 else raw_dist
-
-		if nearestd and distance >= nearestd then
+		if not TokenScorer.IsReachable(raw_dist, rem, speed) then
 			continue
 		end
 		if xflame and has_range then
@@ -74,10 +79,15 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 			continue
 		end
 
-		id_bucket = bucket_loot
-		id = i
-		nearest = pos
-		nearestd = distance
+		const weight = TokenScorer.GetWeight(profile, nil, true)
+		const cluster = TokenScorer.CountCluster(pos, bucket_loot, i, 12)
+		const score = TokenScorer.ScoreCandidate(raw_dist, rem, speed, weight, cluster)
+		if score > best_score then
+			id_bucket = bucket_loot
+			id = i
+			nearest = pos
+			best_score = score
+		end
 	end
 
 	if not loot then
@@ -92,6 +102,9 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 				Telemetry.RecordExpire(i)
 				continue
 			end
+			if not Telemetry.CanTarget(i, now) then
+				continue
+			end
 			if not ignore_height and math.abs(pos.Y - sy) > 6 then
 				continue
 			end
@@ -99,9 +112,9 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 			const px, pz = pos.X, pos.Z
 			const dx = px - sx
 			const dz = pz - sz
-			const distance = dx * dx + dz * dz
-
-			if nearestd and distance >= nearestd then
+			const raw_dist = dx * dx + dz * dz
+			const rem = if entry and entry.End then (entry.End - now) else math.huge
+			if not TokenScorer.IsReachable(raw_dist, rem, speed) then
 				continue
 			end
 			if xflame and has_range then
@@ -115,10 +128,15 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 				continue
 			end
 
-			id_bucket = bucket_token
-			id = i
-			nearest = pos
-			nearestd = distance
+			const weight = TokenScorer.GetWeight(profile, nil, true)
+			const cluster = TokenScorer.CountCluster(pos, bucket_token, i, 12)
+			const score = TokenScorer.ScoreCandidate(raw_dist, rem, speed, weight, cluster)
+			if score > best_score then
+				id_bucket = bucket_token
+				id = i
+				nearest = pos
+				best_score = score
+			end
 		end
 
 		const bucket_buff = bucket.BuffToken
@@ -145,9 +163,9 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 				const px, pz = pos.X, pos.Z
 				const dx = px - sx
 				const dz = pz - sz
-				const distance = dx * dx + dz * dz
-
-				if nearestd and distance >= nearestd then
+				const raw_dist = dx * dx + dz * dz
+				const rem = if entry and entry.End then (entry.End - now) else math.huge
+				if not TokenScorer.IsReachable(raw_dist, rem, speed) then
 					continue
 				end
 
@@ -169,11 +187,15 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 					continue
 				end
 
-				nearest_time = time_left_p
-				id_bucket = bucket_buff
-				id = i
-				nearest = pos
-				nearestd = distance
+				const weight = TokenScorer.GetWeight(profile, data.Name, false)
+				const score = TokenScorer.ScoreCandidate(raw_dist, rem, speed, weight, 0)
+				if score > best_score then
+					nearest_time = time_left_p
+					id_bucket = bucket_buff
+					id = i
+					nearest = pos
+					best_score = score
+				end
 			end
 		end
 	end

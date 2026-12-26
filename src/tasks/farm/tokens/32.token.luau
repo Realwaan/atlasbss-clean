@@ -6,7 +6,9 @@ const Items = require("@s/listeners/state").Items
 const Bucket = Items.Field
 const TokensIdMap = Items.TokensIdMap
 const Telemetry = require("@s/utils/token_telemetry")
+const TokenScorer = require("@s/utils/token_scorer")
 const StateConfig = require("@s/core/config").State
+const ConfigValues = require("@s/core/config").Values
 
 const CheckOverlap = require("@s/tasks/farm/avoid/31.overlap")
 
@@ -28,9 +30,11 @@ const function scan_prio_bucket(
 	id_bucket: Types.TokenBucket?,
 	id: number?,
 	nearest: Vector3?,
-	nearestd: number?,
-	now: number
-): (Types.TokenBucket?, number?, Vector3?, number?)
+	best_score: number,
+	now: number,
+	speed: number,
+	profile: string?
+): (Types.TokenBucket?, number?, Vector3?, number)
 	for i, pos in bucket do
 		const entry = TokensIdMap and TokensIdMap[i]
 		if entry and entry.End and entry.End <= now then
@@ -53,9 +57,7 @@ const function scan_prio_bucket(
 		const dz = pz - sz
 		const raw_dist = dx * dx + dz * dz
 		const rem = if entry and entry.End then (entry.End - now) else math.huge
-		const distance = if rem <= 2.5 and raw_dist <= 2025 then raw_dist * 0.45 else raw_dist
-
-		if nearestd and distance >= nearestd then
+		if not TokenScorer.IsReachable(raw_dist, rem, speed) then
 			continue
 		end
 		if has_range then
@@ -69,22 +71,28 @@ const function scan_prio_bucket(
 			continue
 		end
 
-		id_bucket = bucket
-		id = i
-		nearest = pos
-		nearestd = distance
+		const weight = TokenScorer.GetWeight(profile, nil, true)
+		const cluster = TokenScorer.CountCluster(pos, bucket, i, 12)
+		const score = TokenScorer.ScoreCandidate(raw_dist, rem, speed, weight, cluster)
+		if score > best_score then
+			id_bucket = bucket
+			id = i
+			nearest = pos
+			best_score = score
+		end
 	end
-	return id_bucket, id, nearest, nearestd
+	return id_bucket, id, nearest, best_score
 end
 
 const function get_token(
 	context: Types.Context,
 	field: Types.FieldBucket,
-	nearestd: number?,
+	best_score_in: number?,
 	start_pos: Vector3
-): (Types.TokenBucket?, number?, Vector3?, number?)
+): (Types.TokenBucket?, number?, Vector3?, number)
 	local id_bucket: Types.TokenBucket?
 	local id, nearest
+	local best_score = best_score_in or -math.huge
 
 	const sx, sy, sz = start_pos.X, start_pos.Y, start_pos.Z
 	const ignore_height = context.IgnoreHeight
@@ -97,6 +105,10 @@ const function get_token(
 	const avoid = context.Avoid
 	const skip_overlap = context.Loot or avoid ~= nil or (not StateConfig.balloons and not StateConfig.marks)
 	const now = os.clock()
+	const speed = if ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true
+		then (if type(ConfigValues["tween_speed"]) == "number" then ConfigValues["tween_speed"] else 65)
+		else (if State.Humanoid then State.Humanoid.WalkSpeed else 28)
+	const profile = ConfigValues["token_profile"]
 
 	if context.Loot2 or not context.Loot and StateConfig.honey_tokens then
 		const bucket = field.TreatToken
@@ -120,9 +132,7 @@ const function get_token(
 			const dz = pz - sz
 			const raw_dist = dx * dx + dz * dz
 			const rem = if entry and entry.End then (entry.End - now) else math.huge
-			const distance = if rem <= 2.5 and raw_dist <= 2025 then raw_dist * 0.45 else raw_dist
-
-			if nearestd and distance >= nearestd then
+			if not TokenScorer.IsReachable(raw_dist, rem, speed) then
 				continue
 			end
 			if has_range then
@@ -137,10 +147,14 @@ const function get_token(
 			end
 
 			if skip_overlap or CheckOverlap(pos) then
-				id_bucket = bucket
-				id = i
-				nearest = pos
-				nearestd = distance
+				const cluster = TokenScorer.CountCluster(pos, bucket, i, 12)
+				const score = TokenScorer.ScoreCandidate(raw_dist, rem, speed, 0.95, cluster)
+				if score > best_score then
+					id_bucket = bucket
+					id = i
+					nearest = pos
+					best_score = score
+				end
 			end
 		end
 	end
@@ -167,9 +181,7 @@ const function get_token(
 		const dz = pz - sz
 		const raw_dist = dx * dx + dz * dz
 		const rem = if entry and entry.End then (entry.End - now) else math.huge
-		const distance = if rem <= 2.5 and raw_dist <= 2025 then raw_dist * 0.45 else raw_dist
-
-		if nearestd and distance >= nearestd then
+		if not TokenScorer.IsReachable(raw_dist, rem, speed) then
 			continue
 		end
 		if has_range then
@@ -184,10 +196,15 @@ const function get_token(
 		end
 
 		if skip_overlap or CheckOverlap(pos) then
-			id_bucket = bucket_buff
-			id = i
-			nearest = pos
-			nearestd = distance
+			const weight = TokenScorer.GetWeight(profile, data.Name, false)
+			const cluster = TokenScorer.CountCluster(pos, bucket_buff, i, 12) + TokenScorer.CountCluster(pos, field.Token, i, 8)
+			const score = TokenScorer.ScoreCandidate(raw_dist, rem, speed, weight, cluster)
+			if score > best_score then
+				id_bucket = bucket_buff
+				id = i
+				nearest = pos
+				best_score = score
+			end
 		end
 	end
 
@@ -212,9 +229,7 @@ const function get_token(
 		const dz = pz - sz
 		const raw_dist = dx * dx + dz * dz
 		const rem = if entry and entry.End then (entry.End - now) else math.huge
-		const distance = if rem <= 2.5 and raw_dist <= 2025 then raw_dist * 0.45 else raw_dist
-
-		if nearestd and distance >= nearestd then
+		if not TokenScorer.IsReachable(raw_dist, rem, speed) then
 			continue
 		end
 		if has_range then
@@ -229,26 +244,30 @@ const function get_token(
 		end
 
 		if skip_overlap or CheckOverlap(pos) then
-			id_bucket = bucket_token
-			id = i
-			nearest = pos
-			nearestd = distance
+			const cluster = TokenScorer.CountCluster(pos, bucket_token, i, 12)
+			const score = TokenScorer.ScoreCandidate(raw_dist, rem, speed, 1.0, cluster)
+			if score > best_score then
+				id_bucket = bucket_token
+				id = i
+				nearest = pos
+				best_score = score
+			end
 		end
 	end
 
 	if context.IgnorePrio then
-		id_bucket, id, nearest, nearestd = scan_prio_bucket(
-			field.PriorityToken, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, nearestd, now
+		id_bucket, id, nearest, best_score = scan_prio_bucket(
+			field.PriorityToken, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, best_score, now, speed, profile
 		)
-		id_bucket, id, nearest, nearestd = scan_prio_bucket(
-			field.PriorityTokenLoot, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, nearestd, now
+		id_bucket, id, nearest, best_score = scan_prio_bucket(
+			field.PriorityTokenLoot, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, best_score, now, speed, profile
 		)
-		id_bucket, id, nearest, nearestd = scan_prio_bucket(
-			field.TokenLink, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, nearestd, now
+		id_bucket, id, nearest, best_score = scan_prio_bucket(
+			field.TokenLink, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, best_score, now, speed, profile
 		)
 	end
 
-	return id_bucket, id, nearest, nearestd
+	return id_bucket, id, nearest, best_score
 end
 
 Manager.Add("token", function(context)

@@ -114,10 +114,144 @@ local last_starsaw = 0
 local last_oil = 0
 local mondo_was_alive = false
 local mondo_loot_until = 0
+local mondo_tagged_hour = -1
 local snowbear_was_alive = false
 local snowbear_last_pos: Vector3? = nil
 local roboparty_was_alive = false
 local roboparty_last_pos: Vector3? = nil
+local crab_retry_after = 0
+local snail_session_start: number? = nil
+local snail_retry_after = 0
+
+const BATTLE_BUFF_NAMES: { read [string]: boolean } = {
+	["Focus"] = true,
+	["Baby Love"] = true,
+	["Melody"] = true,
+	["Precision"] = true,
+}
+
+const function find_battle_token(
+	player_pos: Vector3,
+	boss_pos: Vector3?,
+	field_name: string?,
+	bounds: BossLoot.LootBounds?
+): Vector3?
+	if boss_pos then
+		const bdx, bdz = player_pos.X - boss_pos.X, player_pos.Z - boss_pos.Z
+		if (bdx * bdx + bdz * bdz) < (24 * 24) then
+			return nil
+		end
+	end
+	const field_buckets = Items.Field
+	const bucket = if field_name and field_buckets then field_buckets[field_name] else nil
+	if not bucket then
+		return nil
+	end
+	local best_pos: Vector3? = nil
+	local best_d_sq = 20 * 20
+	const function consider(pos: Vector3)
+		if bounds and (pos.X < bounds.MinX or pos.X > bounds.MaxX or pos.Z < bounds.MinZ or pos.Z > bounds.MaxZ) then
+			return
+		end
+		if boss_pos then
+			const dx, dz = pos.X - boss_pos.X, pos.Z - boss_pos.Z
+			if (dx * dx + dz * dz) < (20 * 20) then
+				return
+			end
+		end
+		const pdx, pdz = pos.X - player_pos.X, pos.Z - player_pos.Z
+		const d_sq = pdx * pdx + pdz * pdz
+		if d_sq < best_d_sq then
+			best_d_sq = d_sq
+			best_pos = pos
+		end
+	end
+	if type(bucket.TokenLink) == "table" then
+		for _, pos in bucket.TokenLink do
+			consider(pos)
+		end
+	end
+	if type(bucket.BuffToken) == "table" then
+		for _, data in bucket.BuffToken do
+			if data and data.Pos and BATTLE_BUFF_NAMES[data.Name] then
+				consider(data.Pos)
+			end
+		end
+	end
+	return best_pos
+end
+
+const function compute_coconut_crab_step(
+	player_pos: Vector3,
+	center: Vector3,
+	angle: number,
+	boss_pos: Vector3?,
+	coconuts: any
+): Vector3
+	const min_x, max_x = center.X - 30, center.X + 30
+	const min_z, max_z = center.Z - 30, center.Z + 30
+	local gx = center.X + math.cos(angle) * 26
+	local gz = center.Z + math.sin(angle) * 26
+	-- Strongest priority: dodge incoming falling coconut shadows (Items.Coconut)
+	if type(coconuts) == "table" then
+		for cpos in coconuts do
+			if cpos and cpos.X and cpos.Z then
+				const cdx, cdz = player_pos.X - cpos.X, player_pos.Z - cpos.Z
+				const cd_sq = cdx * cdx + cdz * cdz
+				if cd_sq < (14 * 14) then
+					const dist = math.sqrt(math.max(cd_sq, 1e-4))
+					gx = math.clamp(player_pos.X + (cdx / dist) * 20, min_x, max_x)
+					gz = math.clamp(player_pos.Z + (cdz / dist) * 20, min_z, max_z)
+					return Vector3.new(gx, player_pos.Y, gz)
+				end
+			end
+		end
+	end
+	-- Secondary priority: dodge Coconut Crab body hitbox
+	if boss_pos then
+		const bdx, bdz = player_pos.X - boss_pos.X, player_pos.Z - boss_pos.Z
+		const bd_sq = bdx * bdx + bdz * bdz
+		if bd_sq < (24 * 24) then
+			const dist = math.sqrt(math.max(bd_sq, 1e-4))
+			const ax, az = bdx / dist, bdz / dist
+			const tx, tz = -math.sin(angle), math.cos(angle)
+			gx = math.clamp(player_pos.X + (ax * 0.7 + tx * 0.3) * 20, min_x, max_x)
+			gz = math.clamp(player_pos.Z + (az * 0.7 + tz * 0.3) * 20, min_z, max_z)
+			return Vector3.new(gx, player_pos.Y, gz)
+		end
+	end
+	return Vector3.new(math.clamp(gx, min_x, max_x), player_pos.Y, math.clamp(gz, min_z, max_z))
+end
+
+const function find_field_part(field_name: string): BasePart?
+	const zones = if workspace then workspace:FindFirstChild("FlowerZones") else nil
+	const zone = if zones then zones:FindFirstChild(field_name) else nil
+	if zone and zone:IsA("BasePart") then
+		return zone
+	end
+	return nil
+end
+
+const function pick_nearest_ready_bug(player_pos: Vector3): BugEntry?
+	local best: BugEntry? = nil
+	local best_d_sq = math.huge
+	for _, bug in BUG_RUN_LIST do
+		if StateConfig[bug.ConfigKey] ~= true or not Remotes.IsMobReady(bug.Spawner) then
+			continue
+		end
+		const zone = find_field_part(bug.Field)
+		if not zone then
+			continue
+		end
+		const dx, dz = zone.Position.X - player_pos.X, zone.Position.Z - player_pos.Z
+		const d_sq = dx * dx + dz * dz
+		if d_sq < best_d_sq then
+			best_d_sq = d_sq
+			best = bug
+		end
+	end
+	return best
+end
 
 const function can_use_combat_buff(kind: "stingers" | "starsaw", boss_label: string): boolean
 	if StateConfig[kind] ~= true then
@@ -189,15 +323,6 @@ const function maybe_use_combat_buffs(boss_label: string)
 			pcall(Remotes.Event.PlayerActivesCommand, { Name = "Oil" })
 		end
 	end
-end
-
-const function find_field_part(field_name: string): BasePart?
-	const zones = if workspace then workspace:FindFirstChild("FlowerZones") else nil
-	const zone = if zones then zones:FindFirstChild(field_name) else nil
-	if zone and zone:IsA("BasePart") then
-		return zone
-	end
-	return nil
 end
 
 const function point_to_segment_dist_sq(
@@ -742,13 +867,17 @@ const function run_king_beetle(): boolean
 	end
 	const killed, last_boss_pos = diamond_fight("King Beetle Cave", KING_BEETLE_DIAMOND, 60, "King Beetle", "KingBeetle")
 	if killed then
+		-- Natro-style Amulet-first intercept before sweeping cave loot
+		if StateConfig["amulet_kb"] == true then
+			task.wait(1.5)
+		end
 		BossLoot.Sweep(last_boss_pos or KING_BEETLE_ARENA, 55, 12, 1.2, KING_BEETLE_BOUNDS, "King Beetle")
 	end
 	return killed
 end
 
 const function run_coconut_crab(): boolean
-	if StateConfig["crab"] ~= true or not Remotes.IsMobReady("CoconutCrab") then
+	if StateConfig["crab"] ~= true or os.clock() < crab_retry_after or not Remotes.IsMobReady("CoconutCrab") then
 		return false
 	end
 	const zone = find_field_part("Coconut Field")
@@ -759,12 +888,63 @@ const function run_coconut_crab(): boolean
 		State.Console.Status(true, "Fighting Coconut Crab")
 	end
 	ensure_baby_love()
-	if not Move(zone.Position + Vector3.new(0, 3, 18), "Coconut Crab") then
+	if not Move(zone.Position + Vector3.new(0, 3, 24), "Coconut Crab") then
 		return false
 	end
-	const killed = circle_fight("CoconutCrab", zone.Position + Vector3.new(0, 3, 12), 14, 180, "Coconut Crab", "CocoCrab")
+
+	const deadline = os.clock() + 900 -- 15m cap (Natro pattern)
+	local angle = 0
+	local saw_boss = false
+	local missing_since: number? = nil
+	local last_boss_pos: Vector3? = nil
+	local killed = false
+	local boss_yaw: number? = if State.Root then get_root_yaw(State.Root) else nil
+
+	while os.clock() < deadline and State.Active and not Context.Cancelled do
+		if not Remotes.IsMobReady("CoconutCrab") then
+			killed = true
+			break
+		end
+		const live, boss_pos = find_live_boss("CocoCrab", "Coconut Crab")
+		if live then
+			saw_boss = true
+			missing_since = nil
+			if boss_pos then
+				last_boss_pos = boss_pos
+			end
+		elseif saw_boss then
+			const now = os.clock()
+			if not missing_since then
+				missing_since = now
+			elseif (now - missing_since) >= 0.5 then
+				killed = true
+				break
+			end
+		end
+		maybe_use_combat_buffs("Coconut Crab")
+		const root = State.Root
+		const humanoid = State.Humanoid
+		if not root or not humanoid or humanoid.Health <= 0 then
+			break
+		end
+		const use_tween = StateConfig["tween_enabled"] == true
+		const spd = resolve_boss_tween_speed(StateConfig["tween_speed"])
+		const dt = wait_boss_step(use_tween)
+		angle += dt * 0.75
+		const b_tok = find_battle_token(root.Position, boss_pos or last_boss_pos, "Coconut Field", nil)
+		const goal = b_tok or compute_coconut_crab_step(root.Position, zone.Position + UP_3, angle, boss_pos or last_boss_pos, Items.Coconut)
+		boss_yaw = step_boss_move(humanoid, root, goal, dt, use_tween, spd, boss_yaw)
+	end
+
+	if State.Humanoid then
+		pcall(function()
+			State.Humanoid:Move(Vector3.zero, false)
+		end)
+	end
 	if killed then
 		BossLoot.Sweep(zone.Position + UP_3, 65, 14, 1.8, nil, "Coconut Crab")
+	elseif State.Active and not Context.Cancelled then
+		crab_retry_after = os.clock() + 1800 -- 30m backoff so under-leveled hives don't stall farming
 	end
 	return killed
 end
@@ -773,26 +953,37 @@ const function run_mondo_chick(): boolean | string
 	if StateConfig["mondo"] ~= true then
 		return false
 	end
-	const now_t = os.date("!*t") :: { min: number, sec: number }
+	const now_t = os.date("!*t") :: { hour: number, min: number, sec: number }
 	const max_min = if type(StateConfig["mondo_time"]) == "number" then StateConfig["mondo_time"] else 15
 	const prep = StateConfig["mondo_prep"] == true
 	const prep_sec = if type(StateConfig["mondo_prep_time"]) == "number" then StateConfig["mondo_prep_time"] else 20
+	const mode = if type(StateConfig["mondo_mode"]) == "string" then StateConfig["mondo_mode"] else "Kill"
+
+	if mode == "Guid" and not Items.Guiding then
+		return false
+	end
 
 	const in_window = now_t.min < max_min or (prep and now_t.min == 59 and (60 - now_t.sec) <= prep_sec)
 	if not in_window then
 		return false
 	end
 
+	if mode == "Tag" and mondo_tagged_hour == now_t.hour then
+		return false
+	end
+
 	local mondo_alive = Items.Mondo ~= nil and Items.Mondo.Parent ~= nil
-	if not mondo_alive then
-		const monsters_folder = if workspace then workspace:FindFirstChild("Monsters") else nil
-		if monsters_folder then
-			for _, m in monsters_folder:GetChildren() do
-				if string.find(m.Name, "Mondo Chick", 1, true) then
-					mondo_alive = true
-					break
-				end
-			end
+	local mondo_pos: Vector3? = nil
+	if mondo_alive then
+		const mr = Items.Mondo:FindFirstChild("HumanoidRootPart") or Items.Mondo:FindFirstChildWhichIsA("BasePart")
+		if mr and mr:IsA("BasePart") then
+			mondo_pos = mr.Position
+		end
+	else
+		const live, pos = find_live_boss("Mondo", "Mondo Chick")
+		if live then
+			mondo_alive = true
+			mondo_pos = pos
 		end
 	end
 	const zone = find_field_part("Mountain Top Field")
@@ -830,10 +1021,10 @@ const function run_mondo_chick(): boolean | string
 		return false
 	end
 	if State.Console then
-		State.Console.Status(true, "Fighting Mondo Chick")
+		State.Console.Status(true, `Mondo Chick ({mode})`)
 	end
 	ensure_baby_love()
-	if not Move(zone.Position + Vector3.new(0, 3, 0), "Mountain Top Field") then
+	if not Move(zone.Position + Vector3.new(22, 3, 0), "Mountain Top Field") then
 		return false
 	end
 	if State.FieldName ~= "Mountain Top Field" then
@@ -841,6 +1032,35 @@ const function run_mondo_chick(): boolean | string
 	end
 
 	maybe_use_combat_buffs("Mondo Chick")
+	if mode == "Buff" then
+		task.wait(0.25)
+		return true
+	end
+	if mode == "Tag" and mondo_alive then
+		mondo_tagged_hour = now_t.hour
+		const tag_end = os.clock() + 25
+		local angle = 0
+		while os.clock() < tag_end and State.Active and not Context.Cancelled do
+			const _, mp = find_live_boss("Mondo", "Mondo Chick")
+			const root = State.Root
+			const hum = State.Humanoid
+			if not root or not hum or hum.Health <= 0 then break end
+			const use_tween = StateConfig["tween_enabled"] == true
+			const dt = wait_boss_step(use_tween)
+			angle += dt * 0.9
+			const goal = compute_coconut_crab_step(root.Position, zone.Position + UP_3, angle, mp, nil)
+			step_boss_move(hum, root, goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), nil)
+		end
+		return true
+	end
+	-- Live evasion step away from Mondo Chick crush zone
+	if mondo_alive and State.Root and State.Humanoid then
+		const use_tween = StateConfig["tween_enabled"] == true
+		const dt = wait_boss_step(use_tween)
+		const ev_goal = compute_coconut_crab_step(State.Root.Position, zone.Position + UP_3, os.clock() * 0.9, mondo_pos, nil)
+		step_boss_move(State.Humanoid, State.Root, ev_goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), nil)
+		return true
+	end
 	task.wait(0.25)
 	return "farm"
 end
@@ -889,15 +1109,20 @@ const function run_snowbear(): boolean
 	if State.Console then
 		State.Console.Status(true, "Fighting Snowbear")
 	end
-	if not Move(zone.Position + Vector3.new(0, 3, 0), "Spider Field (Snowbear)") then
+	if not Move(zone.Position + Vector3.new(0, 3, 18), "Spider Field (Snowbear)") then
 		return false
 	end
 	maybe_use_combat_buffs("Snowbear")
 	const root = active_bear:FindFirstChild("HumanoidRootPart") or active_bear:FindFirstChildWhichIsA("BasePart")
 	const center = if root and root:IsA("BasePart") then root.Position else zone.Position
 	snowbear_last_pos = center
-	WalkTo(State.Humanoid, State.Root, center + Vector3.new(16, 0, 0), 4)
-	task.wait(0.35)
+	if State.Root and State.Humanoid then
+		const use_tween = StateConfig["tween_enabled"] == true
+		const dt = wait_boss_step(use_tween)
+		const b_tok = find_battle_token(State.Root.Position, center, "Spider Field", nil)
+		const goal = b_tok or compute_coconut_crab_step(State.Root.Position, zone.Position + UP_3, os.clock() * 1.1, center, nil)
+		step_boss_move(State.Humanoid, State.Root, goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), nil)
+	end
 	return true
 end
 
@@ -972,35 +1197,28 @@ const function run_robo_party(): boolean
 end
 
 const function run_bug_run(): boolean
-	for _, bug in BUG_RUN_LIST do
-		if Context.Cancelled or not State.Active then
-			return false
-		end
-		if StateConfig[bug.ConfigKey] ~= true then
-			continue
-		end
-		if not Remotes.IsMobReady(bug.Spawner) then
-			continue
-		end
-		const zone = find_field_part(bug.Field)
-		if not zone then
-			continue
-		end
-
-		if State.Console then
-			State.Console.Status(true, `Killing {bug.Label} ({bug.Field})`)
-		end
-		if not Move(zone.Position + UP_3, bug.Field) then
-			continue
-		end
-
-		const killed = circle_fight(bug.Spawner, zone.Position + UP_3, 12, 18, nil)
-		if killed then
-			BossLoot.Sweep(zone.Position + UP_3, 40, 6, 0.8, nil, bug.Label)
-		end
-		return true
+	const start_pos = if State.Root then State.Root.Position else Vector3.zero
+	const bug = pick_nearest_ready_bug(start_pos)
+	if not bug then
+		return false
 	end
-	return false
+	const zone = find_field_part(bug.Field)
+	if not zone then
+		return false
+	end
+
+	if State.Console then
+		State.Console.Status(true, `Killing {bug.Label} ({bug.Field})`)
+	end
+	if not Move(zone.Position + UP_3, bug.Field) then
+		return false
+	end
+
+	const killed = circle_fight(bug.Spawner, zone.Position + UP_3, 12, 18, bug.Label, nil)
+	if killed then
+		BossLoot.Sweep(zone.Position + UP_3, 40, 6, 0.8, nil, bug.Label)
+	end
+	return true
 end
 
 Manager.Add("combat", function()
@@ -1032,8 +1250,24 @@ Manager.Add("combat", function()
 		return true
 	end
 
-	-- Stump Snail AFK training delegates to field farming inside Stump Field
-	if StateConfig["snail"] == true and Remotes.IsMobReady("StumpSnail") then
+	-- Stump Snail AFK training with optional Natro-style max session timer (30m backoff)
+	if StateConfig["snail"] == true and os.clock() >= snail_retry_after and Remotes.IsMobReady("StumpSnail") then
+		const max_mins = if type(StateConfig["snail_max_mins"]) == "number" then StateConfig["snail_max_mins"] else 0
+		if max_mins > 0 then
+			const now = os.clock()
+			if not snail_session_start then
+				snail_session_start = now
+			elseif (now - snail_session_start) >= max_mins * 60 then
+				snail_session_start = nil
+				snail_retry_after = now + 1800
+				if State.Console then
+					State.Console.Status(true, `Stump Snail session cap ({max_mins}m) reached — pausing 30m`)
+				end
+				return true
+			end
+		else
+			snail_session_start = nil
+		end
 		if State.FieldName ~= "Stump Field" then
 			Field.Set("Stump Field", true, true)
 		end
@@ -1043,6 +1277,7 @@ Manager.Add("combat", function()
 		end
 		return "farm"
 	end
+	snail_session_start = nil
 
 	return true
 end)
@@ -1065,6 +1300,11 @@ return {
 	ChooseNextDiamondStep = choose_next_diamond_step,
 	ComputeKingBeetleStep = compute_king_beetle_step,
 	ComputeTunnelBearStep = compute_tunnel_bear_step,
+	ComputeCoconutCrabStep = compute_coconut_crab_step,
+	FindBattleToken = find_battle_token,
+	PickNearestReadyBug = pick_nearest_ready_bug,
 	RunKingBeetle = run_king_beetle,
 	RunTunnelBear = run_tunnel_bear,
+	RunCoconutCrab = run_coconut_crab,
+	RunMondoChick = run_mondo_chick,
 }

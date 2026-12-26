@@ -33,7 +33,7 @@ end
 if _G.dev == nil then _G.dev = false end
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.14.3"
+return "Atlas Clean v1.15.0"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -13714,7 +13714,8 @@ local function GetPath(
 	destination,
 	cannon,
 	custom_waypoints,
-	custom_connections
+	custom_connections,
+	relaxed_los
 )
 	if not custom_connections then
 		local use_cannon = cannon == true
@@ -13735,7 +13736,7 @@ local function GetPath(
 	local blocked = if not custom_connections then Blocked(EdgeRules, NodeRules) else nil
 
 	-- stylua: ignore start
-	local from, to = FindNodes(start, destination, waypoints, blocked and blocked.Nodes)
+	local from, to = FindNodes(start, destination, waypoints, blocked and blocked.Nodes, relaxed_los)
 	if not from or not to then return nil end
 	-- stylua: ignore end
 
@@ -13748,12 +13749,16 @@ local function GetPath(
 			State.Humanoid,
 			if ok_g then raw_g else nil
 		)
+		local penalties = if type(Blocked) == "table" and type((Blocked).GetEdgePenalties) == "function"
+			then (Blocked).GetEdgePenalties()
+			else nil
 		local search_opts = {
 			WalkSpeed = ws,
 			JumpVelocity = jump_vel,
 			Gravity = gravity,
 			CannonCosts = if cannon then CannonCosts.Costs else nil,
 			JumpLinks = if jumps_enabled then JumpLinks else nil,
+			EdgePenalties = penalties,
 		}
 		return Search(waypoints, connections, from, to, start, destination, cannon_links, blocked, search_opts)
 	end
@@ -13787,7 +13792,7 @@ local function Pathfind(waypoint, name, waypoints)
 			return true
 		end
 
-		-- If stuck at nearly the same spot (e.g. wedged between Mushroom Field stems), step sideways before re-pathing
+		-- Escalating un-wedge escape (7-stud sidestep -> opposite sidestep + back-out + jump)
 		if attempt > 0 and last_fail_pos and DistanceSq(root.Position, last_fail_pos) <= 64 then
 			local fdir = last_fail_dir
 			local sx = if fdir then -fdir.Z else 1
@@ -13797,8 +13802,14 @@ local function Pathfind(waypoint, name, waypoints)
 				sx, sz, slen = 1, 0, 1
 			end
 			local side = if attempt % 2 == 1 then 1 else -1
-			local nudge = root.Position + Vector3.new((sx / slen) * side * 7, 0, (sz / slen) * side * 7)
-			Walk.MoveTowardFor(humanoid, root, nudge, 0.3, 1.5)
+			local nudge_len = if attempt == 1 then 7 else 10
+			if attempt >= 2 then
+				Jump()
+			end
+			local bx = if fdir and attempt >= 2 then -(fdir.X / math.max(slen, 1)) * 4 else 0
+			local bz = if fdir and attempt >= 2 then -(fdir.Z / math.max(slen, 1)) * 4 else 0
+			local nudge = root.Position + Vector3.new((sx / slen) * side * nudge_len + bx, 0, (sz / slen) * side * nudge_len + bz)
+			Walk.MoveTowardFor(humanoid, root, nudge, 0.35, 1.5)
 			if Stopped(humanoid) then
 				return false
 			end
@@ -13807,6 +13818,12 @@ local function Pathfind(waypoint, name, waypoints)
 		local raw_path = if attempt == 0 and waypoints
 			then waypoints
 			else GetPath(root.Position, waypoint, StateConfig.cannon)
+
+		-- No-reset recovery: before resetting character on a nil path, retry once with relaxed +4Y LOS
+		if not raw_path and attempt == 0 and not waypoints then
+			Jump()
+			raw_path = GetPath(root.Position, waypoint, StateConfig.cannon, nil, nil, true)
+		end
 
 		if not raw_path then
 			if attempt == 0 then
@@ -13839,6 +13856,7 @@ local function Pathfind(waypoint, name, waypoints)
 		local overlay = if draw_route then draw_route.Draw(root.Position, path) else nil
 		local success = true
 		local failed_target = nil
+		local prev_node_id = nil
 
 		for i, point in path do
 			if Stopped(humanoid) then
@@ -13852,6 +13870,9 @@ local function Pathfind(waypoint, name, waypoints)
 			if label ~= "" and not should_jump then
 				if RunCustomPath(label, point.Position) == false then
 					failed_target = point.Position
+					if prev_node_id and point.Id and type(Blocked) == "table" and type((Blocked).PenalizeEdge) == "function" then
+						(Blocked).PenalizeEdge(prev_node_id, point.Id)
+					end
 					success = false
 					break
 				end
@@ -13890,10 +13911,14 @@ local function Pathfind(waypoint, name, waypoints)
 				local precision = next_point == nil or next_point.Label ~= "" or should_jump
 				if not WalkTo(humanoid, root, target, 4, false, next_point and next_point.Position, start_y, false, precision) then
 					failed_target = target
+					if prev_node_id and point.Id and type(Blocked) == "table" and type((Blocked).PenalizeEdge) == "function" then
+						(Blocked).PenalizeEdge(prev_node_id, point.Id)
+					end
 					success = false
 					break
 				end
 			end
+			prev_node_id = point.Id
 		end
 
 		if draw_route then
@@ -13941,14 +13966,16 @@ local function FindNodes(
 	start,
 	destination,
 	points,
-	blocked_nodes
+	blocked_nodes,
+	relaxed_los
 )
-	local params = LosFilter.GetParams()
+	local params = if relaxed_los then nil else LosFilter.GetParams()
+	local query_start = if relaxed_los then start + Vector3.new(0, 4, 0) else start
 	if points == Waypoints then
 		local nearest = nearest_index or BuildNearestIndex(Waypoints)
 		nearest_index = nearest
 
-		local from = nearest(start, START_LIMIT, params, blocked_nodes)
+		local from = nearest(query_start, START_LIMIT, params, blocked_nodes)
 		return from, if from and destination then nearest(destination, nil, nil, blocked_nodes) else nil
 	end
 
@@ -15679,7 +15706,50 @@ local function block_edge(blocked, from, to)
 	row[to] = true
 end
 
-return function(edge_rules, node_rules)
+local EDGE_PENALTY_SEC = 18.0
+local EDGE_PENALTY_TTL = 60.0
+local failed_edges = {}
+
+local function PenalizeEdge(from, to, ttl)
+	local row = failed_edges[from]
+	if not row then
+		row = {}
+		failed_edges[from] = row
+	end
+	row[to] = os.clock() + (ttl or EDGE_PENALTY_TTL)
+end
+
+local function GetEdgePenalties(now)
+	local t = now or os.clock()
+	local out = nil
+	for from, row in failed_edges do
+		for to, expiry in row do
+			if expiry <= t then
+				row[to] = nil
+			else
+				if not out then
+					out = {}
+				end
+				local orow = out[from]
+				if not orow then
+					orow = {}
+					out[from] = orow
+				end
+				orow[to] = EDGE_PENALTY_SEC
+			end
+		end
+		if next(row) == nil then
+			failed_edges[from] = nil
+		end
+	end
+	return out
+end
+
+local function ClearEdgePenalties()
+	table.clear(failed_edges)
+end
+
+local function ComputeBlocked(edge_rules, node_rules)
 	local blocked_edges = {}
 	local blocked_nodes = {}
 	local checked = {}
@@ -15727,6 +15797,16 @@ return function(edge_rules, node_rules)
 	local nodes = if next(blocked_nodes) then blocked_nodes else nil
 	return if edges or nodes then { Edges = edges, Nodes = nodes } else nil
 end
+
+return setmetatable({
+	PenalizeEdge = PenalizeEdge,
+	GetEdgePenalties = GetEdgePenalties,
+	ClearEdgePenalties = ClearEdgePenalties,
+}, {
+	__call = function(_, edge_rules, node_rules)
+		return ComputeBlocked(edge_rules, node_rules)
+	end,
+})
 end
 
 __ATLAS_MODS["@s/movement/pathfinding/search"] = function()
@@ -15735,6 +15815,7 @@ local Kinematics = __ATLAS_REQUIRE("@s/movement/pathfinding/kinematics")
 local LabelOverhead = Kinematics.LabelOverhead
 
 local MANDATORY_JUMP_PENALTY = 4.0
+
 
 
 
@@ -15838,10 +15919,8 @@ local function build_path(
 		local point = {
 			Position = waypoints[serial],
 			Label = node.Label,
+			Id = serial,
 		}
-		if _G.dev then
-			point.Id = serial
-		end
 
 		serial = parent
 		node = nodes[serial]
@@ -15857,11 +15936,8 @@ local function build_path(
 	local point = {
 		Position = destination,
 		Label = "",
+		Id = goal,
 	}
-
-	if _G.dev then
-		point.Id = goal
-	end
 
 	path[count + 1] = point
 	return path
@@ -15980,6 +16056,7 @@ return function(
 	local gravity = if options then options.Gravity else nil
 	local cannon_costs = if options then options.CannonCosts else nil
 	local jump_links = if options then options.JumpLinks else nil
+	local edge_penalties = if options then options.EdgePenalties else nil
 
 	local goal = waypoints[goal_serial]
 	local gx, gy, gz = goal.X, goal.Y, goal.Z
@@ -16027,6 +16104,7 @@ return function(
 		local shortcuts = if discounted_links then discounted_links[serial] else nil
 		local time_cannons = if time_ws and has_cannons and cannon_links then cannon_links[serial] else nil
 		local jump_shortcuts = if time_ws and jump_links then jump_links[serial] else nil
+		local pen_row = if edge_penalties then edge_penalties[serial] else nil
 		local cannon_cost
 
 		for neighbor, label in neighbors do
@@ -16073,7 +16151,8 @@ return function(
 				edge_cost = math.sqrt(dx * dx + dy * dy + dz * dz)
 			end
 
-			local cost = current.Cost + edge_cost
+			local edge_pen = if pen_row then pen_row[neighbor] else nil
+			local cost = current.Cost + edge_cost + (edge_pen or 0)
 
 			if known then
 				if cost >= known.Cost then
@@ -16128,6 +16207,95 @@ return function(
 
 	return nil
 end
+end
+
+__ATLAS_MODS["@s/movement/patterns"] = function()
+-- Clean-room deterministic gather pattern generator inspired by Natro Macro shapes
+-- Anchors strictly to State.Sprinkler or field center; clamps inside field bounds (zero vision/OCR)
+
+
+
+-- Normalized [-1, 1] unit waypoints for each pattern
+local UNIT_PATTERNS = {
+	CornerXSnake = {
+		{ -0.8, -0.8 },
+		{ 0.8, -0.8 },
+		{ 0.8, -0.25 },
+		{ -0.8, -0.25 },
+		{ -0.8, 0.3 },
+		{ 0.8, 0.3 },
+		{ 0.8, 0.8 },
+		{ -0.8, 0.8 },
+		{ 0.0, 0.0 }, -- diagonal center sweep
+	},
+	Diamonds = {
+		{ 0.0, -0.85 },
+		{ -0.85, 0.0 },
+		{ 0.0, 0.85 },
+		{ 0.85, 0.0 },
+		{ 0.0, -0.45 },
+		{ -0.45, 0.0 },
+		{ 0.0, 0.45 },
+		{ 0.45, 0.0 },
+	},
+	Figure8 = {
+		{ 0.0, 0.0 },
+		{ 0.45, -0.55 },
+		{ 0.8, -0.1 },
+		{ 0.45, 0.55 },
+		{ 0.0, 0.0 },
+		{ -0.45, -0.55 },
+		{ -0.8, -0.1 },
+		{ -0.45, 0.55 },
+	},
+	Stationary = {
+		{ 0.0, 0.0 },
+	},
+}
+
+local indices = {}
+
+local function GetNextPoint(
+	pattern_name,
+	field_pos,
+	field_size,
+	anchor
+)
+	if type(pattern_name) ~= "string" then
+		return nil
+	end
+	local pts = UNIT_PATTERNS[pattern_name]
+	if not pts or #pts == 0 then
+		return nil
+	end
+
+	local idx = ((indices[pattern_name] or 0) % #pts) + 1
+	indices[pattern_name] = idx
+	local uv = pts[idx]
+
+	local half_x = math.max(6, field_size.X * 0.42)
+	local half_z = math.max(6, field_size.Z * 0.42)
+	local base_x = if anchor then anchor.X else field_pos.X
+	local base_z = if anchor then anchor.Z else field_pos.Z
+
+	local tx = math.clamp(base_x + uv[1] * half_x, field_pos.X - half_x, field_pos.X + half_x)
+	local tz = math.clamp(base_z + uv[2] * half_z, field_pos.Z - half_z, field_pos.Z + half_z)
+	return Vector3.new(tx, field_pos.Y, tz)
+end
+
+local function Reset(pattern_name)
+	if pattern_name then
+		indices[pattern_name] = nil
+	else
+		table.clear(indices)
+	end
+end
+
+return {
+	UNIT_PATTERNS = UNIT_PATTERNS,
+	GetNextPoint = GetNextPoint,
+	Reset = Reset,
+}
 end
 
 __ATLAS_MODS["@s/movement/shops"] = function()
@@ -19065,8 +19233,10 @@ local WaitWhile = __ATLAS_REQUIRE("@s/services").WaitWhile
 local GetMesh = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_cache")
 local GetPath = __ATLAS_REQUIRE("@s/movement/pathfinding").GetPath
 local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
+local Patterns = __ATLAS_REQUIRE("@s/movement/patterns")
 
 local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local ConfigValues = __ATLAS_REQUIRE("@s/core/config").Values
 local ATTEMPTS = 100
 
 Manager.Add("flower", function(context)
@@ -19080,6 +19250,27 @@ Manager.Add("flower", function(context)
 
 	local start_pos = State.Root.Position
 	local x, z = field_size.X, field_size.Z
+	local pattern_name = ConfigValues["gather_pattern"]
+	local anchor = if context.Origin then context.Origin else (State).Sprinkler or field_pos
+
+	if type(pattern_name) == "string" and pattern_name ~= "Random" and not context.Avoid then
+		local pt = Patterns.GetNextPoint(pattern_name, field_pos, field_size, anchor)
+		if pt then
+			if pattern_name == "Stationary" then
+				local dx = pt.X - start_pos.X
+				local dz = pt.Z - start_pos.Z
+				if dx * dx + dz * dz <= 16 then
+					WaitWhile(function()
+						return not context.Cancelled and not context.Cancelled2
+					end, 0.25)
+					return true
+				end
+			end
+			if CheckRange(pt, context.Origin, context.Range) then
+				return FarmParticle(pt, 4)
+			end
+		end
+	end
 
 	if context.Avoid then
 		local mesh = GetMesh(field_pos, field_size, context.Avoid)
@@ -21866,6 +22057,8 @@ local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 local Bucket = Items.Field
 local TokensIdMap = Items.TokensIdMap
 local Telemetry = __ATLAS_REQUIRE("@s/utils/token_telemetry")
+local TokenScorer = __ATLAS_REQUIRE("@s/utils/token_scorer")
+local ConfigValues = __ATLAS_REQUIRE("@s/core/config").Values
 local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
 
 local CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
@@ -21882,9 +22075,13 @@ Manager.Add("tokenlink", function(context)
 
 	local root = State.Root
 	local start_pos = root.Position
+	local speed = if ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true
+		then (if type(ConfigValues["tween_speed"]) == "number" then ConfigValues["tween_speed"] else 65)
+		else (if State.Humanoid then State.Humanoid.WalkSpeed else 28)
+	local profile = ConfigValues["token_profile"]
 
 	local id, nearest
-	local nearestd
+	local best_score = -math.huge
 	local now = os.clock()
 
 	for i, pos in bucket do
@@ -21907,19 +22104,24 @@ Manager.Add("tokenlink", function(context)
 		local dz = pos.Z - start_pos.Z
 		local raw_dist = dx * dx + dz * dz
 		local rem = if entry and entry.End then (entry.End - now) else math.huge
-		local distance = if rem <= 2.5 and raw_dist <= 2025 then raw_dist * 0.45 else raw_dist
-
+		if not TokenScorer.IsReachable(raw_dist, rem, speed) then
+			continue
+		end
 		if
-			nearestd and distance >= nearestd
-			or context.XFlame and not CheckRange(pos, context.Origin, context.Range)
+			context.XFlame and not CheckRange(pos, context.Origin, context.Range)
 			or context.Avoid and Hit(context.Avoid, start_pos, pos)
 		then
 			continue
 		end
 
-		id = i
-		nearest = pos
-		nearestd = distance
+		local weight = TokenScorer.GetWeight(profile, "TokenLink", false)
+		local cluster = TokenScorer.CountCluster(pos, bucket, i, 12)
+		local score = TokenScorer.ScoreCandidate(raw_dist, rem, speed, weight, cluster)
+		if score > best_score then
+			id = i
+			nearest = pos
+			best_score = score
+		end
 	end
 
 	return if nearest and id then FarmParticle(nearest, 4, bucket, id, true) else true
@@ -21940,6 +22142,8 @@ local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 local Bucket = Items.Field
 local TokensIdMap = Items.TokensIdMap
 local Telemetry = __ATLAS_REQUIRE("@s/utils/token_telemetry")
+local TokenScorer = __ATLAS_REQUIRE("@s/utils/token_scorer")
+local ConfigValues = __ATLAS_REQUIRE("@s/core/config").Values
 local GetBuffTile = __ATLAS_REQUIRE("@s/remotes").GetBuffTile
 
 Manager.Add("prioritytoken", function(context, loot)
@@ -21962,9 +22166,14 @@ Manager.Add("prioritytoken", function(context, loot)
 	local ox = if origin then origin.X else 0
 	local oz = if origin then origin.Z else 0
 	local range_sq = if range then range * range else 0
+	local speed = if ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true
+		then (if type(ConfigValues["tween_speed"]) == "number" then ConfigValues["tween_speed"] else 65)
+		else (if State.Humanoid then State.Humanoid.WalkSpeed else 28)
+	local profile = ConfigValues["token_profile"]
 
 	local id_bucket
-	local id, nearest, nearestd
+	local id, nearest
+	local best_score = -math.huge
 	local now = os.clock()
 
 	local bucket_loot = bucket.PriorityTokenLoot
@@ -21990,9 +22199,7 @@ Manager.Add("prioritytoken", function(context, loot)
 		local dz = pz - sz
 		local raw_dist = dx * dx + dz * dz
 		local rem = if entry and entry.End then (entry.End - now) else math.huge
-		local distance = if rem <= 2.5 and raw_dist <= 2025 then raw_dist * 0.45 else raw_dist
-
-		if nearestd and distance >= nearestd then
+		if not TokenScorer.IsReachable(raw_dist, rem, speed) then
 			continue
 		end
 		if xflame and has_range then
@@ -22006,10 +22213,15 @@ Manager.Add("prioritytoken", function(context, loot)
 			continue
 		end
 
-		id_bucket = bucket_loot
-		id = i
-		nearest = pos
-		nearestd = distance
+		local weight = TokenScorer.GetWeight(profile, nil, true)
+		local cluster = TokenScorer.CountCluster(pos, bucket_loot, i, 12)
+		local score = TokenScorer.ScoreCandidate(raw_dist, rem, speed, weight, cluster)
+		if score > best_score then
+			id_bucket = bucket_loot
+			id = i
+			nearest = pos
+			best_score = score
+		end
 	end
 
 	if not loot then
@@ -22024,6 +22236,9 @@ Manager.Add("prioritytoken", function(context, loot)
 				Telemetry.RecordExpire(i)
 				continue
 			end
+			if not Telemetry.CanTarget(i, now) then
+				continue
+			end
 			if not ignore_height and math.abs(pos.Y - sy) > 6 then
 				continue
 			end
@@ -22031,9 +22246,9 @@ Manager.Add("prioritytoken", function(context, loot)
 			local px, pz = pos.X, pos.Z
 			local dx = px - sx
 			local dz = pz - sz
-			local distance = dx * dx + dz * dz
-
-			if nearestd and distance >= nearestd then
+			local raw_dist = dx * dx + dz * dz
+			local rem = if entry and entry.End then (entry.End - now) else math.huge
+			if not TokenScorer.IsReachable(raw_dist, rem, speed) then
 				continue
 			end
 			if xflame and has_range then
@@ -22047,10 +22262,15 @@ Manager.Add("prioritytoken", function(context, loot)
 				continue
 			end
 
-			id_bucket = bucket_token
-			id = i
-			nearest = pos
-			nearestd = distance
+			local weight = TokenScorer.GetWeight(profile, nil, true)
+			local cluster = TokenScorer.CountCluster(pos, bucket_token, i, 12)
+			local score = TokenScorer.ScoreCandidate(raw_dist, rem, speed, weight, cluster)
+			if score > best_score then
+				id_bucket = bucket_token
+				id = i
+				nearest = pos
+				best_score = score
+			end
 		end
 
 		local bucket_buff = bucket.BuffToken
@@ -22077,9 +22297,9 @@ Manager.Add("prioritytoken", function(context, loot)
 				local px, pz = pos.X, pos.Z
 				local dx = px - sx
 				local dz = pz - sz
-				local distance = dx * dx + dz * dz
-
-				if nearestd and distance >= nearestd then
+				local raw_dist = dx * dx + dz * dz
+				local rem = if entry and entry.End then (entry.End - now) else math.huge
+				if not TokenScorer.IsReachable(raw_dist, rem, speed) then
 					continue
 				end
 
@@ -22101,11 +22321,15 @@ Manager.Add("prioritytoken", function(context, loot)
 					continue
 				end
 
-				nearest_time = time_left_p
-				id_bucket = bucket_buff
-				id = i
-				nearest = pos
-				nearestd = distance
+				local weight = TokenScorer.GetWeight(profile, data.Name, false)
+				local score = TokenScorer.ScoreCandidate(raw_dist, rem, speed, weight, 0)
+				if score > best_score then
+					nearest_time = time_left_p
+					id_bucket = bucket_buff
+					id = i
+					nearest = pos
+					best_score = score
+				end
 			end
 		end
 	end
@@ -22126,7 +22350,9 @@ local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 local Bucket = Items.Field
 local TokensIdMap = Items.TokensIdMap
 local Telemetry = __ATLAS_REQUIRE("@s/utils/token_telemetry")
+local TokenScorer = __ATLAS_REQUIRE("@s/utils/token_scorer")
 local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local ConfigValues = __ATLAS_REQUIRE("@s/core/config").Values
 
 local CheckOverlap = __ATLAS_REQUIRE("@s/tasks/farm/avoid/31.overlap")
 
@@ -22148,8 +22374,10 @@ local function scan_prio_bucket(
 	id_bucket,
 	id,
 	nearest,
-	nearestd,
-	now
+	best_score,
+	now,
+	speed,
+	profile
 )
 	for i, pos in bucket do
 		local entry = TokensIdMap and TokensIdMap[i]
@@ -22173,9 +22401,7 @@ local function scan_prio_bucket(
 		local dz = pz - sz
 		local raw_dist = dx * dx + dz * dz
 		local rem = if entry and entry.End then (entry.End - now) else math.huge
-		local distance = if rem <= 2.5 and raw_dist <= 2025 then raw_dist * 0.45 else raw_dist
-
-		if nearestd and distance >= nearestd then
+		if not TokenScorer.IsReachable(raw_dist, rem, speed) then
 			continue
 		end
 		if has_range then
@@ -22189,22 +22415,28 @@ local function scan_prio_bucket(
 			continue
 		end
 
-		id_bucket = bucket
-		id = i
-		nearest = pos
-		nearestd = distance
+		local weight = TokenScorer.GetWeight(profile, nil, true)
+		local cluster = TokenScorer.CountCluster(pos, bucket, i, 12)
+		local score = TokenScorer.ScoreCandidate(raw_dist, rem, speed, weight, cluster)
+		if score > best_score then
+			id_bucket = bucket
+			id = i
+			nearest = pos
+			best_score = score
+		end
 	end
-	return id_bucket, id, nearest, nearestd
+	return id_bucket, id, nearest, best_score
 end
 
 local function get_token(
 	context,
 	field,
-	nearestd,
+	best_score_in,
 	start_pos
 )
 	local id_bucket
 	local id, nearest
+	local best_score = best_score_in or -math.huge
 
 	local sx, sy, sz = start_pos.X, start_pos.Y, start_pos.Z
 	local ignore_height = context.IgnoreHeight
@@ -22217,6 +22449,10 @@ local function get_token(
 	local avoid = context.Avoid
 	local skip_overlap = context.Loot or avoid ~= nil or (not StateConfig.balloons and not StateConfig.marks)
 	local now = os.clock()
+	local speed = if ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true
+		then (if type(ConfigValues["tween_speed"]) == "number" then ConfigValues["tween_speed"] else 65)
+		else (if State.Humanoid then State.Humanoid.WalkSpeed else 28)
+	local profile = ConfigValues["token_profile"]
 
 	if context.Loot2 or not context.Loot and StateConfig.honey_tokens then
 		local bucket = field.TreatToken
@@ -22240,9 +22476,7 @@ local function get_token(
 			local dz = pz - sz
 			local raw_dist = dx * dx + dz * dz
 			local rem = if entry and entry.End then (entry.End - now) else math.huge
-			local distance = if rem <= 2.5 and raw_dist <= 2025 then raw_dist * 0.45 else raw_dist
-
-			if nearestd and distance >= nearestd then
+			if not TokenScorer.IsReachable(raw_dist, rem, speed) then
 				continue
 			end
 			if has_range then
@@ -22257,10 +22491,14 @@ local function get_token(
 			end
 
 			if skip_overlap or CheckOverlap(pos) then
-				id_bucket = bucket
-				id = i
-				nearest = pos
-				nearestd = distance
+				local cluster = TokenScorer.CountCluster(pos, bucket, i, 12)
+				local score = TokenScorer.ScoreCandidate(raw_dist, rem, speed, 0.95, cluster)
+				if score > best_score then
+					id_bucket = bucket
+					id = i
+					nearest = pos
+					best_score = score
+				end
 			end
 		end
 	end
@@ -22287,9 +22525,7 @@ local function get_token(
 		local dz = pz - sz
 		local raw_dist = dx * dx + dz * dz
 		local rem = if entry and entry.End then (entry.End - now) else math.huge
-		local distance = if rem <= 2.5 and raw_dist <= 2025 then raw_dist * 0.45 else raw_dist
-
-		if nearestd and distance >= nearestd then
+		if not TokenScorer.IsReachable(raw_dist, rem, speed) then
 			continue
 		end
 		if has_range then
@@ -22304,10 +22540,15 @@ local function get_token(
 		end
 
 		if skip_overlap or CheckOverlap(pos) then
-			id_bucket = bucket_buff
-			id = i
-			nearest = pos
-			nearestd = distance
+			local weight = TokenScorer.GetWeight(profile, data.Name, false)
+			local cluster = TokenScorer.CountCluster(pos, bucket_buff, i, 12) + TokenScorer.CountCluster(pos, field.Token, i, 8)
+			local score = TokenScorer.ScoreCandidate(raw_dist, rem, speed, weight, cluster)
+			if score > best_score then
+				id_bucket = bucket_buff
+				id = i
+				nearest = pos
+				best_score = score
+			end
 		end
 	end
 
@@ -22332,9 +22573,7 @@ local function get_token(
 		local dz = pz - sz
 		local raw_dist = dx * dx + dz * dz
 		local rem = if entry and entry.End then (entry.End - now) else math.huge
-		local distance = if rem <= 2.5 and raw_dist <= 2025 then raw_dist * 0.45 else raw_dist
-
-		if nearestd and distance >= nearestd then
+		if not TokenScorer.IsReachable(raw_dist, rem, speed) then
 			continue
 		end
 		if has_range then
@@ -22349,26 +22588,30 @@ local function get_token(
 		end
 
 		if skip_overlap or CheckOverlap(pos) then
-			id_bucket = bucket_token
-			id = i
-			nearest = pos
-			nearestd = distance
+			local cluster = TokenScorer.CountCluster(pos, bucket_token, i, 12)
+			local score = TokenScorer.ScoreCandidate(raw_dist, rem, speed, 1.0, cluster)
+			if score > best_score then
+				id_bucket = bucket_token
+				id = i
+				nearest = pos
+				best_score = score
+			end
 		end
 	end
 
 	if context.IgnorePrio then
-		id_bucket, id, nearest, nearestd = scan_prio_bucket(
-			field.PriorityToken, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, nearestd, now
+		id_bucket, id, nearest, best_score = scan_prio_bucket(
+			field.PriorityToken, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, best_score, now, speed, profile
 		)
-		id_bucket, id, nearest, nearestd = scan_prio_bucket(
-			field.PriorityTokenLoot, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, nearestd, now
+		id_bucket, id, nearest, best_score = scan_prio_bucket(
+			field.PriorityTokenLoot, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, best_score, now, speed, profile
 		)
-		id_bucket, id, nearest, nearestd = scan_prio_bucket(
-			field.TokenLink, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, nearestd, now
+		id_bucket, id, nearest, best_score = scan_prio_bucket(
+			field.TokenLink, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, best_score, now, speed, profile
 		)
 	end
 
-	return id_bucket, id, nearest, nearestd
+	return id_bucket, id, nearest, best_score
 end
 
 Manager.Add("token", function(context)
@@ -23656,10 +23899,144 @@ local last_starsaw = 0
 local last_oil = 0
 local mondo_was_alive = false
 local mondo_loot_until = 0
+local mondo_tagged_hour = -1
 local snowbear_was_alive = false
 local snowbear_last_pos = nil
 local roboparty_was_alive = false
 local roboparty_last_pos = nil
+local crab_retry_after = 0
+local snail_session_start = nil
+local snail_retry_after = 0
+
+local BATTLE_BUFF_NAMES = {
+	["Focus"] = true,
+	["Baby Love"] = true,
+	["Melody"] = true,
+	["Precision"] = true,
+}
+
+local function find_battle_token(
+	player_pos,
+	boss_pos,
+	field_name,
+	bounds
+)
+	if boss_pos then
+		local bdx, bdz = player_pos.X - boss_pos.X, player_pos.Z - boss_pos.Z
+		if (bdx * bdx + bdz * bdz) < (24 * 24) then
+			return nil
+		end
+	end
+	local field_buckets = Items.Field
+	local bucket = if field_name and field_buckets then field_buckets[field_name] else nil
+	if not bucket then
+		return nil
+	end
+	local best_pos = nil
+	local best_d_sq = 20 * 20
+	local function consider(pos)
+		if bounds and (pos.X < bounds.MinX or pos.X > bounds.MaxX or pos.Z < bounds.MinZ or pos.Z > bounds.MaxZ) then
+			return
+		end
+		if boss_pos then
+			local dx, dz = pos.X - boss_pos.X, pos.Z - boss_pos.Z
+			if (dx * dx + dz * dz) < (20 * 20) then
+				return
+			end
+		end
+		local pdx, pdz = pos.X - player_pos.X, pos.Z - player_pos.Z
+		local d_sq = pdx * pdx + pdz * pdz
+		if d_sq < best_d_sq then
+			best_d_sq = d_sq
+			best_pos = pos
+		end
+	end
+	if type(bucket.TokenLink) == "table" then
+		for _, pos in bucket.TokenLink do
+			consider(pos)
+		end
+	end
+	if type(bucket.BuffToken) == "table" then
+		for _, data in bucket.BuffToken do
+			if data and data.Pos and BATTLE_BUFF_NAMES[data.Name] then
+				consider(data.Pos)
+			end
+		end
+	end
+	return best_pos
+end
+
+local function compute_coconut_crab_step(
+	player_pos,
+	center,
+	angle,
+	boss_pos,
+	coconuts
+)
+	local min_x, max_x = center.X - 30, center.X + 30
+	local min_z, max_z = center.Z - 30, center.Z + 30
+	local gx = center.X + math.cos(angle) * 26
+	local gz = center.Z + math.sin(angle) * 26
+	-- Strongest priority: dodge incoming falling coconut shadows (Items.Coconut)
+	if type(coconuts) == "table" then
+		for cpos in coconuts do
+			if cpos and cpos.X and cpos.Z then
+				local cdx, cdz = player_pos.X - cpos.X, player_pos.Z - cpos.Z
+				local cd_sq = cdx * cdx + cdz * cdz
+				if cd_sq < (14 * 14) then
+					local dist = math.sqrt(math.max(cd_sq, 1e-4))
+					gx = math.clamp(player_pos.X + (cdx / dist) * 20, min_x, max_x)
+					gz = math.clamp(player_pos.Z + (cdz / dist) * 20, min_z, max_z)
+					return Vector3.new(gx, player_pos.Y, gz)
+				end
+			end
+		end
+	end
+	-- Secondary priority: dodge Coconut Crab body hitbox
+	if boss_pos then
+		local bdx, bdz = player_pos.X - boss_pos.X, player_pos.Z - boss_pos.Z
+		local bd_sq = bdx * bdx + bdz * bdz
+		if bd_sq < (24 * 24) then
+			local dist = math.sqrt(math.max(bd_sq, 1e-4))
+			local ax, az = bdx / dist, bdz / dist
+			local tx, tz = -math.sin(angle), math.cos(angle)
+			gx = math.clamp(player_pos.X + (ax * 0.7 + tx * 0.3) * 20, min_x, max_x)
+			gz = math.clamp(player_pos.Z + (az * 0.7 + tz * 0.3) * 20, min_z, max_z)
+			return Vector3.new(gx, player_pos.Y, gz)
+		end
+	end
+	return Vector3.new(math.clamp(gx, min_x, max_x), player_pos.Y, math.clamp(gz, min_z, max_z))
+end
+
+local function find_field_part(field_name)
+	local zones = if workspace then workspace:FindFirstChild("FlowerZones") else nil
+	local zone = if zones then zones:FindFirstChild(field_name) else nil
+	if zone and zone:IsA("BasePart") then
+		return zone
+	end
+	return nil
+end
+
+local function pick_nearest_ready_bug(player_pos)
+	local best = nil
+	local best_d_sq = math.huge
+	for _, bug in BUG_RUN_LIST do
+		if StateConfig[bug.ConfigKey] ~= true or not Remotes.IsMobReady(bug.Spawner) then
+			continue
+		end
+		local zone = find_field_part(bug.Field)
+		if not zone then
+			continue
+		end
+		local dx, dz = zone.Position.X - player_pos.X, zone.Position.Z - player_pos.Z
+		local d_sq = dx * dx + dz * dz
+		if d_sq < best_d_sq then
+			best_d_sq = d_sq
+			best = bug
+		end
+	end
+	return best
+end
 
 local function can_use_combat_buff(kind, boss_label)
 	if StateConfig[kind] ~= true then
@@ -23731,15 +24108,6 @@ local function maybe_use_combat_buffs(boss_label)
 			pcall(Remotes.Event.PlayerActivesCommand, { Name = "Oil" })
 		end
 	end
-end
-
-local function find_field_part(field_name)
-	local zones = if workspace then workspace:FindFirstChild("FlowerZones") else nil
-	local zone = if zones then zones:FindFirstChild(field_name) else nil
-	if zone and zone:IsA("BasePart") then
-		return zone
-	end
-	return nil
 end
 
 local function point_to_segment_dist_sq(
@@ -24284,13 +24652,17 @@ local function run_king_beetle()
 	end
 	local killed, last_boss_pos = diamond_fight("King Beetle Cave", KING_BEETLE_DIAMOND, 60, "King Beetle", "KingBeetle")
 	if killed then
+		-- Natro-style Amulet-first intercept before sweeping cave loot
+		if StateConfig["amulet_kb"] == true then
+			task.wait(1.5)
+		end
 		BossLoot.Sweep(last_boss_pos or KING_BEETLE_ARENA, 55, 12, 1.2, KING_BEETLE_BOUNDS, "King Beetle")
 	end
 	return killed
 end
 
 local function run_coconut_crab()
-	if StateConfig["crab"] ~= true or not Remotes.IsMobReady("CoconutCrab") then
+	if StateConfig["crab"] ~= true or os.clock() < crab_retry_after or not Remotes.IsMobReady("CoconutCrab") then
 		return false
 	end
 	local zone = find_field_part("Coconut Field")
@@ -24301,12 +24673,63 @@ local function run_coconut_crab()
 		State.Console.Status(true, "Fighting Coconut Crab")
 	end
 	ensure_baby_love()
-	if not Move(zone.Position + Vector3.new(0, 3, 18), "Coconut Crab") then
+	if not Move(zone.Position + Vector3.new(0, 3, 24), "Coconut Crab") then
 		return false
 	end
-	local killed = circle_fight("CoconutCrab", zone.Position + Vector3.new(0, 3, 12), 14, 180, "Coconut Crab", "CocoCrab")
+
+	local deadline = os.clock() + 900 -- 15m cap (Natro pattern)
+	local angle = 0
+	local saw_boss = false
+	local missing_since = nil
+	local last_boss_pos = nil
+	local killed = false
+	local boss_yaw = if State.Root then get_root_yaw(State.Root) else nil
+
+	while os.clock() < deadline and State.Active and not Context.Cancelled do
+		if not Remotes.IsMobReady("CoconutCrab") then
+			killed = true
+			break
+		end
+		local live, boss_pos = find_live_boss("CocoCrab", "Coconut Crab")
+		if live then
+			saw_boss = true
+			missing_since = nil
+			if boss_pos then
+				last_boss_pos = boss_pos
+			end
+		elseif saw_boss then
+			local now = os.clock()
+			if not missing_since then
+				missing_since = now
+			elseif (now - missing_since) >= 0.5 then
+				killed = true
+				break
+			end
+		end
+		maybe_use_combat_buffs("Coconut Crab")
+		local root = State.Root
+		local humanoid = State.Humanoid
+		if not root or not humanoid or humanoid.Health <= 0 then
+			break
+		end
+		local use_tween = StateConfig["tween_enabled"] == true
+		local spd = resolve_boss_tween_speed(StateConfig["tween_speed"])
+		local dt = wait_boss_step(use_tween)
+		angle += dt * 0.75
+		local b_tok = find_battle_token(root.Position, boss_pos or last_boss_pos, "Coconut Field", nil)
+		local goal = b_tok or compute_coconut_crab_step(root.Position, zone.Position + UP_3, angle, boss_pos or last_boss_pos, Items.Coconut)
+		boss_yaw = step_boss_move(humanoid, root, goal, dt, use_tween, spd, boss_yaw)
+	end
+
+	if State.Humanoid then
+		pcall(function()
+			State.Humanoid:Move(Vector3.zero, false)
+		end)
+	end
 	if killed then
 		BossLoot.Sweep(zone.Position + UP_3, 65, 14, 1.8, nil, "Coconut Crab")
+	elseif State.Active and not Context.Cancelled then
+		crab_retry_after = os.clock() + 1800 -- 30m backoff so under-leveled hives don't stall farming
 	end
 	return killed
 end
@@ -24319,22 +24742,33 @@ local function run_mondo_chick()
 	local max_min = if type(StateConfig["mondo_time"]) == "number" then StateConfig["mondo_time"] else 15
 	local prep = StateConfig["mondo_prep"] == true
 	local prep_sec = if type(StateConfig["mondo_prep_time"]) == "number" then StateConfig["mondo_prep_time"] else 20
+	local mode = if type(StateConfig["mondo_mode"]) == "string" then StateConfig["mondo_mode"] else "Kill"
+
+	if mode == "Guid" and not Items.Guiding then
+		return false
+	end
 
 	local in_window = now_t.min < max_min or (prep and now_t.min == 59 and (60 - now_t.sec) <= prep_sec)
 	if not in_window then
 		return false
 	end
 
+	if mode == "Tag" and mondo_tagged_hour == now_t.hour then
+		return false
+	end
+
 	local mondo_alive = Items.Mondo ~= nil and Items.Mondo.Parent ~= nil
-	if not mondo_alive then
-		local monsters_folder = if workspace then workspace:FindFirstChild("Monsters") else nil
-		if monsters_folder then
-			for _, m in monsters_folder:GetChildren() do
-				if string.find(m.Name, "Mondo Chick", 1, true) then
-					mondo_alive = true
-					break
-				end
-			end
+	local mondo_pos = nil
+	if mondo_alive then
+		local mr = Items.Mondo:FindFirstChild("HumanoidRootPart") or Items.Mondo:FindFirstChildWhichIsA("BasePart")
+		if mr and mr:IsA("BasePart") then
+			mondo_pos = mr.Position
+		end
+	else
+		local live, pos = find_live_boss("Mondo", "Mondo Chick")
+		if live then
+			mondo_alive = true
+			mondo_pos = pos
 		end
 	end
 	local zone = find_field_part("Mountain Top Field")
@@ -24372,10 +24806,10 @@ local function run_mondo_chick()
 		return false
 	end
 	if State.Console then
-		State.Console.Status(true, "Fighting Mondo Chick")
+		State.Console.Status(true, `Mondo Chick ({mode})`)
 	end
 	ensure_baby_love()
-	if not Move(zone.Position + Vector3.new(0, 3, 0), "Mountain Top Field") then
+	if not Move(zone.Position + Vector3.new(22, 3, 0), "Mountain Top Field") then
 		return false
 	end
 	if State.FieldName ~= "Mountain Top Field" then
@@ -24383,6 +24817,35 @@ local function run_mondo_chick()
 	end
 
 	maybe_use_combat_buffs("Mondo Chick")
+	if mode == "Buff" then
+		task.wait(0.25)
+		return true
+	end
+	if mode == "Tag" and mondo_alive then
+		mondo_tagged_hour = now_t.hour
+		local tag_end = os.clock() + 25
+		local angle = 0
+		while os.clock() < tag_end and State.Active and not Context.Cancelled do
+			local _, mp = find_live_boss("Mondo", "Mondo Chick")
+			local root = State.Root
+			local hum = State.Humanoid
+			if not root or not hum or hum.Health <= 0 then break end
+			local use_tween = StateConfig["tween_enabled"] == true
+			local dt = wait_boss_step(use_tween)
+			angle += dt * 0.9
+			local goal = compute_coconut_crab_step(root.Position, zone.Position + UP_3, angle, mp, nil)
+			step_boss_move(hum, root, goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), nil)
+		end
+		return true
+	end
+	-- Live evasion step away from Mondo Chick crush zone
+	if mondo_alive and State.Root and State.Humanoid then
+		local use_tween = StateConfig["tween_enabled"] == true
+		local dt = wait_boss_step(use_tween)
+		local ev_goal = compute_coconut_crab_step(State.Root.Position, zone.Position + UP_3, os.clock() * 0.9, mondo_pos, nil)
+		step_boss_move(State.Humanoid, State.Root, ev_goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), nil)
+		return true
+	end
 	task.wait(0.25)
 	return "farm"
 end
@@ -24431,15 +24894,20 @@ local function run_snowbear()
 	if State.Console then
 		State.Console.Status(true, "Fighting Snowbear")
 	end
-	if not Move(zone.Position + Vector3.new(0, 3, 0), "Spider Field (Snowbear)") then
+	if not Move(zone.Position + Vector3.new(0, 3, 18), "Spider Field (Snowbear)") then
 		return false
 	end
 	maybe_use_combat_buffs("Snowbear")
 	local root = active_bear:FindFirstChild("HumanoidRootPart") or active_bear:FindFirstChildWhichIsA("BasePart")
 	local center = if root and root:IsA("BasePart") then root.Position else zone.Position
 	snowbear_last_pos = center
-	WalkTo(State.Humanoid, State.Root, center + Vector3.new(16, 0, 0), 4)
-	task.wait(0.35)
+	if State.Root and State.Humanoid then
+		local use_tween = StateConfig["tween_enabled"] == true
+		local dt = wait_boss_step(use_tween)
+		local b_tok = find_battle_token(State.Root.Position, center, "Spider Field", nil)
+		local goal = b_tok or compute_coconut_crab_step(State.Root.Position, zone.Position + UP_3, os.clock() * 1.1, center, nil)
+		step_boss_move(State.Humanoid, State.Root, goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), nil)
+	end
 	return true
 end
 
@@ -24514,35 +24982,28 @@ local function run_robo_party()
 end
 
 local function run_bug_run()
-	for _, bug in BUG_RUN_LIST do
-		if Context.Cancelled or not State.Active then
-			return false
-		end
-		if StateConfig[bug.ConfigKey] ~= true then
-			continue
-		end
-		if not Remotes.IsMobReady(bug.Spawner) then
-			continue
-		end
-		local zone = find_field_part(bug.Field)
-		if not zone then
-			continue
-		end
-
-		if State.Console then
-			State.Console.Status(true, `Killing {bug.Label} ({bug.Field})`)
-		end
-		if not Move(zone.Position + UP_3, bug.Field) then
-			continue
-		end
-
-		local killed = circle_fight(bug.Spawner, zone.Position + UP_3, 12, 18, nil)
-		if killed then
-			BossLoot.Sweep(zone.Position + UP_3, 40, 6, 0.8, nil, bug.Label)
-		end
-		return true
+	local start_pos = if State.Root then State.Root.Position else Vector3.zero
+	local bug = pick_nearest_ready_bug(start_pos)
+	if not bug then
+		return false
 	end
-	return false
+	local zone = find_field_part(bug.Field)
+	if not zone then
+		return false
+	end
+
+	if State.Console then
+		State.Console.Status(true, `Killing {bug.Label} ({bug.Field})`)
+	end
+	if not Move(zone.Position + UP_3, bug.Field) then
+		return false
+	end
+
+	local killed = circle_fight(bug.Spawner, zone.Position + UP_3, 12, 18, bug.Label, nil)
+	if killed then
+		BossLoot.Sweep(zone.Position + UP_3, 40, 6, 0.8, nil, bug.Label)
+	end
+	return true
 end
 
 Manager.Add("combat", function()
@@ -24574,8 +25035,24 @@ Manager.Add("combat", function()
 		return true
 	end
 
-	-- Stump Snail AFK training delegates to field farming inside Stump Field
-	if StateConfig["snail"] == true and Remotes.IsMobReady("StumpSnail") then
+	-- Stump Snail AFK training with optional Natro-style max session timer (30m backoff)
+	if StateConfig["snail"] == true and os.clock() >= snail_retry_after and Remotes.IsMobReady("StumpSnail") then
+		local max_mins = if type(StateConfig["snail_max_mins"]) == "number" then StateConfig["snail_max_mins"] else 0
+		if max_mins > 0 then
+			local now = os.clock()
+			if not snail_session_start then
+				snail_session_start = now
+			elseif (now - snail_session_start) >= max_mins * 60 then
+				snail_session_start = nil
+				snail_retry_after = now + 1800
+				if State.Console then
+					State.Console.Status(true, `Stump Snail session cap ({max_mins}m) reached — pausing 30m`)
+				end
+				return true
+			end
+		else
+			snail_session_start = nil
+		end
 		if State.FieldName ~= "Stump Field" then
 			Field.Set("Stump Field", true, true)
 		end
@@ -24585,6 +25062,7 @@ Manager.Add("combat", function()
 		end
 		return "farm"
 	end
+	snail_session_start = nil
 
 	return true
 end)
@@ -24607,8 +25085,13 @@ return {
 	ChooseNextDiamondStep = choose_next_diamond_step,
 	ComputeKingBeetleStep = compute_king_beetle_step,
 	ComputeTunnelBearStep = compute_tunnel_bear_step,
+	ComputeCoconutCrabStep = compute_coconut_crab_step,
+	FindBattleToken = find_battle_token,
+	PickNearestReadyBug = pick_nearest_ready_bug,
 	RunKingBeetle = run_king_beetle,
 	RunTunnelBear = run_tunnel_bear,
+	RunCoconutCrab = run_coconut_crab,
+	RunMondoChick = run_mondo_chick,
 }
 end
 
@@ -30853,6 +31336,15 @@ end
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
 	{
+		Version = "v1.15.0 (Atlas Clean — Natro/Revolution Upgrade: A* Recovery, Token Chain AI, Boss Overhaul & Gather Patterns)",
+		Changes = {
+			"1. No-reset A* path recovery: ephemeral 60s edge failure penalties (+18s in search.luau, route_rules.luau), always-on node IDs, escalating sidestep -> back-out+jump escape, and relaxed +4Y LOS retry before resetting character on nil path",
+			"2. Token Chain AI (utils/token_scorer.luau + token_profile Auto/Blue/Red/White): reachability gate (skips tokens where eta + 0.25s > remaining), hive-color buff weights, urgency multipliers, and 2-step 18-stud neighbor cluster scoring wired across 24.tokenlink, 25.prioritytoken, and 32.token",
+			"3. Boss Combat Overhaul (18.combat.luau): Coconut Crab falling-coconut & body dodge + 15m cap/30m retry; Mondo Chick 4 modes (Kill/Tag/Buff/Guid) + live body evade; Snowbear reactive kite + battle tokens; King Beetle Amulet-first loot check; Stump Snail max session timer (snail_max_mins); dynamic nearest-spawner Bug Run",
+			"4. Deterministic Idle Gather Patterns (movement/patterns.luau + gather_pattern Random/CornerXSnake/Diamonds/Figure8/Stationary): anchored to State.Sprinkler/field center and clamped strictly inside field bounds (zero OCR/vision cost)",
+		},
+	},
+	{
 		Version = "v1.14.3 (Atlas Clean — Swept-Touch Telemetry, Contact Fix & Smooth Tween Camera)",
 		Changes = {
 			"Added bounded O(1) utils/token_telemetry.luau tracking WalkSpeed vs Tween independently: unique ID dedupe, 3D swept-segment contact check (<5.0 stud BSS sphere), strict CollectibleEvent('Collect')-only confirmation (0% false client reports), late-confirm migration, explicit Destroy / silent End expiry, GhostTouches (swept & uncollected), DupEvents, and read-only Totals.Collectibles delta",
@@ -31934,6 +32426,13 @@ return UI.Tab("Farming", "rbxassetid://10723407389", {
 				Field = true,
 				Values = Field.List,
 			}),
+			UI.Dropdown("Idle Gather Pattern", "gather_pattern", {
+				"Random",
+				"CornerXSnake",
+				"Diamonds",
+				"Figure8",
+				"Stationary",
+			}, "Random"),
 			UI.Switch("Autofarm", "autofarm", false),
 		}, { Enabled = true }),
 
@@ -31999,6 +32498,12 @@ return UI.Tab("Farming", "rbxassetid://10723407389", {
 			UI.Switch("Farm Digital Duped Tokens", "duped_tokens", false, { Settings = "duped_tokens_open" }),
 
 			UI.Switch("Farm Honey Tokens", "honey_tokens", false),
+			UI.Dropdown("Token AI Profile", "token_profile", {
+				"Auto",
+				"Blue",
+				"Red",
+				"White",
+			}, "Auto"),
 			UI.Button("Configure Token Priority", "priority_tokens_open"),
 		}, { Enabled = true }),
 
@@ -32316,6 +32821,7 @@ return UI.Tab("Combat", "rbxassetid://10734975692", {
 
 	UI.Folder("Mondo Chick", {
 		UI.Switch("Auto Kill Mondo Chick", "mondo", false),
+		UI.Dropdown("Mondo Mode", "mondo_mode", { "Kill", "Tag", "Buff", "Guid" }, "Kill"),
 		UI.Switch("Collect Mondo Chick Loot", "mondo_loot", false),
 		UI.Slider("Time To Kill Mondo Chick At (minutes)", "mondo_time", 1, 15, 15),
 		UI.Switch("Prepare To Kill Mondo Chick", "mondo_prep", false),
@@ -32324,6 +32830,7 @@ return UI.Tab("Combat", "rbxassetid://10734975692", {
 
 	UI.Folder("Stump Snail", {
 		UI.Switch("Train Stump Snail", "snail", false),
+		UI.Slider("Max Session Minutes (0 = unlimited)", "snail_max_mins", 0, 180, 0),
 		UI.Switch("Auto Shell Amulet", "amulet_snail", false),
 		UI.Switch("Auto Keep Old", "amulet_snail_old", false),
 		UI.Button("Configure Amulet", "amulet_snail_open"),
@@ -34766,6 +35273,137 @@ function Serializer.UpdateConfig(options)
 end
 
 return Serializer
+end
+
+__ATLAS_MODS["@s/utils/token_scorer"] = function()
+
+
+local PROFILE_WEIGHTS = {
+	Blue = {
+		["TokenLink"] = 1.6,
+		["Focus"] = 1.35,
+		["Baby Love"] = 1.4,
+		["Melody"] = 1.25,
+		["Blue Boost"] = 1.45,
+		["Red Boost"] = 0.85,
+		["Precision"] = 0.9,
+		["Flame Fuel"] = 0.7,
+		["Dark Heat"] = 0.8,
+	},
+	Red = {
+		["TokenLink"] = 1.6,
+		["Focus"] = 1.35,
+		["Baby Love"] = 1.4,
+		["Melody"] = 1.25,
+		["Precision"] = 1.5,
+		["Flame Fuel"] = 1.45,
+		["Red Boost"] = 1.4,
+		["Dark Heat"] = 1.35,
+		["Blue Boost"] = 0.85,
+	},
+	White = {
+		["TokenLink"] = 1.6,
+		["Focus"] = 1.4,
+		["Baby Love"] = 1.45,
+		["Melody"] = 1.4,
+		["Precision"] = 1.25,
+		["Red Boost"] = 1.0,
+		["Blue Boost"] = 1.0,
+		["Flame Fuel"] = 0.95,
+		["Dark Heat"] = 0.95,
+	},
+	Auto = {
+		["TokenLink"] = 1.5,
+		["Focus"] = 1.25,
+		["Baby Love"] = 1.35,
+		["Melody"] = 1.2,
+		["Precision"] = 1.2,
+		["Flame Fuel"] = 1.15,
+		["Red Boost"] = 1.1,
+		["Blue Boost"] = 1.1,
+		["Dark Heat"] = 1.1,
+	},
+}
+
+local CLUSTER_RADIUS_SQ = 18 * 18 -- 18 studs neighbor lookahead
+local MIN_REACH_SLACK = 0.25
+
+local function GetWeight(profile, token_name, is_priority)
+	if is_priority then
+		return 1.65
+	end
+	local prof = if type(profile) == "string" and PROFILE_WEIGHTS[profile] then PROFILE_WEIGHTS[profile] else PROFILE_WEIGHTS.Auto
+	if token_name and prof[token_name] then
+		return prof[token_name]
+	end
+	return 1.0
+end
+
+local function IsReachable(dist_sq, rem_sec, speed)
+	if rem_sec == nil or rem_sec == math.huge then
+		return true
+	end
+	local spd = math.max(speed, 16)
+	local eta = math.sqrt(math.max(dist_sq, 0)) / spd
+	return (eta + MIN_REACH_SLACK) <= rem_sec
+end
+
+local function ScoreCandidate(
+	dist_sq,
+	rem_sec,
+	speed,
+	weight,
+	cluster_count
+)
+	local spd = math.max(speed, 16)
+	local eta = math.sqrt(math.max(dist_sq, 0)) / spd
+	local urgency = 1.0
+	if rem_sec ~= nil and rem_sec ~= math.huge then
+		if rem_sec <= 2.5 then
+			urgency = 1.85
+		elseif rem_sec <= 4.0 then
+			urgency = 1.25
+		end
+	end
+	local cluster_bonus = 1.0 + 0.22 * math.clamp(cluster_count or 0, 0, 4)
+	return (weight * urgency * cluster_bonus) / (eta + 0.15)
+end
+
+-- Returns effective score cost (lower is better, negative of ScoreCandidate) to slot cleanly into scanners
+local function CountCluster(pos, bucket, self_id, max_check)
+	if type(bucket) ~= "table" then
+		return 0
+	end
+	local px, pz = pos.X, pos.Z
+	local cap = max_check or 16
+	local checked = 0
+	local count = 0
+	for id, val in bucket do
+		if id == self_id then
+			continue
+		end
+		checked += 1
+		if checked > cap then
+			break
+		end
+		local op = if type(val) == "table" and val.Pos then val.Pos else val
+		if op and op.X and op.Z then
+			local dx, dz = op.X - px, op.Z - pz
+			if (dx * dx + dz * dz) <= CLUSTER_RADIUS_SQ then
+				count += 1
+			end
+		end
+	end
+	return count
+end
+
+return {
+	CLUSTER_RADIUS_SQ = CLUSTER_RADIUS_SQ,
+	GetWeight = GetWeight,
+	IsReachable = IsReachable,
+	ScoreCandidate = ScoreCandidate,
+	CountCluster = CountCluster,
+}
 end
 
 __ATLAS_MODS["@s/utils/token_telemetry"] = function()

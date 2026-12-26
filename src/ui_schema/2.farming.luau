@@ -25,6 +25,13 @@ return UI.Tab("Farming", "rbxassetid://10723407389", {
 				Field = true,
 				Values = Field.List,
 			}),
+			UI.Dropdown("Idle Gather Pattern", "gather_pattern", {
+				"Random",
+				"CornerXSnake",
+				"Diamonds",
+				"Figure8",
+				"Stationary",
+			}, "Random"),
 			UI.Switch("Autofarm", "autofarm", false),
 		}, { Enabled = true }),
 
@@ -90,6 +97,12 @@ return UI.Tab("Farming", "rbxassetid://10723407389", {
 			UI.Switch("Farm Digital Duped Tokens", "duped_tokens", false, { Settings = "duped_tokens_open" }),
 
 			UI.Switch("Farm Honey Tokens", "honey_tokens", false),
+			UI.Dropdown("Token AI Profile", "token_profile", {
+				"Auto",
+				"Blue",
+				"Red",
+				"White",
+			}, "Auto"),
 			UI.Button("Configure Token Priority", "priority_tokens_open"),
 		}, { Enabled = true }),
 

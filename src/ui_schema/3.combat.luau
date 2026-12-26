@@ -107,6 +107,7 @@ return UI.Tab("Combat", "rbxassetid://10734975692", {
 
 	UI.Folder("Mondo Chick", {
 		UI.Switch("Auto Kill Mondo Chick", "mondo", false),
+		UI.Dropdown("Mondo Mode", "mondo_mode", { "Kill", "Tag", "Buff", "Guid" }, "Kill"),
 		UI.Switch("Collect Mondo Chick Loot", "mondo_loot", false),
 		UI.Slider("Time To Kill Mondo Chick At (minutes)", "mondo_time", 1, 15, 15),
 		UI.Switch("Prepare To Kill Mondo Chick", "mondo_prep", false),
@@ -115,6 +116,7 @@ return UI.Tab("Combat", "rbxassetid://10734975692", {
 
 	UI.Folder("Stump Snail", {
 		UI.Switch("Train Stump Snail", "snail", false),
+		UI.Slider("Max Session Minutes (0 = unlimited)", "snail_max_mins", 0, 180, 0),
 		UI.Switch("Auto Shell Amulet", "amulet_snail", false),
 		UI.Switch("Auto Keep Old", "amulet_snail_old", false),
 		UI.Button("Configure Amulet", "amulet_snail_open"),

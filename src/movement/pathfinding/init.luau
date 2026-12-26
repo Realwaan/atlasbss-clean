@@ -77,7 +77,8 @@ const function GetPath(
 	destination: Vector3,
 	cannon: boolean?,
 	custom_waypoints: Waypoints?,
-	custom_connections: Connections?
+	custom_connections: Connections?,
+	relaxed_los: boolean?
 ): Path?
 	if not custom_connections then
 		const use_cannon = cannon == true
@@ -98,7 +99,7 @@ const function GetPath(
 	const blocked = if not custom_connections then Blocked(EdgeRules, NodeRules) else nil
 
 	-- stylua: ignore start
-	const from, to = FindNodes(start, destination, waypoints, blocked and blocked.Nodes)
+	const from, to = FindNodes(start, destination, waypoints, blocked and blocked.Nodes, relaxed_los)
 	if not from or not to then return nil end
 	-- stylua: ignore end
 
@@ -111,12 +112,16 @@ const function GetPath(
 			State.Humanoid,
 			if ok_g then raw_g else nil
 		)
+		const penalties = if type(Blocked) == "table" and type((Blocked :: any).GetEdgePenalties) == "function"
+			then (Blocked :: any).GetEdgePenalties()
+			else nil
 		const search_opts: Search.SearchOptions = {
 			WalkSpeed = ws,
 			JumpVelocity = jump_vel,
 			Gravity = gravity,
 			CannonCosts = if cannon then CannonCosts.Costs else nil,
 			JumpLinks = if jumps_enabled then JumpLinks else nil,
+			EdgePenalties = penalties,
 		}
 		return Search(waypoints, connections, from, to, start, destination, cannon_links, blocked, search_opts)
 	end
@@ -150,7 +155,7 @@ const function Pathfind(waypoint: Vector3, name: string?, waypoints: Path?): boo
 			return true
 		end
 
-		-- If stuck at nearly the same spot (e.g. wedged between Mushroom Field stems), step sideways before re-pathing
+		-- Escalating un-wedge escape (7-stud sidestep -> opposite sidestep + back-out + jump)
 		if attempt > 0 and last_fail_pos and DistanceSq(root.Position, last_fail_pos) <= 64 then
 			const fdir = last_fail_dir
 			local sx = if fdir then -fdir.Z else 1
@@ -160,16 +165,28 @@ const function Pathfind(waypoint: Vector3, name: string?, waypoints: Path?): boo
 				sx, sz, slen = 1, 0, 1
 			end
 			const side = if attempt % 2 == 1 then 1 else -1
-			const nudge = root.Position + Vector3.new((sx / slen) * side * 7, 0, (sz / slen) * side * 7)
-			Walk.MoveTowardFor(humanoid, root, nudge, 0.3, 1.5)
+			const nudge_len = if attempt == 1 then 7 else 10
+			if attempt >= 2 then
+				Jump()
+			end
+			const bx = if fdir and attempt >= 2 then -(fdir.X / math.max(slen, 1)) * 4 else 0
+			const bz = if fdir and attempt >= 2 then -(fdir.Z / math.max(slen, 1)) * 4 else 0
+			const nudge = root.Position + Vector3.new((sx / slen) * side * nudge_len + bx, 0, (sz / slen) * side * nudge_len + bz)
+			Walk.MoveTowardFor(humanoid, root, nudge, 0.35, 1.5)
 			if Stopped(humanoid) then
 				return false
 			end
 		end
 
-		const raw_path = if attempt == 0 and waypoints
+		local raw_path = if attempt == 0 and waypoints
 			then waypoints
 			else GetPath(root.Position, waypoint, StateConfig.cannon)
+
+		-- No-reset recovery: before resetting character on a nil path, retry once with relaxed +4Y LOS
+		if not raw_path and attempt == 0 and not waypoints then
+			Jump()
+			raw_path = GetPath(root.Position, waypoint, StateConfig.cannon, nil, nil, true)
+		end
 
 		if not raw_path then
 			if attempt == 0 then
@@ -202,6 +219,7 @@ const function Pathfind(waypoint: Vector3, name: string?, waypoints: Path?): boo
 		const overlay = if draw_route then draw_route.Draw(root.Position, path) else nil
 		local success = true
 		local failed_target: Vector3? = nil
+		local prev_node_id: number? = nil
 
 		for i, point in path do
 			if Stopped(humanoid) then
@@ -215,6 +233,9 @@ const function Pathfind(waypoint: Vector3, name: string?, waypoints: Path?): boo
 			if label ~= "" and not should_jump then
 				if RunCustomPath(label, point.Position) == false then
 					failed_target = point.Position
+					if prev_node_id and point.Id and type(Blocked) == "table" and type((Blocked :: any).PenalizeEdge) == "function" then
+						(Blocked :: any).PenalizeEdge(prev_node_id, point.Id)
+					end
 					success = false
 					break
 				end
@@ -253,10 +274,14 @@ const function Pathfind(waypoint: Vector3, name: string?, waypoints: Path?): boo
 				const precision = next_point == nil or next_point.Label ~= "" or should_jump
 				if not WalkTo(humanoid, root, target, 4, false, next_point and next_point.Position, start_y, false, precision) then
 					failed_target = target
+					if prev_node_id and point.Id and type(Blocked) == "table" and type((Blocked :: any).PenalizeEdge) == "function" then
+						(Blocked :: any).PenalizeEdge(prev_node_id, point.Id)
+					end
 					success = false
 					break
 				end
 			end
+			prev_node_id = point.Id
 		end
 
 		if draw_route then
