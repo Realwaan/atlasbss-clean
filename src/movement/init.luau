@@ -7,6 +7,8 @@ const StateConfig = require("@s/core/config").Values
 
 const Services = require("@s/services")
 const RunService = Services.RunService
+const Heartbeat = RunService.Heartbeat
+const PreRender = RunService.PreRender
 const Player = Services.LocalPlayer
 const WaitWhile = Services.WaitWhile
 
@@ -24,6 +26,7 @@ const DoDialog = MenuTask.DoDialog
 const Dialog = MenuTask.Dialog
 
 const CAVE_RANGE = 500
+const CAVE_RANGE_SQ = CAVE_RANGE * CAVE_RANGE
 const JUMP_POS = Vector3.new(-2, 0, 8)
 
 const params = RaycastParams.new()
@@ -92,7 +95,7 @@ MoveToGlueDispenser = function(waypoint: Vector3): boolean
 		local cooldown = if type(last) == "number" then math.clamp(2 - (now - last), 0, 2) else 0
 
 		while cooldown > 0 and not Stopped(humanoid) do
-			cooldown -= RunService.Heartbeat:Wait()
+			cooldown -= Heartbeat:Wait()
 		end
 
 		if not Walk.WaitUntilLanded(character, humanoid) then
@@ -102,7 +105,7 @@ MoveToGlueDispenser = function(waypoint: Vector3): boolean
 		Walk.Jump()
 		const end_time = os.clock() + 4
 
-		while not Items.GummyBee and os.clock() < end_time and RunService.Heartbeat:Wait() do
+		while not Items.GummyBee and os.clock() < end_time and Heartbeat:Wait() do
 			if Stopped(humanoid) then
 				return false
 			end
@@ -112,9 +115,15 @@ MoveToGlueDispenser = function(waypoint: Vector3): boolean
 			Name = "Gumdrops",
 		})
 
+		const wx, wy, wz = waypoint.X, waypoint.Y, waypoint.Z
 		if
 			not WaitWhile(function()
-				return not Stopped(humanoid) and (root.Position - waypoint).Magnitude > CAVE_RANGE
+				if Stopped(humanoid) then
+					return false
+				end
+				const p = root.Position
+				const dx, dy, dz = p.X - wx, p.Y - wy, p.Z - wz
+				return dx * dx + dy * dy + dz * dz > CAVE_RANGE_SQ
 			end, 4) or Stopped(humanoid)
 		then
 			return false
@@ -155,9 +164,13 @@ GummyLeave = function(): boolean
 			return false
 		end
 
+		const ppos = npc.Platform.Position
+		const px, py, pz = ppos.X, ppos.Y, ppos.Z
 		if
 			not WaitWhile(function()
-				return (root.Position - npc.Platform.Position).Magnitude < CAVE_RANGE
+				const p = root.Position
+				const dx, dy, dz = p.X - px, p.Y - py, p.Z - pz
+				return dx * dx + dy * dy + dz * dz < CAVE_RANGE_SQ
 			end, 4)
 		then
 			return false
@@ -191,21 +204,31 @@ const function FarmParticle<K, V>(
 
 	const range_sq = range * range
 	const start = os.clock()
+	const static_pos = if moving then nil else target :: any
+	const static_x = if static_pos then static_pos.X else 0
+	const static_y = if static_pos then static_pos.Y else 0
+	const static_z = if static_pos then static_pos.Z else 0
 
 	local walking = nil
 	local win_dt = 0
 	local win_start_dist: number? = nil
+	local player_pos = root.Position
 
 	while true do
 		if Context.Cancelled or Context.Cancelled2 or bucket and id and not bucket[id] then
 			return false
 		end
 
-		const player_pos = root.Position
-		const pos = if moving then target.Position else target
+		local tx, ty, tz
+		if moving then
+			const pos = (target :: any).Position
+			tx, ty, tz = pos.X, pos.Y, pos.Z
+		else
+			tx, ty, tz = static_x, static_y, static_z
+		end
 
-		const dx = pos.X - player_pos.X
-		const dz = pos.Z - player_pos.Z
+		const dx = tx - player_pos.X
+		const dz = tz - player_pos.Z
 		const distance = dx * dx + dz * dz
 
 		if distance < range_sq then
@@ -223,7 +246,8 @@ const function FarmParticle<K, V>(
 					walking = nil
 					win_dt = 0
 					win_start_dist = nil
-					RunService.Heartbeat:Wait()
+					Heartbeat:Wait()
+					player_pos = root.Position
 					continue
 				end
 			else
@@ -238,29 +262,51 @@ const function FarmParticle<K, V>(
 		end
 
 		if StateConfig["tween_enabled"] == true and StateConfig["tween_farm"] == true then
-			const target_y = if pos.Y > 1 and math.abs(pos.Y - player_pos.Y) <= 10 then pos.Y else player_pos.Y
-			if not TweenTo(Vector3.new(pos.X, target_y, pos.Z), StateConfig["tween_speed"], false, true) then
+			const target_y = if ty > 1 and math.abs(ty - player_pos.Y) <= 10 then ty else player_pos.Y
+			if not TweenTo(Vector3.new(tx, target_y, tz), StateConfig["tween_speed"], false, true) then
 				return false
 			end
 			walking = true
+			player_pos = root.Position
 			continue
 		end
 
 		walking = true
-		humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
-		const dt = RunService.PreRender:Wait()
+		if distance > 0 then
+			const inv = 1 / math.sqrt(distance)
+			humanoid:Move(Vector3.new(dx * inv, 0, dz * inv), false)
+		else
+			humanoid:Move(Vector3.zero, false)
+		end
+		const dt = PreRender:Wait()
 
-		const cur_pos = root.Position
-		const cur_target = if moving then target.Position else target
-		const cur_dist = math.sqrt((cur_target.X - cur_pos.X) ^ 2 + (cur_target.Z - cur_pos.Z) ^ 2)
-
+		player_pos = root.Position
 		if os.clock() - start > 0.2 then
 			if win_start_dist == nil then
-				win_start_dist = cur_dist
+				local ctx, ctz
+				if moving then
+					const cur_target = (target :: any).Position
+					ctx, ctz = cur_target.X, cur_target.Z
+				else
+					ctx, ctz = static_x, static_z
+				end
+				const cdx = ctx - player_pos.X
+				const cdz = ctz - player_pos.Z
+				win_start_dist = math.sqrt(cdx * cdx + cdz * cdz)
 				win_dt = 0
 			else
 				win_dt += dt
 				if win_dt >= 0.35 then
+					local ctx, ctz
+					if moving then
+						const cur_target = (target :: any).Position
+						ctx, ctz = cur_target.X, cur_target.Z
+					else
+						ctx, ctz = static_x, static_z
+					end
+					const cdx = ctx - player_pos.X
+					const cdz = ctz - player_pos.Z
+					const cur_dist = math.sqrt(cdx * cdx + cdz * cdz)
 					const ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
 					const expected = math.max(1.5, ws * 0.12) * win_dt
 					if (win_start_dist - cur_dist) < expected then
@@ -271,7 +317,7 @@ const function FarmParticle<K, V>(
 				end
 			end
 		else
-			win_start_dist = cur_dist
+			win_start_dist = nil
 			win_dt = 0
 		end
 	end

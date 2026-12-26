@@ -23,6 +23,16 @@ const KIND_CONFIG: { [AmuletKind]: { EnabledKey: string, OldKey: string?, GroupN
 	cog = { EnabledKey = "amulet_cog", OldKey = "amulet_cog_old", GroupName = "Cog", MatchPrefix = "Cog" },
 }
 
+const KIND_CFG_KEYS: { [AmuletKind]: { Stats: string, Passives: string, MinStats: string } } = {
+	kb = { Stats = "amulet_cfg_kb_stats", Passives = "amulet_cfg_kb_passives", MinStats = "amulet_cfg_kb_min_stats" },
+	snail = { Stats = "amulet_cfg_snail_stats", Passives = "amulet_cfg_snail_passives", MinStats = "amulet_cfg_snail_min_stats" },
+	ant = { Stats = "amulet_cfg_ant_stats", Passives = "amulet_cfg_ant_passives", MinStats = "amulet_cfg_ant_min_stats" },
+	star = { Stats = "amulet_cfg_star_stats", Passives = "amulet_cfg_star_passives", MinStats = "amulet_cfg_star_min_stats" },
+	cog = { Stats = "amulet_cfg_cog_stats", Passives = "amulet_cfg_cog_passives", MinStats = "amulet_cfg_cog_min_stats" },
+}
+
+const EMPTY_TABLE: { [any]: any } = {}
+
 const function detect_kind(amulet_type: string, group: string?): AmuletKind?
 	const hay = (tostring(amulet_type) .. " " .. tostring(group or "")):lower()
 	if hay:find("king beetle", 1, true) then
@@ -61,13 +71,14 @@ const function EvaluateOffer(kind: AmuletKind, offer: AmuletOffer): (boolean, st
 		return false, "Auto Keep Old enabled"
 	end
 
-	const req_stats = StateConfig[`amulet_cfg_{kind}_stats`]
-	const req_passives = StateConfig[`amulet_cfg_{kind}_passives`]
-	const min_matches = StateConfig[`amulet_cfg_{kind}_min_stats`]
+	const cfg_keys = KIND_CFG_KEYS[kind]
+	const req_stats = StateConfig[cfg_keys.Stats]
+	const req_passives = StateConfig[cfg_keys.Passives]
+	const min_matches = StateConfig[cfg_keys.MinStats]
 	const min_needed = if type(min_matches) == "number" then min_matches else 0
 
-	const offer_stats = if type(offer.Stats) == "table" then offer.Stats else {}
-	const offer_passives = if type(offer.Passives) == "table" then offer.Passives else {}
+	const offer_stats = if type(offer.Stats) == "table" then offer.Stats else EMPTY_TABLE
+	const offer_passives = if type(offer.Passives) == "table" then offer.Passives else EMPTY_TABLE
 
 	-- Check required passives (for Star / Supreme Amulets)
 	if type(req_passives) == "table" and next(req_passives) then
@@ -76,11 +87,8 @@ const function EvaluateOffer(kind: AmuletKind, offer: AmuletOffer): (boolean, st
 		for pname, wanted in req_passives do
 			if wanted == true then
 				wanted_count += 1
-				for _, actual in offer_passives do
-					if actual == pname then
-						matched_passives += 1
-						break
-					end
+				if table.find(offer_passives, pname) ~= nil then
+					matched_passives += 1
 				end
 			end
 		end

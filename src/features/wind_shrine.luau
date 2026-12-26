@@ -6,6 +6,7 @@ const Field = require("@s/movement/field")
 const Move = require("@s/movement").Move
 
 const DEFAULT_SHRINE_COOLDOWN = 3600
+const winds_names_cache: { [string]: { Full: string, Short: string? } } = {}
 
 const function get_shrine_cooldown_remaining(cache: any): number
 	const rs = Services.ReplicatedStorage
@@ -44,7 +45,10 @@ const function TryDonate(cache: any): boolean
 		return false
 	end
 	const amount = if type(raw_amt) == "number" then math.max(1, math.floor(raw_amt)) else 1
-	const eggs = if type(cache) == "table" and type(cache.Eggs) == "table" then cache.Eggs else {}
+	const eggs = if type(cache) == "table" and type(cache.Eggs) == "table" then cache.Eggs else nil
+	if not eggs then
+		return false
+	end
 	const item_key = if eggs[raw_item] ~= nil then raw_item else normalize_egg_key(raw_item)
 	const have = eggs[item_key] or 0
 	if have < amount then
@@ -77,6 +81,7 @@ const function FindBestWindsField(): string?
 		return nil
 	end
 	const bl = StateConfig["winds_fields_bl"]
+	const has_bl = type(bl) == "table"
 	local best_field: string? = nil
 	local best_combo = 0
 
@@ -84,14 +89,25 @@ const function FindBestWindsField(): string?
 		if not Field.FieldNames[fname] then
 			continue
 		end
-		if type(bl) == "table" and bl[fname] == true then
+		if has_bl and bl[fname] == true then
 			continue
 		end
-		const short = fname:gsub(" Field$", ""):gsub(" Patch$", ""):gsub(" Forest$", "")
-		const _, combo = Remotes.GetBuffInfo(`{fname} Winds`)
-		const _, combo2 = if not combo then Remotes.GetBuffInfo(`{short} Winds`) else nil, nil
-		const c = combo or combo2 or 0
-		if c > best_combo then
+		local entry = winds_names_cache[fname]
+		if not entry then
+			const short = fname:gsub(" Field$", ""):gsub(" Patch$", ""):gsub(" Forest$", "")
+			entry = {
+				Full = `{fname} Winds`,
+				Short = if short ~= fname then `{short} Winds` else nil,
+			}
+			winds_names_cache[fname] = entry
+		end
+		const _, combo = Remotes.GetBuffInfo(entry.Full)
+		local c = combo
+		if not c and entry.Short then
+			const _, combo2 = Remotes.GetBuffInfo(entry.Short)
+			c = combo2
+		end
+		if c and c > best_combo then
 			best_combo = c
 			best_field = fname
 		end

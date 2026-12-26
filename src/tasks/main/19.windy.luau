@@ -9,6 +9,7 @@ const Field = require("@s/movement/field")
 const Move = require("@s/movement").Move
 const WalkTo = require("@s/movement/walk").WalkTo
 
+const UP_3 = Vector3.new(0, 3, 0)
 local daily_kills = 0
 local daily_day: string? = nil
 local consecutive_defeats = 0
@@ -146,17 +147,19 @@ Manager.Add("windy", function()
 		return true
 	end
 
+	if StateConfig["windy"] ~= true then
+		return true
+	end
+
 	const model, pos, lvl, field_name = find_active_windy()
 	if not model or not pos then
-		if StateConfig["windy"] == true then
-			const cloud_pos, cloud_field = find_hidden_windy_cloud()
-			if cloud_pos and cloud_field then
-				if State.Console then
-					State.Console.Status(true, `Waking Windy Bee cloud ({cloud_field})`)
-				end
-				Move(cloud_pos + Vector3.new(0, 3, 0), `Windy Cloud ({cloud_field})`)
-				task.wait(0.8)
+		const cloud_pos, cloud_field = find_hidden_windy_cloud()
+		if cloud_pos and cloud_field then
+			if State.Console then
+				State.Console.Status(true, `Waking Windy Bee cloud ({cloud_field})`)
 			end
+			Move(cloud_pos + UP_3, `Windy Cloud ({cloud_field})`)
+			task.wait(0.8)
 		end
 		return true
 	end
@@ -167,12 +170,13 @@ Manager.Add("windy", function()
 	if State.Console then
 		State.Console.Status(true, `Fighting Windy Bee (Lvl {lvl}{if field_name then ` — {field_name}` else ""})`)
 	end
-	if not Move(pos + Vector3.new(0, 3, 0), field_name or "Windy Bee") then
+	if not Move(pos + UP_3, field_name or "Windy Bee") then
 		return false
 	end
 
 	const deadline = os.clock() + 60
 	local angle = 0
+	local cached_root: BasePart? = nil
 	while os.clock() < deadline and State.Active and not Context.Cancelled do
 		if not model.Parent then
 			sync_day()
@@ -181,10 +185,13 @@ Manager.Add("windy", function()
 			task.wait(1.0)
 			return true
 		end
-		const root = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChildWhichIsA("BasePart")
-		const center = if root and root:IsA("BasePart") then root.Position else pos
+		if not cached_root or not cached_root.Parent then
+			const r = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChildWhichIsA("BasePart")
+			cached_root = if r and r:IsA("BasePart") then r else nil
+		end
+		const center = if cached_root then cached_root.Position else pos
 		angle += 0.9
-		const target = center + Vector3.new(math.cos(angle) * 16, 0, math.sin(angle) * 16)
+		const target = Vector3.new(center.X + math.cos(angle) * 16, center.Y, center.Z + math.sin(angle) * 16)
 		WalkTo(State.Humanoid, State.Root, target, 4)
 		task.wait(0.25)
 	end

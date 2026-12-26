@@ -13,6 +13,9 @@ const Move = require("@s/movement").Move
 const WalkTo = require("@s/movement/walk").WalkTo
 
 const FESTIVE_GIFT_ICON = "1874564120"
+const FESTIVE_RANGE_SQ = 45 * 45
+const UP_3 = Vector3.new(0, 3, 0)
+const TICKET_CONVERTERS = { "Instant Converter", "Instant Converter B", "Instant Converter C" }
 
 const State = require("@s/state")
 const Context = State.Context
@@ -20,7 +23,10 @@ const Context = State.Context
 const Services = require("@s/services")
 const WaitWhile = Services.WaitWhile
 const RunService = Services.RunService
+const Heartbeat = RunService.Heartbeat
 const Player = Services.LocalPlayer
+
+local festive_ray_params: RaycastParams? = nil
 
 local lastfull: number?
 const function get_bag_percentage(): number
@@ -62,20 +68,23 @@ const function whirligig(times: Types.CacheNumberMap): boolean
 	const now = workspace:GetServerTimeNow()
 	const last = times["Whirligig"]
 
-	if (not last or now - last > 180) and (spawn_pos - root.Position).Magnitude > 9 then
+	const rpos = root.Position
+	const sdx, sdy, sdz = spawn_pos.X - rpos.X, spawn_pos.Y - rpos.Y, spawn_pos.Z - rpos.Z
+	if (not last or now - last > 180) and (sdx * sdx + sdy * sdy + sdz * sdz) > 81 then
 		Remotes.Event.PlayerActivesCommand({
 			Name = "Whirligig",
 		})
 
+		const sx, sz = spawn_pos.X, spawn_pos.Z
 		const function fn()
 			if Context.Cancelled or Context.Cancelled2 then
 				return false
 			end
 
-			const dx = spawn_pos.X - root.Position.X
-			const dz = spawn_pos.Z - root.Position.Z
-			const distance = dx * dx + dz * dz
-			return distance >= 81
+			const p = root.Position
+			const dx = sx - p.X
+			const dz = sz - p.Z
+			return dx * dx + dz * dz >= 81
 		end
 
 		if not WaitWhile(fn, 4) or Context.Cancelled or Context.Cancelled2 then
@@ -158,15 +167,25 @@ const function prepare_balloon(instant: boolean?, character: Model, times: Types
 	return "balloon"
 end
 
-const function try_instant_convert(times: Types.CacheNumberMap, now: number, character: Model): boolean
+const function try_instant_convert(times: Types.CacheNumberMap, now: number, character: Model, cache: any?): boolean
 	const allowed = StateConfig.convert_allowed_instants
 	if type(allowed) ~= "table" then
 		return false
 	end
 
+	local toys_cached: Instance? = nil
+	local toys_checked = false
+	const function get_toys(): Instance?
+		if not toys_checked then
+			toys_checked = true
+			toys_cached = if workspace then workspace:FindFirstChild("Toys") else nil
+		end
+		return toys_cached
+	end
+
 	-- 1. Honey Wreath (Beesmas toy, optional Honey Mask swap)
 	if allowed["Honey Wreath"] == true and Remotes.IsBeesmas then
-		const toys = if workspace then workspace:FindFirstChild("Toys") else nil
+		const toys = get_toys()
 		const wreath = if toys then toys:FindFirstChild("Honey Wreath") else nil
 		const platform = if wreath then wreath:FindFirstChild("Platform") else nil
 		if wreath and platform and platform:IsA("BasePart") then
@@ -177,7 +196,7 @@ const function try_instant_convert(times: Types.CacheNumberMap, now: number, cha
 				const swapped = StateConfig.convert_honey_mask_wreath == true
 					and not character:FindFirstChild("Honey Mask")
 					and Equip("Honey Mask")
-				if Move(platform.Position + Vector3.new(0, 3, 0), "Honey Wreath") then
+				if Move(platform.Position + UP_3, "Honey Wreath") then
 					task.wait(0.2)
 					pcall(Remotes.Button, "Toys", false, Player, wreath)
 					task.wait(0.6)
@@ -192,8 +211,8 @@ const function try_instant_convert(times: Types.CacheNumberMap, now: number, cha
 
 	-- 2. Micro-Converter
 	if allowed["Micro Converter"] == true then
-		const cache = Cache()
-		const count = if cache and type(cache.Eggs) == "table" then (cache.Eggs["Micro-Converter"] or 0) else 0
+		const c = cache or Cache()
+		const count = if c and type(c.Eggs) == "table" then (c.Eggs["Micro-Converter"] or 0) else 0
 		if count > 0 and (not times["Micro-Converter"] or now - times["Micro-Converter"] > 5) then
 			pcall(Remotes.Event.PlayerActivesCommand, { Name = "Micro-Converter" })
 			task.wait(0.35)
@@ -203,9 +222,9 @@ const function try_instant_convert(times: Types.CacheNumberMap, now: number, cha
 
 	-- 3. Ticket Converters (Instant Converter / B / C)
 	if allowed["Ticket Converters"] == true then
-		const toys = if workspace then workspace:FindFirstChild("Toys") else nil
+		const toys = get_toys()
 		if toys then
-			for _, cname in { "Instant Converter", "Instant Converter B", "Instant Converter C" } do
+			for _, cname in TICKET_CONVERTERS do
 				const conv = toys:FindFirstChild(cname)
 				const platform = if conv then conv:FindFirstChild("Platform") else nil
 				if conv and platform and platform:IsA("BasePart") then
@@ -216,7 +235,7 @@ const function try_instant_convert(times: Types.CacheNumberMap, now: number, cha
 						and disabled ~= true
 						and (type(text) ~= "string" or not text:lower():find("cooldown", 1, true))
 					then
-						if Move(platform.Position + Vector3.new(0, 3, 0), cname) then
+						if Move(platform.Position + UP_3, cname) then
 							task.wait(0.2)
 							pcall(Remotes.Button, "Toys", false, Player, conv)
 							task.wait(0.5)
@@ -237,7 +256,23 @@ const function should_convert(instant: boolean?, converting: boolean?): ("honey"
 	end
 
 	const bag_percentage = get_bag_percentage()
-	const times = if instant then Cache().PlayerActiveTimes else nil
+	const honey_at = StateConfig.convert_honey_at
+
+	local cache: any = nil
+	if not converting and bag_percentage < honey_at then
+		if not StateConfig.balloons then
+			return nil
+		end
+		cache = Cache()
+		if not cache.HiveBalloon then
+			return nil
+		end
+	end
+
+	if instant and not cache then
+		cache = Cache()
+	end
+	const times = if instant and cache then cache.PlayerActiveTimes else nil
 	const now = workspace:GetServerTimeNow()
 
 	if times then
@@ -273,8 +308,8 @@ const function should_convert(instant: boolean?, converting: boolean?): ("honey"
 		and times
 		and StateConfig.convert_honey
 		and StateConfig.convert_instant
-		and bag_percentage >= StateConfig.convert_honey_at
-		and try_instant_convert(times, now, character)
+		and bag_percentage >= honey_at
+		and try_instant_convert(times, now, character, cache)
 	then
 		return nil
 	end
@@ -283,7 +318,13 @@ const function should_convert(instant: boolean?, converting: boolean?): ("honey"
 		return "honey"
 	end
 
-	const balloon = if StateConfig.balloons then Cache().HiveBalloon else nil
+	local balloon = nil
+	if StateConfig.balloons then
+		if not cache then
+			cache = Cache()
+		end
+		balloon = cache.HiveBalloon
+	end
 
 	if converting and balloon and should_convert_balloon_with_bag() then
 		return "balloon"
@@ -300,26 +341,28 @@ const function should_convert(instant: boolean?, converting: boolean?): ("honey"
 		return nil
 	end
 
-	if
-		(balloon or StateConfig.convert_honey)
-		and bag_percentage >= StateConfig.convert_honey_at
-		and (
-			not StateConfig.convert_field
+	if (balloon or StateConfig.convert_honey) and bag_percentage >= honey_at then
+		local can_convert = not StateConfig.convert_field
 			or lastfull == 0
-			or State.FieldName and FindField(root.Position) == State.FieldName
-			or (root.Position - Shops.MasterRoomShop).Magnitude < 20
-		)
-	then
-		if balloon and should_convert_balloon_with_bag() then
-			return prepare_balloon(instant, character, times)
+			or (State.FieldName ~= nil and FindField(root.Position) == State.FieldName)
+		if not can_convert then
+			const rp = root.Position
+			const mp = Shops.MasterRoomShop
+			const dx, dy, dz = rp.X - mp.X, rp.Y - mp.Y, rp.Z - mp.Z
+			can_convert = (dx * dx + dy * dy + dz * dz) < 400
 		end
-
-		if StateConfig.convert_honey and not Remotes.GetBuffInfo("Festive Blessing") then
-			if StateConfig.convert_reset then
-				reset()
+		if can_convert then
+			if balloon and should_convert_balloon_with_bag() then
+				return prepare_balloon(instant, character, times)
 			end
 
-			return "honey"
+			if StateConfig.convert_honey and not Remotes.GetBuffInfo("Festive Blessing") then
+				if StateConfig.convert_reset then
+					reset()
+				end
+
+				return "honey"
+			end
 		end
 	end
 
@@ -350,7 +393,7 @@ Manager.Add("convert", function(context, rbc)
 	const console = assert(State.Console)
 	console.Status(true, "Converting", if rbc then "honey for rbc" else item)
 
-	while should_convert(nil, true) and RunService.Heartbeat:Wait() do
+	while should_convert(nil, true) and Heartbeat:Wait() do
 		if not Move(Player.SpawnPos.Value.Position, "Hive") then
 			return false
 		end
@@ -391,20 +434,29 @@ Manager.Add("convert", function(context, rbc)
 			const collectibles = if workspace then workspace:FindFirstChild("Collectibles") else nil
 			const root = State.Root
 			if collectibles and root then
-				const ray_params = RaycastParams.new()
-				ray_params.FilterType = Enum.RaycastFilterType.Exclude
-				ray_params.FilterDescendantsInstances = { State.Character, collectibles }
+				const root_pos = root.Position
+				const rx, ry, rz = root_pos.X, root_pos.Y, root_pos.Z
 				for _, tok in collectibles:GetChildren() do
-					if tok:IsA("BasePart") and tok.Transparency < 0.9 and (tok.Position - root.Position).Magnitude <= 45 then
-						const front = tok:FindFirstChild("FrontDecal")
-						const tex = if front and front:IsA("Decal") then front.Texture else ""
-						if string.find(tex, FESTIVE_GIFT_ICON, 1, true) then
-							const delta = tok.Position - root.Position
-							const blocked = workspace:Raycast(root.Position, delta, ray_params)
-							if not blocked then
-								WalkTo(State.Humanoid, root, tok.Position, 4)
-								task.wait(0.3)
-								break
+					if tok:IsA("BasePart") and tok.Transparency < 0.9 then
+						const tok_pos = tok.Position
+						const dx, dy, dz = tok_pos.X - rx, tok_pos.Y - ry, tok_pos.Z - rz
+						if dx * dx + dy * dy + dz * dz <= FESTIVE_RANGE_SQ then
+							const front = tok:FindFirstChild("FrontDecal")
+							const tex = if front and front:IsA("Decal") then front.Texture else ""
+							if string.find(tex, FESTIVE_GIFT_ICON, 1, true) then
+								local rp = festive_ray_params
+								if not rp then
+									rp = RaycastParams.new()
+									rp.FilterType = Enum.RaycastFilterType.Exclude
+									festive_ray_params = rp
+								end
+								rp.FilterDescendantsInstances = { State.Character, collectibles }
+								const blocked = workspace:Raycast(root_pos, Vector3.new(dx, dy, dz), rp)
+								if not blocked then
+									WalkTo(State.Humanoid, root, tok_pos, 4)
+									task.wait(0.3)
+									break
+								end
 							end
 						end
 					end

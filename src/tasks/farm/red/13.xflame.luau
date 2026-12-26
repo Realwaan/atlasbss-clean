@@ -45,7 +45,10 @@ Manager.Add("xflame", function(context)
 				Manager.EnabledTasks.precise = nil
 			else
 				const speed = State.Humanoid.WalkSpeed
+				const speed_sq = speed * speed
+				const now = os.clock()
 				const start_pos = State.Root.Position
+				const sx, sz = start_pos.X, start_pos.Z
 
 				local id
 				local nearest, nearestd
@@ -56,11 +59,11 @@ Manager.Add("xflame", function(context)
 					end
 
 					const pos = instance.Position
-					const dx = pos.X - start_pos.X
-					const dz = pos.Z - start_pos.Z
+					const dx = pos.X - sx
+					const dz = pos.Z - sz
 					const distance = dx * dx + dz * dz
 
-					if instance.End - os.clock() - 0.5 < distance / (speed * speed) then
+					if instance.End - now - 0.5 < distance / speed_sq then
 						continue
 					end
 
@@ -116,7 +119,11 @@ Manager.Add("xflame", function(context)
 		end
 	end
 
-	const allowed = {}
+	const ax: { number } = {}
+	const az: { number } = {}
+	local allowed_count = 0
+	local min_fx, max_fx = math.huge, -math.huge
+	local min_fz, max_fz = math.huge, -math.huge
 
 	for pos, data in Bucket do
 		-- stylua: ignore
@@ -126,26 +133,54 @@ Manager.Add("xflame", function(context)
 			continue
 		end
 
-		allowed[pos] = true
+		const fx, fz = pos.X, pos.Z
+		allowed_count += 1
+		ax[allowed_count] = fx
+		az[allowed_count] = fz
+		if fx < min_fx then
+			min_fx = fx
+		end
+		if fx > max_fx then
+			max_fx = fx
+		end
+		if fz < min_fz then
+			min_fz = fz
+		end
+		if fz > max_fz then
+			max_fz = fz
+		end
+	end
+
+	if allowed_count == 0 then
+		return true
 	end
 
 	const start_pos = State.Root.Position
 	const start_pos_y = start_pos.Y
+	const avoid = context.Avoid
 
 	const half_x = field_size.X * 0.5
 	const half_z = field_size.Z * 0.5
+	const base_x = field_pos.X - half_x
+	const base_z = field_pos.Z - half_z
+	const x_start = base_x + math.max(0, math.ceil((min_fx - RANGE - base_x) / 3)) * 3
+	const x_end = math.min(field_pos.X + half_x, max_fx + RANGE)
+	const z_start = base_z + math.max(0, math.ceil((min_fz - RANGE - base_z) / 3)) * 3
+	const z_end = math.min(field_pos.Z + half_z, max_fz + RANGE)
 
 	local best_count = 0
-	local best_pos, best_dist
+	local best_dist = math.huge
+	local best_x: number? = nil
+	local best_z = 0
 
-	for x = field_pos.X - half_x, field_pos.X + half_x, 3 do
-		for z = field_pos.Z - half_z, field_pos.Z + half_z, 3 do
+	for x = x_start, x_end, 3 do
+		for z = z_start, z_end, 3 do
 			local count = 0
 			local dist = 0
 
-			for pos in allowed do
-				const dx = pos.X - x
-				const dz = pos.Z - z
+			for i = 1, allowed_count do
+				const dx = ax[i] - x
+				const dz = az[i] - z
 				const distance = dx * dx + dz * dz
 
 				if distance <= RANGE_SQ then
@@ -155,16 +190,18 @@ Manager.Add("xflame", function(context)
 			end
 
 			if
-				(count > best_count or best_dist and count == best_count and count > 0 and dist < best_dist)
-				and not (context.Avoid and Hit(context.Avoid, start_pos, Vector3.new(x, start_pos_y, z)))
+				count > 0
+				and (count > best_count or (count == best_count and dist < best_dist))
+				and not (avoid and Hit(avoid, start_pos, Vector3.new(x, start_pos_y, z)))
 			then
 				best_dist = dist
 				best_count = count
-				best_pos = Vector3.new(x, 0, z)
+				best_x = x
+				best_z = z
 			end
 		end
 	end
 
-	return if best_pos then FarmParticle(best_pos, 5) else true
+	return if best_x then FarmParticle(Vector3.new(best_x, 0, best_z), 5) else true
 end, true, { "Loot" })
 return nil

@@ -29,22 +29,29 @@ const function FindNodes(
 	local goal_serial: number?
 	local goal_best = math.huge
 
+	const sx, sy, sz = start.X, start.Y, start.Z
+	const has_dest = destination ~= nil
+	const gx = if destination then destination.X else 0
+	const gy = if destination then destination.Y else 0
+	const gz = if destination then destination.Z else 0
+
 	for serial, position in points do
 		if blocked_nodes and blocked_nodes[serial] then
 			continue
 		end
 
-		const diff = position - start
-		const start_dist = diff:Dot(diff)
+		const px, py, pz = position.X, position.Y, position.Z
+		const dx, dy, dz = px - sx, py - sy, pz - sz
+		const start_dist = dx * dx + dy * dy + dz * dz
 
-		if start_dist < start_best and not workspace:Raycast(start, diff, params) then
+		if start_dist < start_best and not workspace:Raycast(start, Vector3.new(dx, dy, dz), params) then
 			start_serial = serial
 			start_best = start_dist
 		end
 
-		if destination then
-			const goal_diff = destination - position
-			const goal_dist = goal_diff:Dot(goal_diff)
+		if has_dest then
+			const gdx, gdy, gdz = gx - px, gy - py, gz - pz
+			const goal_dist = gdx * gdx + gdy * gdy + gdz * gdz
 
 			if goal_dist < goal_best then
 				goal_serial = serial

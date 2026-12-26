@@ -316,3 +316,82 @@ check("v1.12.1: Multi-cannon admissible optimality, mandatory jump soft penalty,
 	local pi2 = puff_mod.ParsePuffModel(fake_puff)
 	assert(pi2 and pi2.TimeLeft == 135 and desc_calls == 1, "Second parse within TTL must read live label text with 0 extra GetDescendants")
 end)
+
+check("v1.13.0: SoA KD-tree nearest parity across duplicates, coplanar grid, blocked mask, limit=0, and raycast", function()
+	-- 1. Single point & limit=0 edge cases
+	local single = nearest({ [42] = make_vec3(3, 4, 5) })
+	assert(single(make_vec3(3, 4, 5)) == 42, "Single-point KD-tree should return exact point")
+	assert(single(make_vec3(3, 4, 5), 0) == nil, "limit=0 must return nil")
+	assert(single(make_vec3(3, 4, 5), nil, nil, { [42] = true }) == nil, "Blocked single point must return nil")
+
+	-- 2. All-duplicate coordinates (12 identical points, sx==sy==sz==0 leaf path)
+	local dup_pts = {}
+	for i = 1, 12 do
+		dup_pts[100 + i] = make_vec3(7, 8, 9)
+	end
+	local dup_lookup = nearest(dup_pts)
+	local dup_blocked = {}
+	for i = 1, 11 do dup_blocked[100 + i] = true end
+	assert(dup_lookup(make_vec3(7, 8, 9), nil, nil, dup_blocked) == 112, "Duplicate-point leaf must find last unblocked point")
+
+	-- 3. Coplanar 2D grid (25 points, Y=10) parity vs brute force across queries, limits, and blocked nodes
+	local grid = {}
+	local gid = 0
+	for gx = 0, 4 do
+		for gz = 0, 4 do
+			gid += 1
+			grid[gid] = make_vec3(gx * 10, 10, gz * 10)
+		end
+	end
+	local grid_lookup = nearest(grid)
+	local blocked_set = { [13] = true, [7] = true, [19] = true }
+	local probes = {
+		make_vec3(20, 10, 20),
+		make_vec3(14, 10, 26),
+		make_vec3(-5, 10, 42),
+		make_vec3(33, 15, 8),
+		make_vec3(21, 10, 19),
+	}
+	for _, q in ipairs(probes) do
+		local got = grid_lookup(q, 25, nil, blocked_set)
+		local brute_id, brute_sq = nil, 25 * 25
+		for id, p in pairs(grid) do
+			if not blocked_set[id] then
+				local dx, dy, dz = p.X - q.X, p.Y - q.Y, p.Z - q.Z
+				local dsq = dx * dx + dy * dy + dz * dz
+				if dsq < brute_sq then
+					brute_sq = dsq
+					brute_id = id
+				end
+			end
+		end
+		if brute_id == nil then
+			assert(got == nil, "KD-tree returned point outside limit")
+		else
+			assert(got ~= nil, "KD-tree missed point within limit")
+			local gp = grid[got]
+			local gdx, gdy, gdz = gp.X - q.X, gp.Y - q.Y, gp.Z - q.Z
+			local got_sq = gdx * gdx + gdy * gdy + gdz * gdz
+			assert(math.abs(got_sq - brute_sq) < 1e-9, "KD-tree distance mismatch vs brute force")
+		end
+	end
+
+	-- 4. Raycast params rejection triggers backtracking to next-closest visible point (and constructs lazy Vector3 delta)
+	local saved_v3 = Vector3
+	local saved_raycast = workspace.Raycast
+	Vector3 = { new = make_vec3 }
+	local ray_calls = 0
+	workspace.Raycast = function(_, origin, delta, _params)
+		ray_calls += 1
+		-- Block rays toward point #13 (20, 10, 20) from origin (20, 10, 20.5)
+		local tx, tz = origin.X + delta.X, origin.Z + delta.Z
+		if math.abs(tx - 20) < 0.1 and math.abs(tz - 20) < 0.1 then
+			return { Instance = true }
+		end
+		return nil
+	end
+	local vis_id = grid_lookup(make_vec3(20, 10, 20.5), 30, {})
+	Vector3 = saved_v3
+	workspace.Raycast = saved_raycast
+	assert(vis_id == 14 and ray_calls >= 2, "Raycast-blocked closest node must backtrack to next visible neighbor (got " .. tostring(vis_id) .. ")")
+end)

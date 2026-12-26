@@ -63,7 +63,13 @@ const COMBAT_KEYS = {
 const TUNNEL_START = Vector3.new(507, 5, -45)
 const TUNNEL_MID = Vector3.new(470, 5, -45)
 const TUNNEL_END = Vector3.new(410, 5, -45)
+const TUNNEL_WAYPOINTS = { TUNNEL_MID, TUNNEL_END }
 const KING_BEETLE_ARENA = Vector3.new(187, 4, 140)
+const UP_3 = Vector3.new(0, 3, 0)
+const BUFF_WL_KEYS: { read [string]: string } = {
+	stingers = "stingers_wl",
+	starsaw = "starsaw_wl",
+}
 
 local last_stinger = 0
 local last_starsaw = 0
@@ -75,7 +81,7 @@ const function can_use_combat_buff(kind: "stingers" | "starsaw", boss_label: str
 	if StateConfig[kind] ~= true then
 		return false
 	end
-	const wl = StateConfig[`{kind}_wl`]
+	const wl = StateConfig[BUFF_WL_KEYS[kind] or `{kind}_wl`]
 	if type(wl) == "table" and next(wl) ~= nil then
 		return wl[boss_label] == true
 	end
@@ -153,6 +159,7 @@ const function find_field_part(field_name: string): BasePart?
 end
 
 const function circle_fight(spawner: string, center: Vector3, radius: number, max_sec: number, boss_label: string?): boolean
+	const cx, cy, cz = center.X, center.Y, center.Z
 	const deadline = os.clock() + max_sec
 	local angle = 0
 	while os.clock() < deadline and State.Active and not Context.Cancelled do
@@ -164,7 +171,7 @@ const function circle_fight(spawner: string, center: Vector3, radius: number, ma
 			maybe_use_combat_buffs(boss_label)
 		end
 		angle += 0.9
-		const target = center + Vector3.new(math.cos(angle) * radius, 0, math.sin(angle) * radius)
+		const target = Vector3.new(cx + math.cos(angle) * radius, cy, cz + math.sin(angle) * radius)
 		WalkTo(State.Humanoid, State.Root, target, 4)
 		task.wait(0.25)
 	end
@@ -184,7 +191,6 @@ const function run_tunnel_bear(): boolean
 	end
 
 	const deadline = os.clock() + 35
-	const waypoints = { TUNNEL_MID, TUNNEL_END }
 	local wp_idx = 1
 	while os.clock() < deadline and State.Active and not Context.Cancelled do
 		if not Remotes.IsMobReady("TunnelBear") then
@@ -192,8 +198,8 @@ const function run_tunnel_bear(): boolean
 			return true
 		end
 		maybe_use_combat_buffs("Tunnel Bear")
-		WalkTo(State.Humanoid, State.Root, waypoints[wp_idx], 4)
-		if wp_idx < #waypoints then
+		WalkTo(State.Humanoid, State.Root, TUNNEL_WAYPOINTS[wp_idx], 4)
+		if wp_idx < #TUNNEL_WAYPOINTS then
 			wp_idx += 1
 		end
 		task.wait(0.6)
@@ -247,13 +253,15 @@ const function run_mondo_chick(): boolean
 		return false
 	end
 
-	const monsters_folder = if workspace then workspace:FindFirstChild("Monsters") else nil
-	local mondo_alive = false
-	if monsters_folder then
-		for _, m in monsters_folder:GetChildren() do
-			if string.find(m.Name, "Mondo Chick", 1, true) then
-				mondo_alive = true
-				break
+	local mondo_alive = Items.Mondo ~= nil and Items.Mondo.Parent ~= nil
+	if not mondo_alive then
+		const monsters_folder = if workspace then workspace:FindFirstChild("Monsters") else nil
+		if monsters_folder then
+			for _, m in monsters_folder:GetChildren() do
+				if string.find(m.Name, "Mondo Chick", 1, true) then
+					mondo_alive = true
+					break
+				end
 			end
 		end
 	end
@@ -427,11 +435,11 @@ const function run_bug_run(): boolean
 		if State.Console then
 			State.Console.Status(true, `Killing {bug.Label} ({bug.Field})`)
 		end
-		if not Move(zone.Position + Vector3.new(0, 3, 0), bug.Field) then
+		if not Move(zone.Position + UP_3, bug.Field) then
 			continue
 		end
 
-		circle_fight(bug.Spawner, zone.Position + Vector3.new(0, 3, 0), 12, 18, nil)
+		circle_fight(bug.Spawner, zone.Position + UP_3, 12, 18, nil)
 		return true
 	end
 	return false

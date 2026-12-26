@@ -17,6 +17,7 @@ const GetBuffInfo = require("@s/remotes").GetBuffInfo
 
 const Services = require("@s/services")
 const RunService = Services.RunService
+const Heartbeat = RunService.Heartbeat
 const WaitWhile = Services.WaitWhile
 
 const CoreStats = Services.LocalPlayer.CoreStats
@@ -75,23 +76,26 @@ Manager.Add("precise", function(context)
 				const end_time = os.clock() + 4
 
 				while not context.Cancelled and not context.Cancelled2 and Bucket[id] and os.clock() < end_time do
-					RunService.Heartbeat:Wait()
+					Heartbeat:Wait()
 				end
 			end
 
 			return true
 		end
 	elseif StateConfig.precise_mark_stand and not GetBuffInfo("Scorching Star Aura") and next(PreciseMarks) then
-		const root = State.Root
+		const rpos = State.Root.Position
+		const rx, ry, rz = rpos.X, rpos.Y, rpos.Z
 		local nearest_mark_pos: Vector3? = nil
-		local best_dist = math.huge
+		local best_dist_sq = math.huge
 		for mark_id in PreciseMarks do
 			const mark = Marks[mark_id]
 			if mark and mark.Position then
-				const d = (mark.Position - root.Position).Magnitude
-				if d < best_dist then
-					best_dist = d
-					nearest_mark_pos = mark.Position
+				const mpos = mark.Position
+				const dx, dy, dz = mpos.X - rx, mpos.Y - ry, mpos.Z - rz
+				const d_sq = dx * dx + dy * dy + dz * dz
+				if d_sq < best_dist_sq then
+					best_dist_sq = d_sq
+					nearest_mark_pos = mpos
 				end
 			end
 		end
@@ -113,13 +117,18 @@ Manager.Add("precise", function(context)
 
 		const root = State.Root
 		const speed = State.Humanoid.WalkSpeed
+		const speed_sq = speed * speed
 		const end_time = os.clock() + 4
 
-		while nearest and os.clock() < end_time and RunService.Heartbeat:Wait() do
+		while nearest and os.clock() < end_time and Heartbeat:Wait() do
 			if not FarmParticle(nearest, 6, Bucket, id, nil, true) then
 				return false
 			end
 
+			const rpos = root.Position
+			const rx, rz = rpos.X, rpos.Z
+			const now = os.clock()
+			const avoid = context.Avoid
 			local valid, amount = 0, 0
 			local id2, nearest2, nearestd2
 
@@ -130,19 +139,20 @@ Manager.Add("precise", function(context)
 					not instance.Touched
 					and instance.Field == field
 					and not Collected[i]
-					and not (context.Avoid and Hit(context.Avoid, root.Position, instance.Position))
+					and not (avoid and Hit(avoid, rpos, instance.Position))
 				then
-					const dx = instance.Position.X - root.Position.X
-					const dz = instance.Position.Z - root.Position.Z
+					const ipos = instance.Position
+					const dx = ipos.X - rx
+					const dz = ipos.Z - rz
 					const distance = dx * dx + dz * dz
 
-					if instance.End - os.clock() - 0.5 < distance / (speed * speed) then
+					if instance.End - now - 0.5 < distance / speed_sq then
 						continue
 					end
 
 					valid += 1
 					if not nearestd2 or distance < nearestd2 then
-						nearest2 = instance.Position
+						nearest2 = ipos
 						nearestd2 = distance
 						id2 = i
 					end

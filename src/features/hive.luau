@@ -9,13 +9,15 @@ const Move = require("@s/movement").Move
 const Bees = require("@s/utils/constants/bees")
 const HiveCells = require("@s/utils/hive_cells")
 
-const RARITY_LABEL_MAP: { [string]: string } = {
-	["Any Common"] = "Common",
-	["Any Rare"] = "Rare",
-	["Any Epic"] = "Epic",
-	["Any Legendary"] = "Legendary",
-	["Any Mythic"] = "Mythic",
+const RARITY_TO_LABEL: { [string]: string } = {
+	Common = "Any Common",
+	Rare = "Any Rare",
+	Epic = "Any Epic",
+	Legendary = "Any Legendary",
+	Mythic = "Any Mythic",
 }
+
+const EMPTY_TABLE: { [any]: any } = {}
 
 const function GetSelectedSlot(): (number, number)
 	const col = if type(StateConfig["hive_slot_col"]) == "number" then math.clamp(math.floor(StateConfig["hive_slot_col"]), 1, 5) else 1
@@ -42,10 +44,9 @@ const function MatchesRJTarget(cell: any): boolean
 	const wanted_rarities = StateConfig["hive_rj_rarity"]
 	if type(wanted_rarities) == "table" then
 		const r = Bees.RarityByName[bee_type]
-		for label, on in wanted_rarities do
-			if on == true and RARITY_LABEL_MAP[label] == r then
-				return true
-			end
+		const label = if r then RARITY_TO_LABEL[r] else nil
+		if label and wanted_rarities[label] == true then
+			return true
 		end
 	end
 	return false
@@ -132,7 +133,7 @@ const function StepGiftedBasic(cache: any): boolean
 		return false
 	end
 
-	const eggs = if type(cache.Eggs) == "table" then cache.Eggs else {}
+	const eggs = if type(cache.Eggs) == "table" then cache.Eggs else EMPTY_TABLE
 	const need_egg = bee_type ~= "Basic"
 	if need_egg then
 		if (eggs.Basic or 0) <= 0 then
@@ -179,7 +180,7 @@ const function StepAutoRJ(cache: any): boolean
 		return false
 	end
 
-	const eggs = if type(cache.Eggs) == "table" then cache.Eggs else {}
+	const eggs = if type(cache.Eggs) == "table" then cache.Eggs else EMPTY_TABLE
 	if (eggs.RoyalJelly or 0) <= 0 then
 		if StateConfig["hive_buy_rj"] == true then
 			const amt = if type(StateConfig["hive_rj_amount"]) == "number" then StateConfig["hive_rj_amount"] else 100
@@ -200,7 +201,7 @@ const function StepMutations(cache: any): boolean
 		return false
 	end
 	const allowed_bees = StateConfig["hive_mutations_bee_types"]
-	const eggs = if type(cache.Eggs) == "table" then cache.Eggs else {}
+	const eggs = if type(cache.Eggs) == "table" then cache.Eggs else EMPTY_TABLE
 	const feed_type = if StateConfig["hive_feed_type"] == "Royal Jelly" then "RoyalJelly" else "Bitterberry"
 	const feed_amt = if type(StateConfig["hive_feed_amount"]) == "number" then math.floor(StateConfig["hive_feed_amount"]) else 50
 
@@ -209,21 +210,24 @@ const function StepMutations(cache: any): boolean
 	end
 
 	-- Target either selected slot or any matching bee type in hive
-	const col, row = GetSelectedSlot()
-	local target_c: number?, target_r: number?, target_cell: any = col, row, GetCell(cache, col, row)
+	local target_c: number?, target_r: number?, target_cell: any = nil, nil, nil
+	local matched_unmutated = false
 	if type(allowed_bees) == "table" and next(allowed_bees) then
-		target_c, target_r, target_cell = nil, nil, nil
 		HiveCells.ForEachCell(cache, function(c, r, cell)
 			const bt = HiveCells.GetBeeType(cell)
 			if bt and allowed_bees[bt] == true and not MatchesMutationTarget(cell) then
 				target_c, target_r, target_cell = c, r, cell
+				matched_unmutated = true
 				return true
 			end
 			return false
 		end)
+	else
+		const col, row = GetSelectedSlot()
+		target_c, target_r, target_cell = col, row, GetCell(cache, col, row)
 	end
 
-	if not target_c or not target_r or not target_cell or MatchesMutationTarget(target_cell) then
+	if not target_c or not target_r or not target_cell or (not matched_unmutated and MatchesMutationTarget(target_cell)) then
 		Config.Set("hive_mutations", false)
 		return false
 	end
@@ -271,8 +275,11 @@ const function StepLevelUpHive(cache: any): boolean
 		return false
 	end
 
-	const eggs = if type(cache.Eggs) == "table" then cache.Eggs else {}
+	const eggs = if type(cache.Eggs) == "table" then cache.Eggs else EMPTY_TABLE
 	const treats = eggs.Treat or 0
+	if treats <= 0 and StateConfig["hive_buy_treats"] ~= true then
+		return false
+	end
 	const ok_b, bond_needed = pcall(Remotes.Event.GetBondToLevel, best_c, best_r, "Treat")
 	const treats_needed = if ok_b and type(bond_needed) == "number" and bond_needed > 0
 		then math.max(1, math.ceil(bond_needed / 10))

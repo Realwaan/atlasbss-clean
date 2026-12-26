@@ -32,16 +32,48 @@ const LEVEL_BOND_REQS: { number } = {
 	1e16,
 }
 
+const COL_X_KEYS: { [number]: string } = {}
+const COL_STR_KEYS: { [number]: string } = {}
+const X_KEY_TO_NUM: { [string]: number } = {}
+for i = 1, 10 do
+	const s = tostring(i)
+	const xk = "x" .. s
+	COL_X_KEYS[i] = xk
+	COL_STR_KEYS[i] = s
+	X_KEY_TO_NUM[xk] = i
+	X_KEY_TO_NUM[s] = i
+end
+
+const ROW_Y_KEYS: { [number]: string } = {}
+const ROW_STR_KEYS: { [number]: string } = {}
+const Y_KEY_TO_NUM: { [string]: number } = {}
+for i = 1, 25 do
+	const s = tostring(i)
+	const yk = "y" .. s
+	ROW_Y_KEYS[i] = yk
+	ROW_STR_KEYS[i] = s
+	Y_KEY_TO_NUM[yk] = i
+	Y_KEY_TO_NUM[s] = i
+end
+
+const X_PATTERN = "^x(%d+)$"
+const Y_PATTERN = "^y(%d+)$"
+
 const function parse_coord_key(raw: any, prefix: string): number?
 	if type(raw) == "number" then
 		return raw
 	end
 	if type(raw) == "string" then
+		const fast = if prefix == "x" then X_KEY_TO_NUM[raw] elseif prefix == "y" then Y_KEY_TO_NUM[raw] else nil
+		if fast then
+			return fast
+		end
 		const direct = tonumber(raw)
 		if direct then
 			return direct
 		end
-		const stripped = raw:match(`^{prefix}(%d+)$`)
+		const pattern = if prefix == "x" then X_PATTERN elseif prefix == "y" then Y_PATTERN else `^{prefix}(%d+)$`
+		const stripped = raw:match(pattern)
 		if stripped then
 			return tonumber(stripped)
 		end
@@ -54,11 +86,11 @@ const function GetCell(cache: any, col: number, row: number): any
 		return nil
 	end
 	const hc = cache.Honeycomb
-	const col_tbl = hc[`x{col}`] or hc[col] or hc[tostring(col)]
+	const col_tbl = hc[COL_X_KEYS[col] or `x{col}`] or hc[col] or hc[COL_STR_KEYS[col] or tostring(col)]
 	if type(col_tbl) ~= "table" then
 		return nil
 	end
-	return col_tbl[`y{row}`] or col_tbl[row] or col_tbl[tostring(row)]
+	return col_tbl[ROW_Y_KEYS[row] or `y{row}`] or col_tbl[row] or col_tbl[ROW_STR_KEYS[row] or tostring(row)]
 end
 
 const function ForEachCell(cache: any, fn: (number, number, any) -> boolean?): boolean
@@ -99,12 +131,8 @@ const function HasTrait(cell: any, trait: string): boolean
 	if type(cell) ~= "table" then
 		return false
 	end
-	if type(cell.Traits) == "table" then
-		for _, t in ipairs(cell.Traits) do
-			if t == trait then
-				return true
-			end
-		end
+	if type(cell.Traits) == "table" and table.find(cell.Traits, trait) ~= nil then
+		return true
 	end
 	if trait == "Gifted" then
 		return cell.G == true or cell.Gifted == true

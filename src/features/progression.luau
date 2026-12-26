@@ -35,6 +35,7 @@ const DEFAULT_BLUE_ROUTE: { ProgStep } = {
 	{ Name = "Tide Popper", Shop = "BlueHQ", Category = "Collector", Honey = 2_500_000_000_000, Materials = { BlueExtract = 1500, Stinger = 150, TropicalDrink = 150, SwirledWax = 75, SuperSmoothie = 50 } },
 }
 
+const EMPTY_TABLE: { [any]: any } = {}
 local active_route: { ProgStep } = table.clone(DEFAULT_BLUE_ROUTE)
 
 const function count_hive_slots(cache: any): number
@@ -71,7 +72,7 @@ const function EvaluateNextStep(cache: any): (ProgStep?, { string }, number)
 	const slots = count_hive_slots(cache)
 	const next_slot = math.min(50, slots + 1)
 	const honey = if Player and Player.CoreStats and Player.CoreStats.Honey then Player.CoreStats.Honey.Value else 0
-	const eggs = if type(cache) == "table" and type(cache.Eggs) == "table" then cache.Eggs else {}
+	const eggs = if type(cache) == "table" and type(cache.Eggs) == "table" then cache.Eggs else EMPTY_TABLE
 
 	for _, step in active_route do
 		if has_owned(cache, step) then
@@ -94,8 +95,7 @@ const function EvaluateNextStep(cache: any): (ProgStep?, { string }, number)
 	return nil, {}, next_slot
 end
 
-const function RefreshLabels(cache: any)
-	const step, missing, next_slot = EvaluateNextStep(cache)
+const function update_labels(step: ProgStep?, missing: { string }, next_slot: number)
 	const upd_slot = GetUpdateEvent("prog_next_slot")
 	const upd_item = GetUpdateEvent("prog_next_item")
 	const upd_reqs = GetUpdateEvent("prog_reqs")
@@ -109,6 +109,11 @@ const function RefreshLabels(cache: any)
 		const req_txt = if not step then "All steps owned" elseif #missing == 0 then "Ready to purchase!" else table.concat(missing, ", ")
 		upd_reqs(`Requirements: {req_txt}`)
 	end
+end
+
+const function RefreshLabels(cache: any)
+	const step, missing, next_slot = EvaluateNextStep(cache)
+	update_labels(step, missing, next_slot)
 end
 
 const function ImportRoute(raw: string): (boolean, string)
@@ -149,8 +154,8 @@ const function TryStepProgression(cache: any): boolean
 	if StateConfig["prog"] ~= true then
 		return false
 	end
-	RefreshLabels(cache)
-	const step, missing = EvaluateNextStep(cache)
+	const step, missing, next_slot = EvaluateNextStep(cache)
+	update_labels(step, missing, next_slot)
 	if not step or #missing > 0 then
 		return false
 	end

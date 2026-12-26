@@ -55,20 +55,22 @@ const function add_zone(zone_data: ZoneData, pos: Vector3, radius: number)
 	zone_data.counts[index] = 1
 end
 
+const scratch_zones: ZoneData = {
+	x = {},
+	z = {},
+	r = {},
+	counts = {},
+	count = 0,
+}
+
 const function collect_zones(field: string): ZoneData
-	const zone_data = {
-		x = {},
-		z = {},
-		r = {},
-		counts = {},
-		count = 0,
-	}
+	scratch_zones.count = 0
 
 	if StateConfig.balloons then
 		for i, data in Balloons do
 			const pos = data.Body.Position
 			if GetField(pos, data, Balloons, i) == field then
-				add_zone(zone_data, pos, BALLOON_RADIUS)
+				add_zone(scratch_zones, pos, BALLOON_RADIUS)
 			end
 		end
 	end
@@ -77,12 +79,12 @@ const function collect_zones(field: string): ZoneData
 		for i, data in Marks do
 			const pos = data.Position
 			if GetField(pos, data, Marks, i) == field then
-				add_zone(zone_data, pos, data.Radius)
+				add_zone(scratch_zones, pos, data.Radius)
 			end
 		end
 	end
 
-	return zone_data
+	return scratch_zones
 end
 
 const function build_group(zone_data: ZoneData, center_index: number, expected_count: number): { Zone }
@@ -226,6 +228,13 @@ Manager.Add("overlap", function(): boolean
 
 	if not field then
 		return false
+	end
+
+	const has_balloons = StateConfig.balloons and next(Balloons) ~= nil
+	const has_marks = StateConfig.marks and next(Marks) ~= nil
+	if not has_balloons and not has_marks then
+		active_zones = nil
+		return true
 	end
 
 	active_zones = find_best_overlap(collect_zones(field))

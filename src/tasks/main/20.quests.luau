@@ -70,10 +70,29 @@ const PROTECTED_BEES: { [string]: boolean } = {
 	Photon = true, Puppy = true, Tabby = true, Vicious = true, Windy = true,
 }
 
+const RAGE_FIELDS = { "Spider Field", "Clover Field", "Rose Field" }
+const EMPTY_TABLE: { [any]: any } = {}
+
 const REFRESH_INTERVAL = 5
+const CLAIM_CHECK_INTERVAL = 5
+const PRIORITY_SCAN_INTERVAL = 2
 local last_refresh = 0
+local last_claim_check = -math.huge
 local last_gumdrop_use = 0
 local last_priority_step = 0
+local last_priority_scan = -math.huge
+
+const function has_any_true(tbl: any): boolean
+	if type(tbl) ~= "table" then
+		return false
+	end
+	for _, v in tbl do
+		if v == true then
+			return true
+		end
+	end
+	return false
+end
 
 const function resolve_quest_field(quest: Quests.QuestData): string?
 	if type(quest.Field) == "string" and Field.FieldNames[quest.Field] then
@@ -98,8 +117,7 @@ const function resolve_quest_field(quest: Quests.QuestData): string?
 end
 
 const function has_any_claim_enabled(): boolean
-	const claim = StateConfig.quest_claim
-	return type(claim) == "table" and next(claim) ~= nil
+	return has_any_true(StateConfig.quest_claim)
 end
 
 const function is_quest_complete(progress: { [number]: { number } }): boolean
@@ -114,14 +132,21 @@ const function is_quest_complete(progress: { [number]: { number } }): boolean
 	return true
 end
 
-const function try_claim_completed_quests(): boolean
+const function try_claim_completed_quests(cache_override: any?, progress_out: { [string]: any }?): boolean
 	const claim_map = StateConfig.quest_claim
-	if type(claim_map) ~= "table" or not next(claim_map) then
+	if not has_any_true(claim_map) then
 		return false
 	end
 
-	const ok, cache = pcall(Remotes.Cache)
-	if not ok or type(cache) ~= "table" or type(cache.Quests) ~= "table" or type(cache.Quests.Active) ~= "table" then
+	local cache = cache_override
+	if type(cache) ~= "table" then
+		const ok, fetched = pcall(Remotes.Cache)
+		if not ok or type(fetched) ~= "table" then
+			return false
+		end
+		cache = fetched
+	end
+	if type(cache.Quests) ~= "table" or type(cache.Quests.Active) ~= "table" then
 		return false
 	end
 
@@ -142,6 +167,9 @@ const function try_claim_completed_quests(): boolean
 
 		local tasks = qdata.Tasks
 		const prog_ok, progress = pcall(Remotes.QuestProgress, tasks, cache, active_q.StartValues, qdata.Name)
+		if prog_ok and type(progress) == "table" and progress_out then
+			progress_out[active_q.Name] = progress
+		end
 		if not prog_ok or not is_quest_complete(progress) then
 			continue
 		end
@@ -159,6 +187,8 @@ const function try_claim_completed_quests(): boolean
 		if not Move(platform.Position + Vector3.new(0, 3, 0), qdata.NPC) then
 			continue
 		end
+		-- Only throttle idle claim scans; an attempted NPC claim already yields via Move/wait.
+		last_claim_check = -math.huge
 		if Context.Cancelled or not State.Active then
 			return false
 		end
@@ -195,6 +225,7 @@ const function try_claim_completed_quests(): boolean
 			task.spawn(Webhook.NotifyQuestDone, qdata.NPC, title)
 		end
 		last_refresh = 0
+		last_claim_check = -math.huge
 		return true
 	end
 
@@ -244,7 +275,15 @@ const function is_bee_rj_allowed(cell: any): boolean
 	return true
 end
 
-const function try_priority_quests(): boolean
+const function any_bee_filter(_c: number, _r: number, _cell: any): boolean
+	return true
+end
+
+const function rj_bee_filter(_c: number, _r: number, cell: any): boolean
+	return is_bee_rj_allowed(cell)
+end
+
+const function try_priority_quests(cache_override: any?): boolean
 	const now = os.clock()
 	if now - last_priority_step < 3 then
 		return false
@@ -253,14 +292,28 @@ const function try_priority_quests(): boolean
 		return false
 	end
 
-	const ok, cache = pcall(Remotes.Cache)
-	if not ok or type(cache) ~= "table" then
-		return false
+	local cache = cache_override
+	if type(cache) ~= "table" then
+		const ok, fetched = pcall(Remotes.Cache)
+		if not ok or type(fetched) ~= "table" then
+			return false
+		end
+		cache = fetched
 	end
 
 	const spawn_pos = if Player and Player.SpawnPos and Player.SpawnPos.Value
 		then Player.SpawnPos.Value.Position
 		else nil
+
+	local toys_checked = false
+	local toys_folder: any = nil
+	const function get_toys(): any
+		if not toys_checked then
+			toys_checked = true
+			toys_folder = if workspace then workspace:FindFirstChild("Toys") else nil
+		end
+		return toys_folder
+	end
 
 	for _, q in StateQuests.Priority do
 		if Context.Cancelled or not State.Active then
@@ -271,9 +324,7 @@ const function try_priority_quests(): boolean
 			const item_name = if type(q.Item) == "string" then q.Item else "Treat"
 			const have = if type(cache.Eggs) == "table" then (cache.Eggs[item_name] or 0) else 0
 			if have > 0 and spawn_pos then
-				const col, row = find_hive_cell(cache, function()
-					return true
-				end)
+				const col, row = find_hive_cell(cache, any_bee_filter)
 				if col and row and Move(spawn_pos, "Hive (Quest Feed)") then
 					last_priority_step = now
 					const feed_qty = math.min(have, 50)
@@ -285,12 +336,14 @@ const function try_priority_quests(): boolean
 		elseif q.Type == "Level" and StateConfig.quest_level_bees == true then
 			-- Find lowest-level bee in hive
 			local best_c: number?, best_r: number?, best_lvl = nil, nil, math.huge
-			find_hive_cell(cache, function(c, r, cell)
-				const lvl = if type(cell.Lvl) == "number" then cell.Lvl else 1
-				if lvl < best_lvl then
-					best_lvl = lvl
-					best_c = c
-					best_r = r
+			HiveCells.ForEachCell(cache, function(c, r, cell)
+				if HiveCells.GetBeeType(cell) then
+					const lvl = if type(cell.Lvl) == "number" then cell.Lvl else 1
+					if lvl < best_lvl then
+						best_lvl = lvl
+						best_c = c
+						best_r = r
+					end
 				end
 				return false
 			end)
@@ -317,9 +370,7 @@ const function try_priority_quests(): boolean
 		elseif q.Type == "RJ" and StateConfig.quest_rj == true then
 			const rj_count = if type(cache.Eggs) == "table" then (cache.Eggs.RoyalJelly or 0) else 0
 			if rj_count > 0 and spawn_pos then
-				const col, row = find_hive_cell(cache, function(_, _, cell)
-					return is_bee_rj_allowed(cell)
-				end)
+				const col, row = find_hive_cell(cache, rj_bee_filter)
 				if col and row and Move(spawn_pos, "Hive (Quest RJ)") then
 					last_priority_step = now
 					pcall(Remotes.Event.ConstructHiveCellFromEgg, col, row, "RoyalJelly", 1)
@@ -340,7 +391,7 @@ const function try_priority_quests(): boolean
 		elseif q.Type == "Craft" and StateConfig.quest_craft == true then
 			-- Idle Blender only: never cancel user's active craft or spend Tickets
 			if cache.BlenderState == nil and type(q.Item) == "string" and q.Item ~= "" then
-				const toys = if workspace then workspace:FindFirstChild("Toys") else nil
+				const toys = get_toys()
 				const blender = if toys then toys:FindFirstChild("Blender") else nil
 				const platform = if blender then blender:FindFirstChild("Platform") else nil
 				const target_pos = if platform and platform:IsA("BasePart")
@@ -377,7 +428,7 @@ const function try_priority_quests(): boolean
 				end
 			end
 		elseif q.Type == "Toy" and StateConfig.quest_toys == true and type(q.Toy) == "string" then
-			const toys = if workspace then workspace:FindFirstChild("Toys") else nil
+			const toys = get_toys()
 			const toy_obj = if toys then toys:FindFirstChild(q.Toy) else nil
 			const platform = if toy_obj then toy_obj:FindFirstChild("Platform") else nil
 			if toy_obj and platform and platform:IsA("BasePart") then
@@ -393,7 +444,7 @@ const function try_priority_quests(): boolean
 				end
 			end
 		elseif q.Type == "Match" and StateConfig.quest_memory_match == true then
-			const toys = if workspace then workspace:FindFirstChild("Toys") else nil
+			const toys = get_toys()
 			if toys then
 				for _, board_name in ipairs(MEMORY_MATCH_BOARDS) do
 					const board = toys:FindFirstChild(board_name)
@@ -421,7 +472,7 @@ const function try_priority_quests(): boolean
 				then workspace:GetServerTimeNow()
 				else os.time()
 			if type(last) ~= "number" or (now_srv - last) >= 3600 then
-				const eggs = if type(cache.Eggs) == "table" then cache.Eggs else {}
+				const eggs = if type(cache.Eggs) == "table" then cache.Eggs else EMPTY_TABLE
 				const item_key = if type(q.Item) == "string" and (eggs[q.Item] or 0) > 0
 					then q.Item
 					elseif (eggs.Treat or 0) > 0 then "Treat"
@@ -438,7 +489,7 @@ const function try_priority_quests(): boolean
 				end
 			end
 		elseif q.Type == "Rage" and StateConfig.quest_rage_tokens == true then
-			for _, field_name in { "Spider Field", "Clover Field", "Rose Field" } do
+			for _, field_name in RAGE_FIELDS do
 				if Field.FieldNames[field_name] then
 					if State.FieldName ~= field_name then
 						Field.Set(field_name, true, true)
@@ -483,25 +534,55 @@ Manager.Add("quests", function()
 		return true
 	end
 
-	-- 1. Claim completed quests first
-	if can_claim and try_claim_completed_quests() then
-		return true
+	const now = os.clock()
+	local tick_cache: any = nil
+	local tick_progress: { [string]: any }? = nil
+	const function get_tick_cache(): any
+		if tick_cache ~= nil then
+			return tick_cache
+		end
+		const ok, fetched = pcall(Remotes.Cache)
+		if ok and type(fetched) == "table" then
+			tick_cache = fetched
+			return fetched
+		end
+		return nil
+	end
+
+	-- 1. Claim completed quests first (throttled to avoid per-tick Cache + QuestProgress churn)
+	if can_claim and (now - last_claim_check) >= CLAIM_CHECK_INTERVAL then
+		last_claim_check = now
+		const cache = get_tick_cache()
+		if cache then
+			tick_progress = {}
+			if try_claim_completed_quests(cache, tick_progress) then
+				return true
+			end
+		end
 	end
 
 	if not enabled then
 		return true
 	end
 
-	-- 2. Refresh parsed quest objectives periodically
-	const now = os.clock()
+	-- 2. Refresh parsed quest objectives periodically (reuses tick cache + progress)
 	if now - last_refresh >= REFRESH_INTERVAL then
 		last_refresh = now
-		pcall(Quests.Refresh)
+		last_priority_scan = -math.huge
+		const cache = get_tick_cache()
+		if cache then
+			pcall(Quests.Refresh, cache, tick_progress)
+		end
 	end
 
 	-- 2b. Handle non-pollen priority objectives (Feed / Level / RJ / Tool / Share)
-	if try_priority_quests() then
-		return true
+	if #StateQuests.Priority > 0 and (now - last_priority_scan) >= PRIORITY_SCAN_INTERVAL then
+		const cache = get_tick_cache()
+		if cache and try_priority_quests(cache) then
+			last_priority_scan = -math.huge
+			return true
+		end
+		last_priority_scan = now
 	end
 
 	-- 3. Override farming field for active Farm/Goo/Blooms/Duped quest objective

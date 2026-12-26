@@ -11,14 +11,24 @@ const function any_hive_enabled(): boolean
 		or StateConfig["hive_lvl_up"] == true
 end
 
+const IDLE_RETRY_INTERVAL = 2
+local idle_until = 0
+
 Manager.Add("hive", function()
 	if not any_hive_enabled() then
 		Manager.EnabledTasks.hive = nil
+		idle_until = 0
+		return true
+	end
+
+	const now = os.clock()
+	if now < idle_until then
 		return true
 	end
 
 	const ok, cache = pcall(Remotes.Cache)
 	if not ok or type(cache) ~= "table" then
+		idle_until = now + IDLE_RETRY_INTERVAL
 		return true
 	end
 
@@ -26,18 +36,11 @@ Manager.Add("hive", function()
 		State.Console.Status(true, "Running Hive Automation")
 	end
 
-	if Hive.StepGiftedBasic(cache) then
+	if Hive.StepGiftedBasic(cache) or Hive.StepAutoRJ(cache) or Hive.StepMutations(cache) or Hive.StepLevelUpHive(cache) then
+		idle_until = 0
 		return true
 	end
-	if Hive.StepAutoRJ(cache) then
-		return true
-	end
-	if Hive.StepMutations(cache) then
-		return true
-	end
-	if Hive.StepLevelUpHive(cache) then
-		return true
-	end
+	idle_until = now + IDLE_RETRY_INTERVAL
 	return true
 end)
 

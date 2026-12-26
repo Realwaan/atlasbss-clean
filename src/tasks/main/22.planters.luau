@@ -36,8 +36,10 @@ const PLANTER_DISPLAY_TO_KEY: { [string]: string } = {
 }
 
 const KEY_TO_DISPLAY: { [string]: string } = {}
+const KEY_TO_EGG_KEY: { [string]: string } = {}
 for disp, key in PLANTER_DISPLAY_TO_KEY do
 	KEY_TO_DISPLAY[key] = disp
+	KEY_TO_EGG_KEY[key] = key .. "Planter"
 end
 
 const NECTAR_FIELDS: { [string]: { string } } = {
@@ -86,13 +88,23 @@ const MONTHLY_REWARDS: { MonthlyRewardSpec } = {
 	{ Id = "Caustic Wax (Plastic - Clover)", Wax = "Caustic", Planter = "Plastic Planter", Field = "Clover Field" },
 }
 
+const PLANTER_POLL_INTERVAL = 3
+
 const planted_seen_at: { [number]: number } = {}
 const field_harvest_times: { [string]: { number } } = {}
 local reward_timestamps: { [string]: number } = {}
+local reward_timestamps_version = 0
+local cached_summary_str: string? = nil
+local cached_summary_ver = -1
+local cached_summary_at = 0
+local cached_summary_valid_until = 0
 local rewards_loaded = false
 local active_cycle_idx = 1
 local finishing_cycle = false
 local last_idle_log = 0
+local last_planter_poll = -math.huge
+local last_poll_method = ""
+local active_farm_field: string? = nil
 
 const function load_reward_timestamps()
 	if rewards_loaded then
@@ -105,6 +117,7 @@ const function load_reward_timestamps()
 			const dok, parsed = pcall(HttpService.JSONDecode, HttpService, raw)
 			if dok and type(parsed) == "table" then
 				reward_timestamps = parsed
+				reward_timestamps_version += 1
 			end
 		end
 	end
@@ -149,18 +162,34 @@ const function record_harvest_telemetry(planter: any)
 	const now = os.time()
 	if field_name then
 		const log = field_harvest_times[field_name] or {}
-		table.insert(log, now)
+		const cutoff = now - DEGRADATION_WINDOW_SEC
+		local write_idx = 1
+		for i = 1, #log do
+			if log[i] >= cutoff then
+				log[write_idx] = log[i]
+				write_idx += 1
+			end
+		end
+		for i = write_idx, #log do
+			log[i] = nil
+		end
+		log[write_idx] = now
 		field_harvest_times[field_name] = log
 	end
 
 	const disp = KEY_TO_DISPLAY[tostring(planter.Type)]
 	if disp and field_name and type(planter.GrowthPercent) == "number" and planter.GrowthPercent >= 0.99 then
 		load_reward_timestamps()
+		local updated = false
 		for _, spec in MONTHLY_REWARDS do
 			if spec.Planter == disp and spec.Field == field_name then
 				reward_timestamps[spec.Id] = now
-				save_reward_timestamps()
+				updated = true
 			end
+		end
+		if updated then
+			reward_timestamps_version += 1
+			save_reward_timestamps()
 		end
 	end
 end
@@ -169,7 +198,7 @@ const function has_planter_in_inventory(cache: any, planter_key: string): boolea
 	if type(cache) ~= "table" or type(cache.Eggs) ~= "table" then
 		return false
 	end
-	const egg_key = planter_key .. "Planter"
+	const egg_key = KEY_TO_EGG_KEY[planter_key] or (planter_key .. "Planter")
 	const count = cache.Eggs[egg_key]
 	return type(count) == "number" and count > 0
 end
@@ -413,8 +442,8 @@ const function should_harvest(planter: any, method: string): boolean
 		use_time = StateConfig["planters_nectar_harvest_after_time"] == true
 		target_hours = if type(StateConfig["planters_nectar_time_to_harvest"]) == "number" then StateConfig["planters_nectar_time_to_harvest"] else 2
 	elseif method == "Cycles" then
-		const prefix = `planters_cycles_cycle{active_cycle_idx}_`
 		if not cycle_matches(planter, active_cycle_idx) then return false end
+		const prefix = `planters_cycles_cycle{active_cycle_idx}_`
 		ignore_smoking = StateConfig[prefix .. "ignore_smoking"] == true
 		use_pct = StateConfig[prefix .. "harvest_at_percentage"] == true
 		target_pct = if type(StateConfig[prefix .. "harvest_at"]) == "number" then StateConfig[prefix .. "harvest_at"] else 100
@@ -424,16 +453,15 @@ const function should_harvest(planter: any, method: string): boolean
 		return false
 	end
 
+	-- Check growth/time thresholds before scanning PotModel:GetDescendants() for smoke
+	const ready = (use_pct and growth >= target_pct) or (use_time and elapsed_hours >= target_hours)
+	if not ready then
+		return false
+	end
 	if ignore_smoking and is_smoking(planter) then
 		return false
 	end
-	if use_pct and growth >= target_pct then
-		return true
-	end
-	if use_time and elapsed_hours >= target_hours then
-		return true
-	end
-	return false
+	return true
 end
 
 const function harvest_planter(planter: any): boolean
@@ -481,7 +509,7 @@ const function plant_in_field(display_name: string, field_name: string): boolean
 	return ok
 end
 
-const function get_nectar_remaining_hours(key: string): number
+const function get_nectar_remaining_hours(key: string, now: number): number
 	const buff_name = NECTAR_BUFF_NAMES[key]
 	if not buff_name then
 		return 0
@@ -491,13 +519,17 @@ const function get_nectar_remaining_hours(key: string): number
 		return 0
 	end
 	if type(tile.TimerStart) == "number" and type(tile.TimerDur) == "number" then
-		const now = if workspace and type(workspace.GetServerTimeNow) == "function"
-			then workspace:GetServerTimeNow()
-			else os.time()
 		const rem = math.clamp((tile.TimerStart + tile.TimerDur) - now, 0, NECTAR_MAX_DUR)
 		return rem / 3600
 	end
 	return 0
+end
+
+const function compare_nectar_candidates(a: any, b: any): boolean
+	if a.Prio == b.Prio then
+		return a.Remaining < b.Remaining
+	end
+	return a.Prio < b.Prio
 end
 
 const function build_occupied(active: { any }): ({ [string]: boolean }, { [string]: boolean })
@@ -540,28 +572,7 @@ const function pick_manual_plan(cache: any, deployed: { [string]: boolean }, occ
 end
 
 const function pick_nectar_plan(cache: any, deployed: { [string]: boolean }, occupied_fields: { [string]: boolean }): (string?, string?)
-	const candidates = {}
-	for _, key in NECTAR_KEYS do
-		if StateConfig[`planters_nectar_{key}`] ~= true then
-			continue
-		end
-		const min_hrs = if type(StateConfig[`planters_nectar_{key}_min`]) == "number" then StateConfig[`planters_nectar_{key}_min`] else 16
-		const rem_hrs = get_nectar_remaining_hours(key)
-		if rem_hrs < min_hrs then
-			const prio = if type(StateConfig[`planters_nectar_{key}_p`]) == "number" then StateConfig[`planters_nectar_{key}_p`] else 5
-			table.insert(candidates, { Key = key, Prio = prio, Remaining = rem_hrs })
-		end
-	end
-	table.sort(candidates, function(a, b)
-		if a.Prio == b.Prio then
-			return a.Remaining < b.Remaining
-		end
-		return a.Prio < b.Prio
-	end)
-
 	const allowed_planters = StateConfig["planters_nectar_allowed_planters"]
-	const fields_bl = StateConfig["planters_nectar_fields_bl"]
-
 	local chosen_disp: string? = nil
 	for disp, pkey in PLANTER_DISPLAY_TO_KEY do
 		if deployed[pkey] or not has_planter_in_inventory(cache, pkey) then
@@ -577,6 +588,31 @@ const function pick_nectar_plan(cache: any, deployed: { [string]: boolean }, occ
 		return nil, nil
 	end
 
+	const now = if workspace and type(workspace.GetServerTimeNow) == "function"
+		then workspace:GetServerTimeNow()
+		else os.time()
+
+	const candidates = {}
+	for _, key in NECTAR_KEYS do
+		if StateConfig[`planters_nectar_{key}`] ~= true then
+			continue
+		end
+		const min_hrs = if type(StateConfig[`planters_nectar_{key}_min`]) == "number" then StateConfig[`planters_nectar_{key}_min`] else 16
+		const rem_hrs = get_nectar_remaining_hours(key, now)
+		if rem_hrs < min_hrs then
+			const prio = if type(StateConfig[`planters_nectar_{key}_p`]) == "number" then StateConfig[`planters_nectar_{key}_p`] else 5
+			table.insert(candidates, { Key = key, Prio = prio, Remaining = rem_hrs })
+		end
+	end
+	if #candidates == 0 then
+		return nil, nil
+	end
+	if #candidates > 1 then
+		table.sort(candidates, compare_nectar_candidates)
+	end
+
+	const fields_bl = StateConfig["planters_nectar_fields_bl"]
+	const has_bl = type(fields_bl) == "table"
 	for _, c in candidates do
 		const field_list = NECTAR_FIELDS[c.Key]
 		if field_list then
@@ -584,7 +620,7 @@ const function pick_nectar_plan(cache: any, deployed: { [string]: boolean }, occ
 			for _, fname in field_list do
 				if
 					not occupied_fields[fname]
-					and not (type(fields_bl) == "table" and fields_bl[fname] == true)
+					and not (has_bl and fields_bl[fname] == true)
 					and not is_field_degraded(cache, fname)
 				then
 					return chosen_disp, fname
@@ -592,7 +628,7 @@ const function pick_nectar_plan(cache: any, deployed: { [string]: boolean }, occ
 			end
 			-- Fallback if every valid field is degraded
 			for _, fname in field_list do
-				if not occupied_fields[fname] and not (type(fields_bl) == "table" and fields_bl[fname] == true) then
+				if not occupied_fields[fname] and not (has_bl and fields_bl[fname] == true) then
 					return chosen_disp, fname
 				end
 			end
@@ -619,15 +655,33 @@ end
 Manager.Add("planters", function(_context)
 	if StateConfig["planters_enabled"] ~= true then
 		Manager.EnabledTasks.planters = nil
+		active_farm_field = nil
+		last_planter_poll = -math.huge
 		return true
 	end
+
+	const method = if type(StateConfig["planters_method"]) == "string" then StateConfig["planters_method"] else "Manual"
+	const want_farm_field = (method == "Manual" and StateConfig["planters_manual_farm_field"] == true)
+		or (method == "Nectar" and StateConfig["planters_nectar_farm_field"] == true)
+
+	const now_clk = os.clock()
+	if last_poll_method == method and (now_clk - last_planter_poll) < PLANTER_POLL_INTERVAL then
+		if want_farm_field and active_farm_field then
+			if active_farm_field ~= State.FieldName then
+				Field.Set(active_farm_field, true, true)
+			end
+			return "farm"
+		end
+		return true
+	end
+	last_planter_poll = now_clk
+	last_poll_method = method
 
 	const ok, cache = pcall(Remotes.Cache)
 	if not ok or type(cache) ~= "table" then
 		return true
 	end
 
-	const method = if type(StateConfig["planters_method"]) == "string" then StateConfig["planters_method"] else "Manual"
 	const active = get_active_planters()
 	if not active then return true end
 	if method ~= "Cycles" then
@@ -640,12 +694,14 @@ Manager.Add("planters", function(_context)
 	local harvested_any = false
 	for _, planter in active do
 		if Context.Cancelled or not State.Active or StateConfig["planters_enabled"] ~= true then
+			last_planter_poll = -math.huge
 			return false
 		end
 		if should_harvest(planter, method) then
 			if harvest_planter(planter) then
 				harvested_any = true
 				finishing_cycle = method == "Cycles"
+				last_planter_poll = -math.huge
 			end
 		end
 	end
@@ -682,9 +738,10 @@ Manager.Add("planters", function(_context)
 		end
 
 		if disp and fname then
-			plant_in_field(disp, fname)
+			if plant_in_field(disp, fname) then
+				last_planter_poll = -math.huge
+			end
 		else
-			const now_clk = os.clock()
 			if State.Console and (now_clk - last_idle_log) >= 120 then
 				last_idle_log = now_clk
 				State.Console.Log(
@@ -695,13 +752,12 @@ Manager.Add("planters", function(_context)
 	end
 
 	-- Optional: actively farm inside a growing planter's field to speed up growth
-	const want_farm_field = (method == "Manual" and StateConfig["planters_manual_farm_field"] == true)
-		or (method == "Nectar" and StateConfig["planters_nectar_farm_field"] == true)
 	if want_farm_field then
 		for _, planter in refreshed do
 			if planter.Pos and (type(planter.GrowthPercent) ~= "number" or planter.GrowthPercent < 1) then
 				const fname = FindField(planter.Pos)
 				if fname and Field.FieldNames[fname] then
+					active_farm_field = fname
 					if fname ~= State.FieldName then
 						Field.Set(fname, true, true)
 					end
@@ -713,6 +769,7 @@ Manager.Add("planters", function(_context)
 			end
 		end
 	end
+	active_farm_field = nil
 
 	return true
 end)
@@ -724,6 +781,15 @@ end
 const function GetMonthlyRewardSummary(): string
 	load_reward_timestamps()
 	const now = os.time()
+	if
+		cached_summary_str ~= nil
+		and cached_summary_ver == reward_timestamps_version
+		and now >= cached_summary_at
+		and now < cached_summary_valid_until
+	then
+		return cached_summary_str
+	end
+
 	local ready_swirled, ready_caustic = 0, 0
 	local soonest_sec: number? = nil
 	for _, spec in MONTHLY_REWARDS do
@@ -744,7 +810,18 @@ const function GetMonthlyRewardSummary(): string
 	const next_txt = if soonest_sec
 		then ` | Next cooldown: {math.floor(soonest_sec / 86400)}d {math.floor((soonest_sec % 86400) / 3600)}h`
 		else ""
-	return `Wax Ready — Swirled: {ready_swirled}/9, Caustic: {ready_caustic}/9{next_txt}`
+	const summary = `Wax Ready — Swirled: {ready_swirled}/9, Caustic: {ready_caustic}/9{next_txt}`
+
+	cached_summary_str = summary
+	cached_summary_ver = reward_timestamps_version
+	cached_summary_at = now
+	if soonest_sec then
+		const ttl = if soonest_sec < 3600 then soonest_sec else (soonest_sec % 3600) + 1
+		cached_summary_valid_until = now + math.max(1, ttl)
+	else
+		cached_summary_valid_until = math.huge
+	end
+	return summary
 end
 
 return {

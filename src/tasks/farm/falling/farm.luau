@@ -1,6 +1,8 @@
 const Types = require("@s/types")
 const State = require("@s/state")
 const RunService = require("@s/services").RunService
+const PreRender = RunService.PreRender
+const Heartbeat = RunService.Heartbeat
 const Kinematics = require("@s/movement/pathfinding/kinematics")
 
 const STUCK_WINDOW = 0.35
@@ -14,40 +16,55 @@ return function<V>(
 ): boolean
 	const root, humanoid = State.Root, State.Humanoid
 	const base_r = math.sqrt(math.max(range_sq, 1))
+	const tx, tz = target.X, target.Z
 
 	const start = os.clock()
 	local win_dt = 0
 	local win_start_dist: number? = nil
+	local last_ws = -1
+	local eff_r_sq = base_r * base_r
+	local position = root.Position
 
 	while true do
 		if context.Cancelled or context.Cancelled2 or not bucket[target] then
 			return false
 		end
 
-		const position = root.Position
-		const dx = target.X - position.X
-		const dz = target.Z - position.Z
+		const dx = tx - position.X
+		const dz = tz - position.Z
 		const distance = dx * dx + dz * dz
 		const ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
-		const eff_r = base_r + math.clamp((ws - 40) * 0.04, 0, 2)
+		if ws ~= last_ws then
+			last_ws = ws
+			const eff_r = base_r + math.clamp((ws - 40) * 0.04, 0, 2)
+			eff_r_sq = eff_r * eff_r
+		end
 
-		if distance < eff_r * eff_r then
+		if distance < eff_r_sq then
 			break
 		end
 
-		humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
-		const dt = RunService.PreRender:Wait()
+		if distance > 0 then
+			const inv = 1 / math.sqrt(distance)
+			humanoid:Move(Vector3.new(dx * inv, 0, dz * inv), false)
+		else
+			humanoid:Move(Vector3.zero, false)
+		end
+		const dt = PreRender:Wait()
 
-		const current = root.Position
-		const cur_dist = math.sqrt((target.X - current.X) ^ 2 + (target.Z - current.Z) ^ 2)
-
+		position = root.Position
 		if os.clock() - start > 0.2 then
 			if win_start_dist == nil then
-				win_start_dist = cur_dist
+				const cdx = tx - position.X
+				const cdz = tz - position.Z
+				win_start_dist = math.sqrt(cdx * cdx + cdz * cdz)
 				win_dt = 0
 			else
 				win_dt += dt
 				if win_dt >= STUCK_WINDOW then
+					const cdx = tx - position.X
+					const cdz = tz - position.Z
+					const cur_dist = math.sqrt(cdx * cdx + cdz * cdz)
 					const expected = math.max(1.5, ws * 0.12) * win_dt
 					if (win_start_dist - cur_dist) < expected then
 						return true
@@ -57,7 +74,7 @@ return function<V>(
 				end
 			end
 		else
-			win_start_dist = cur_dist
+			win_start_dist = nil
 			win_dt = 0
 		end
 	end
@@ -65,9 +82,9 @@ return function<V>(
 	while not context.Cancelled and not context.Cancelled2 and bucket[target] do
 		if disable_movement then
 			humanoid:Move(Vector3.zero, false)
-			RunService.PreRender:Wait()
+			PreRender:Wait()
 		else
-			RunService.Heartbeat:Wait()
+			Heartbeat:Wait()
 		end
 	end
 

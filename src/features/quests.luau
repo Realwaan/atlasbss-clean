@@ -43,22 +43,29 @@ const StateQuests: StateQuests = {
 	Puffshrooms = {},
 }
 
+const NPC_ENABLED_CHECKS: { [string]: () -> any } = {
+	["Mother Bear"] = function() return StateConfig.quest_motherbear end,
+	["Panda Bear"] = function() return StateConfig.quest_pandabear end,
+	["Science Bear"] = function() return StateConfig.quest_sciencebear end,
+	["Dapper Bear"] = function() return StateConfig.quest_dapperbear end,
+	["Onett"] = function() return StateConfig.quest_onett end,
+	["Spirit Bear"] = function() return StateConfig.quest_spiritbear end,
+	["Brown Bear"] = function() return StateConfig.quest_brownbear end,
+	["Bucko Bee"] = function() return StateConfig.quest_buckobee end,
+	["Riley Bee"] = function() return StateConfig.quest_rileybee end,
+	["Honey Bee"] = function() return StateConfig.quest_honeybee end,
+	["Polar Bear"] = function() return StateConfig.quest_polarbear end,
+}
+
 const function npc_enabled(npc: string, repeatable: boolean)
-	return npc == "Black Bear" and not repeatable and StateConfig.quest_blackbear
-		or npc == "Mother Bear" and StateConfig.quest_motherbear
-		or npc == "Panda Bear" and StateConfig.quest_pandabear
-		or npc == "Science Bear" and StateConfig.quest_sciencebear
-		or npc == "Dapper Bear" and StateConfig.quest_dapperbear
-		or npc == "Onett" and StateConfig.quest_onett
-		or npc == "Spirit Bear" and StateConfig.quest_spiritbear
-		or npc == "Black Bear" and repeatable and StateConfig.quest_blackbear2
-		or npc == "Brown Bear" and StateConfig.quest_brownbear
-		or npc == "Bucko Bee" and StateConfig.quest_buckobee
-		or npc == "Riley Bee" and StateConfig.quest_rileybee
-		or npc == "Honey Bee" and StateConfig.quest_honeybee
-		or npc == "Polar Bear" and StateConfig.quest_polarbear
-		--or npc == "Stick Bug" and StateConfig.quest_stickbug
-		or string.find(npc, "Gummy Bear", 1, true) and StateConfig.quest_gummybear
+	if npc == "Black Bear" then
+		return if repeatable then StateConfig.quest_blackbear2 else StateConfig.quest_blackbear
+	end
+	const check = NPC_ENABLED_CHECKS[npc]
+	if check then
+		return check()
+	end
+	return string.find(npc, "Gummy Bear", 1, true) and StateConfig.quest_gummybear
 		or string.find(npc, "Bee Bear", 1, true) and StateConfig.quest_beebear
 end
 
@@ -123,8 +130,8 @@ const function get_quest_type(task_info: Types.QuestTask): string?
 	return nil
 end
 
-const function Refresh()
-	const data = Cache()
+const function Refresh(cache: Types.ClientStatCache?, prefetched_progress: { [string]: any }?)
+	const data = cache or Cache()
 	const list, priority = StateQuests.List, StateQuests.Priority
 	const planters, puffshrooms = StateQuests.Planters, StateQuests.Puffshrooms
 
@@ -144,13 +151,21 @@ const function Refresh()
 			and npc_enabled(quest_data.NPC, quest_data.Repeatable)
 		then
 			local tasks = quest_data.Tasks
-			const progress = Remotes.QuestProgress(tasks, data, v.StartValues, quest_data.Name)
+			const cached_prog = if prefetched_progress then prefetched_progress[v.Name] else nil
+			const progress = if cached_prog ~= nil
+				then cached_prog
+				else Remotes.QuestProgress(tasks, data, v.StartValues, quest_data.Name)
 
 			if type(tasks) == "function" then
 				tasks = SecureCall(tasks, ReplicatedStorage.Quests, data)
 			end
 
 			if type(tasks) == "table" then
+				const raw_display_name = quest_data.DisplayName
+				local display_name_resolved = not raw_display_name or type(raw_display_name) == "string"
+				local resolved_display_name: string? = if type(raw_display_name) == "string" then raw_display_name else nil
+				local display_name_invalid = false
+
 				for i, task_prog in progress do
 					if task_prog[1] >= 1 then
 						continue
@@ -163,6 +178,58 @@ const function Refresh()
 						continue
 					end
 
+					-- Cheap pre-checks before expensive SecureCall(Description/DisplayName) & table allocations
+					local is_tool_task = false
+					local farm_is_zone = false
+					local farm_color: string? = nil
+					local farm_amount: number? = nil
+					local duped_field: string? = nil
+					local bloom_field: string? = nil
+					local bloom_color: string? = nil
+
+					if quest_type == "Farm" or quest_type == "Goo" then
+						if StateConfig.quest_tools and task_info.Tag then
+							const collector = Remotes.Collectors[task_info.Tag]
+							if not collector or collector.Restricted then
+								continue
+							end
+							is_tool_task = true
+						else
+							farm_is_zone = task_info.Zone ~= nil and FieldNames[task_info.Zone] ~= nil
+							farm_color = task_info.Color
+							if not farm_is_zone and not farm_color then
+								continue
+							end
+							local amount = task_info.Amount
+							if type(amount) == "function" then
+								amount = SecureCall(amount, ReplicatedStorage.Quests, data)
+							end
+							if type(amount) ~= "number" then
+								continue
+							end
+							farm_amount = amount
+						end
+					elseif quest_type == "Duped" then
+						duped_field = Items.CorruptedField
+						if not duped_field then
+							continue
+						end
+					elseif quest_type == "Blooms" then
+						const field = if (task_info.Tag[3] == "InByColor" or task_info.Tag[3] == "In")
+							then task_info.Tag[4]
+							else nil
+						const color = if field then task_info.Tag[5] else task_info.Tag[3]
+						if field and FieldNames[field] then
+							bloom_field = field
+						elseif not field and color then
+							bloom_color = color
+						else
+							continue
+						end
+					elseif quest_type == "Items" and not StateConfig.quest_feed_bees then
+						continue
+					end
+
 					local description = task_info.Description
 					if type(description) ~= "string" then
 						description = SecureCall(description, ReplicatedStorage.Gui.QuestMenu.QuestMenuData, data)
@@ -171,95 +238,69 @@ const function Refresh()
 						continue
 					end
 
-					local display_name = quest_data.DisplayName
-					if display_name then
-						if type(display_name) ~= "string" then
-							display_name = SecureCall(display_name, ReplicatedStorage.Gui.QuestMenu.QuestMenuData, data)
+					if quest_type == "Items" and not string.find(description, "Feed", 1, true) then
+						continue
+					end
+
+					if not display_name_resolved then
+						display_name_resolved = true
+						const dn = SecureCall(raw_display_name, ReplicatedStorage.Gui.QuestMenu.QuestMenuData, data)
+						if type(dn) == "string" then
+							resolved_display_name = dn
+						else
+							display_name_invalid = true
 						end
-						if type(display_name) ~= "string" then
-							continue
-						end
+					end
+					if display_name_invalid then
+						break
 					end
 
 					const quest: QuestData = {
 						Type = quest_type,
-						Title = display_name or quest_data.Name,
+						Title = resolved_display_name or quest_data.Name,
 						Description = description,
 						Theme = quest_data.Theme,
 					}
 
 					if quest_type == "Farm" or quest_type == "Goo" then
-						if StateConfig.quest_tools and task_info.Tag then
-							const collector = Remotes.Collectors[task_info.Tag]
-							if not collector or collector.Restricted then
-								continue
-							end
-
+						if is_tool_task then
 							quest.Type = "Tool"
 							quest.Tool = task_info.Tag
 							table.insert(priority, quest)
 							continue
 						end
 
-						const is_zone = task_info.Zone and FieldNames[task_info.Zone] ~= nil
-						const color = task_info.Color
-
-						if not is_zone and not color then
-							continue
-						end
-
-						local amount = task_info.Amount
-						if type(amount) == "function" then
-							amount = SecureCall(amount, ReplicatedStorage.Quests, data)
-						end
-						if type(amount) ~= "number" then
-							continue
-						end
-
-						quest.Amount = amount
+						quest.Amount = farm_amount
 						quest.NPC = quest_data.NPC
 
-						if is_zone then
+						if farm_is_zone then
 							quest.Type2 = "Field"
 							quest.Field = task_info.Zone
-						elseif color then
+						elseif farm_color then
 							quest.Type2 = "Color"
-							quest.Color = color
+							quest.Color = farm_color
 						end
 
 						table.insert(list, quest)
 					elseif quest_type == "Duped" then
-						const field = Items.CorruptedField
-						if not field then
-							continue
-						end
-
 						quest.NPC = quest_data.NPC
-						quest.Field = field
+						quest.Field = duped_field
 						table.insert(list, quest)
 					elseif quest_type == "Blooms" then
-						const field = if (task_info.Tag[3] == "InByColor" or task_info.Tag[3] == "In")
-							then task_info.Tag[4]
-							else nil
-
-						const color = if field then task_info.Tag[5] else task_info.Tag[3]
-
-						if field and FieldNames[field] then
-							quest.Field = field
+						if bloom_field then
+							quest.Field = bloom_field
 							quest.NPC = quest_data.NPC
 							table.insert(list, quest)
-						elseif not field and color then
-							quest.Color = color
+						elseif bloom_color then
+							quest.Color = bloom_color
 							quest.NPC = quest_data.NPC
 							table.insert(list, quest)
 						end
-					elseif quest_type == "Items" and string.find(quest.Description, "Feed", 1, true) then
-						if StateConfig.quest_feed_bees then
-							quest.Type = "Feed"
-							quest.Item = task_info.Item
-							quest.Progress = task_prog
-							table.insert(priority, quest)
-						end
+					elseif quest_type == "Items" then
+						quest.Type = "Feed"
+						quest.Item = task_info.Item
+						quest.Progress = task_prog
+						table.insert(priority, quest)
 					elseif
 						quest_type == "Craft"
 						or quest_type == "Share"

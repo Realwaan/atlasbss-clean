@@ -19,6 +19,10 @@ Manager.Add("avoidmobs", function(context)
 		return true
 	end
 
+	const player_pos = if State.Root then State.Root.Position else nil
+	const prx = if player_pos then player_pos.X else 0
+	const pry = if player_pos then player_pos.Y else 0
+	const prz = if player_pos then player_pos.Z else 0
 	local found = false
 	for mob in Items.Mob do
 		if not mob or not mob.Parent then
@@ -36,8 +40,13 @@ Manager.Add("avoidmobs", function(context)
 			continue
 		end
 
-		const mob_field = FindField(root.Position)
-		if mob_field == field or (State.Root and (State.Root.Position - root.Position).Magnitude < 45) then
+		const rpos = root.Position
+		local near_player = false
+		if player_pos then
+			const dx, dy, dz = prx - rpos.X, pry - rpos.Y, prz - rpos.Z
+			near_player = (dx * dx + dy * dy + dz * dz) < 2025
+		end
+		if near_player or FindField(rpos) == field then
 			const avoid = AvoidContext(context)
 			avoid[root] = MOB_AVOID_RADIUS
 			found = true

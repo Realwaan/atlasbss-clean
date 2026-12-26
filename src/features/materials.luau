@@ -51,10 +51,12 @@ const function ConfigPrefix(name: Material): string
 end
 
 const materials = {}
+const gumdrop_only = {}
+const option_materials = {}
 for i, material in List do
 	const prefix = ConfigPrefix(material.Name)
 
-	materials[i] = {
+	const entry = {
 		Name = material.Name,
 		EggType = EggType(material.Name),
 		Seconds = if material.Seconds then 1 else 60,
@@ -69,6 +71,13 @@ for i, material in List do
 		Scorch = prefix .. "_scorch",
 		Gummy = prefix .. "_gummy",
 	}
+	materials[i] = entry
+	if material.Name == "Gumdrops" then
+		table.insert(gumdrop_only, entry)
+		table.insert(option_materials, entry)
+	elseif material.Name == "Stinger" or material.Name == "Enzymes" or material.Name == "Oil" then
+		table.insert(option_materials, entry)
+	end
 end
 
 const function has_item_buff(name: Material): boolean
@@ -97,16 +106,21 @@ const function Run(
 	digital: boolean?
 ): boolean
 	const data = cache or Remotes.Cache()
+	const eggs = data.Eggs
+	if not eggs then
+		return true
+	end
 	const times = data.PlayerActiveTimes
 
 	const use_config = StateConfig.materials and not (options and options.Skip)
+	const active_list = if use_config then materials elseif options then option_materials else gumdrop_only
 	const has_star_saw = data.Abilities and data.Abilities["Star Saw"] ~= nil
 
 	const now = workspace:GetServerTimeNow()
 	local pop: boolean?, scorch: boolean?, gummy: boolean?
 
-	for _, material in materials do
-		if (data.Eggs[material.EggType] or 0) <= 0 then
+	for _, material in active_list do
+		if (eggs[material.EggType] or 0) <= 0 then
 			continue
 		end
 
@@ -133,29 +147,30 @@ const function Run(
 			const interval_seconds = interval * material.Seconds
 			use = if StateConfig[material.UseAfterInterval] then elapsed >= interval_seconds else nil
 
-			-- stylua: ignore
-			const star_saw = name == "Stinger" and has_star_saw
-				and StateConfig[material.StarSaw] == true
+			if not use then
+				-- stylua: ignore
+				const star_saw = name == "Stinger" and has_star_saw
+					and StateConfig[material.StarSaw] == true
 
-			const when_pop = StateConfig[material.Pop] == true
-			const when_scorch = StateConfig[material.Scorch] == true
-			const when_gummy = StateConfig[material.Gummy] == true
+				const when_pop = StateConfig[material.Pop] == true
+				const when_scorch = StateConfig[material.Scorch] == true
+				const when_gummy = StateConfig[material.Gummy] == true
 
-			if
-				not use
-				and elapsed >= (if star_saw then 10 else interval_seconds)
-				and (star_saw or when_pop or when_scorch or when_gummy)
-			then
-				if pop == nil then
-					pop = GetBuffInfo("Pop Star Aura") ~= nil
-					scorch = GetBuffInfo("Scorching Star Aura") ~= nil
-					gummy = GetBuffInfo("Gummy Star Aura") ~= nil
-				end
+				if
+					elapsed >= (if star_saw then 10 else interval_seconds)
+					and (star_saw or when_pop or when_scorch or when_gummy)
+				then
+					if pop == nil then
+						pop = GetBuffInfo("Pop Star Aura") ~= nil
+						scorch = GetBuffInfo("Scorching Star Aura") ~= nil
+						gummy = GetBuffInfo("Gummy Star Aura") ~= nil
+					end
 
-				if star_saw then
-					use = pop or scorch or gummy
-				elseif (when_pop and pop) or (when_scorch and scorch) or (when_gummy and gummy) then
-					use = not has_item_buff(name)
+					if star_saw then
+						use = pop or scorch or gummy
+					elseif (when_pop and pop) or (when_scorch and scorch) or (when_gummy and gummy) then
+						use = not has_item_buff(name)
+					end
 				end
 			end
 		end

@@ -24,6 +24,10 @@ const function better_route(catches: number, finish: number, other_catches: numb
 	return catches > other_catches or (catches == other_catches and finish < other_finish)
 end
 
+const function sort_by_end_time(a: Target, b: Target): boolean
+	return a.EndTime < b.EndTime
+end
+
 return function(
 	context: Types.Context,
 	bucket: { [Vector3]: Types.ShowerData? },
@@ -55,11 +59,14 @@ return function(
 			end
 		end
 
-		table.sort(targets, function(a: Target, b: Target)
-			return a.EndTime < b.EndTime
-		end)
-
 		const total = #targets
+		if total == 0 then
+			return true
+		end
+		if total > 1 then
+			table.sort(targets, sort_by_end_time)
+		end
+
 		local best_catches, best_finish, best_arrival = 0, math.huge, math.huge
 
 		const catches_from = table.create(total, 1)

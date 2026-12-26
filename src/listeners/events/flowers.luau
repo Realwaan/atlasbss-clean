@@ -9,42 +9,48 @@ const AntFire = Items.AntFire
 
 const function added(instance: Instance)
 	const name = instance.Name
-	const parent = instance.Parent
-
-	if not parent then
+	if name == "FireParticles" then
+		const parent = instance.Parent
+		if parent then
+			AntFire[parent] = true
+		end
 		return
 	end
 
-	if name == "FireParticles" then
-		AntFire[parent] = true
-	elseif StateConfig.leaves and parent:IsA("BasePart") then
-		if name == "LeafBurst" then
-			Leaves[parent] = {}
-		elseif name == "Sparkles" then
-			Sparkles[parent] = {}
-		else
-			return
-		end
-
-		Manager.EnabledTasks.leaves = true
-		Manager.CancelTask2("leaves")
+	if not StateConfig.leaves or (name ~= "LeafBurst" and name ~= "Sparkles") then
+		return
 	end
+
+	const parent = instance.Parent
+	if not parent or not parent:IsA("BasePart") then
+		return
+	end
+
+	if name == "LeafBurst" then
+		Leaves[parent] = {}
+	else
+		Sparkles[parent] = {}
+	end
+
+	Manager.EnabledTasks.leaves = true
+	Manager.CancelTask2("leaves")
 end
 
 const function removing(instance: Instance)
 	const name = instance.Name
-	const parent = instance.Parent
-
-	if not parent then
-		return
-	end
-
 	if name == "FireParticles" then
-		AntFire[parent] = nil
-	elseif parent:IsA("BasePart") then
-		if name == "LeafBurst" then
+		const parent = instance.Parent
+		if parent then
+			AntFire[parent] = nil
+		end
+	elseif name == "LeafBurst" then
+		const parent = instance.Parent
+		if parent then
 			Leaves[parent] = nil
-		elseif name == "Sparkles" then
+		end
+	elseif name == "Sparkles" then
+		const parent = instance.Parent
+		if parent then
 			Sparkles[parent] = nil
 		end
 	end

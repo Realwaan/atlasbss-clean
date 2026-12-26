@@ -1,5 +1,14 @@
 return {
 	{
+		Version = "v1.13.0 (Atlas Clean — Navmesh Packing & Runtime Hot-Path Optimization)",
+		Changes = {
+			"Packed 3,459-node navmesh waypoints & 22,153 connection edges with lossless VLQ-64 delta + symmetric/directed split encoding (scripts/pack_navmesh.py --verify): 460 KB -> 42.7 KB (-90.7%), cutting dist/script.luau by ~390 KB (-30%) and navmesh cold load by ~12.8x",
+			"Rebuilt KD-tree in movement/pathfinding/nearest.luau as a SoA leaf-bucket (LEAF_MAX=6) iterative tree with in-place 3-way nth_element and inline scalar math (~3x faster lookups, ~2x faster build) + scalarized find_nodes.luau fallback",
+			"Eliminated per-frame Vector3/.Unit allocations and redundant math.sqrt/WalkSpeed recomputations across PreRender & Heartbeat loops in walk.luau, movement/init.luau, listeners/{hooks,tokens,particles,flowers}, 1.convert.luau, 25.toys.luau, flame/token/duped farm loops, and combat tasks",
+			"Reduced background polling & GC churn across features/tasks: O(1) precomputed x/y keys in utils/hive_cells.luau (~4.8x faster hive scans), readiness-before-smoking reorder + 3s idle poll throttle in 22.planters.luau, shared lazy Cache() + idle claim/priority throttling in 20.quests.luau, and O(1) dispatch/early-exits across stickers, beequips, badges, hive, rbc, wind_shrine, materials, and webhook",
+		},
+	},
+	{
 		Version = "v1.12.1 (Atlas Clean — P0/P1 Performance & Movement Pack)",
 		Changes = {
 			"Replaced h=0 Dijkstra with admissible multi-cannon Bellman-Ford heuristic + inline scalar math in search.luau (6-10x faster routing, <1ms/route on 3,459-node map, exact optimality) + soft +4.0s penalty on infeasible mandatory jumps",

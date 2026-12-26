@@ -11,6 +11,8 @@ const WalkTo = require("@s/movement/walk").WalkTo
 const Quests = require("@s/features/quests")
 
 const ANT_ARENA_CENTER = Vector3.new(96, 33, 495)
+const ANT_X, ANT_Y, ANT_Z = ANT_ARENA_CENTER.X, ANT_ARENA_CENTER.Y, ANT_ARENA_CENTER.Z
+const UP_3 = Vector3.new(0, 3, 0)
 local last_stinger = 0
 local last_starsaw = 0
 
@@ -100,7 +102,7 @@ Manager.Add("antchallenge", function()
 	if State.Console then
 		State.Console.Status(true, "Starting Ant Challenge")
 	end
-	if not Move(platform.Position + Vector3.new(0, 3, 0), "Ant Challenge") then
+	if not Move(platform.Position + UP_3, "Ant Challenge") then
 		return false
 	end
 	if Context.Cancelled or not State.Active then
@@ -112,14 +114,19 @@ Manager.Add("antchallenge", function()
 	task.wait(1.0)
 
 	const deadline = os.clock() + 135
+	const grace_end = deadline - 125
 	local angle = 0
-	while os.clock() < deadline and State.Active and not Context.Cancelled do
-		if not Remotes.GetBuffInfo("Ant Challenge") and os.clock() > (deadline - 125) then
+	while State.Active and not Context.Cancelled do
+		const now = os.clock()
+		if now >= deadline then
+			break
+		end
+		if now > grace_end and not Remotes.GetBuffInfo("Ant Challenge") then
 			break
 		end
 		maybe_use_ant_combat_buffs()
 		angle += 0.85
-		const target = ANT_ARENA_CENTER + Vector3.new(math.cos(angle) * 26, 0, math.sin(angle) * 14)
+		const target = Vector3.new(ANT_X + math.cos(angle) * 26, ANT_Y, ANT_Z + math.sin(angle) * 14)
 		WalkTo(State.Humanoid, State.Root, target, 4)
 		task.wait(0.2)
 	end

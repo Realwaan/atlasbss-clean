@@ -29,6 +29,20 @@ const function PredictWaxSummary(waxes_used: number, max_waxes: number?): string
 	return `{remaining} left | Soft +{soft_gain} | Hard E[+{hard_exp}] | Caustic x{remaining} survive {caustic_survive}%`
 end
 
+const BEEQUIP_BUCKETS = { "Storage", "Inbox" }
+
+const function has_any_true(tbl: any): boolean
+	if type(tbl) ~= "table" then
+		return false
+	end
+	for _, v in tbl do
+		if v == true then
+			return true
+		end
+	end
+	return false
+end
+
 const function get_cycling_shop_cache(): { [string]: any }?
 	const rs = Services.ReplicatedStorage
 	const tools = if rs and type(rs.FindFirstChild) == "function" then rs:FindFirstChild("ShopTools") else nil
@@ -50,7 +64,7 @@ const function TryBuyDapperBeequips(): boolean
 		return false
 	end
 	const buy_map = StateConfig["beequips_to_buy"]
-	if type(buy_map) ~= "table" or not next(buy_map) then
+	if not has_any_true(buy_map) then
 		return false
 	end
 
@@ -100,8 +114,7 @@ const function get_beequip_types_module(): any
 	return nil
 end
 
-const function is_permanent_beequip(name: string): boolean
-	const btypes = get_beequip_types_module()
+const function is_permanent_beequip_with(btypes: any, name: string): boolean
 	if btypes and type(btypes.Get) == "function" then
 		const ok, def = pcall(btypes.Get, name)
 		if ok and type(def) == "table" and def.Permanent == true then
@@ -116,7 +129,7 @@ const function TryDeleteBeequips(cache: any): number
 		return 0
 	end
 	const del_map = StateConfig["discard_beequips"]
-	if type(del_map) ~= "table" or not next(del_map) then
+	if not has_any_true(del_map) then
 		return 0
 	end
 	const max_pot = if type(StateConfig["bq_del_max_pot"]) == "number" then StateConfig["bq_del_max_pot"] else 3
@@ -128,7 +141,9 @@ const function TryDeleteBeequips(cache: any): number
 	-- Real fields: bq.T (type), bq.Q (quality 0..1), bq.IDs (4-int tuple)
 	-- Exact remote payload: BeequipEvent("Discard", { BeequipIDs = bq.IDs })
 	local deleted = 0
-	for _, bucket_name in { "Storage", "Inbox" } do
+	local btypes_checked = false
+	local btypes: any = nil
+	for _, bucket_name in BEEQUIP_BUCKETS do
 		const list = cache.Beequips[bucket_name]
 		if type(list) ~= "table" then
 			continue
@@ -138,15 +153,24 @@ const function TryDeleteBeequips(cache: any): number
 				continue
 			end
 			const btype = if type(bq.T) == "string" then bq.T elseif type(bq.Type) == "string" then bq.Type else nil
-			const quality = if type(bq.Q) == "number" then bq.Q else bq.Quality
-			const ids = if type(bq.IDs) == "table" then bq.IDs elseif bq.ID ~= nil then { bq.ID } else nil
-			if btype and ids and del_map[btype] == true and not is_permanent_beequip(btype) then
+			if btype and del_map[btype] == true then
+				const ids = if type(bq.IDs) == "table" then bq.IDs elseif bq.ID ~= nil then { bq.ID } else nil
+				if not ids then
+					continue
+				end
+				const quality = if type(bq.Q) == "number" then bq.Q else bq.Quality
 				const pot = ComputeRealPotential(quality)
 				if pot <= max_pot then
-					const ok = pcall(Remotes.Event.BeequipEvent, "Discard", { BeequipIDs = ids })
-					if ok then
-						deleted += 1
-						task.wait(0.2)
+					if not btypes_checked then
+						btypes_checked = true
+						btypes = get_beequip_types_module()
+					end
+					if not is_permanent_beequip_with(btypes, btype) then
+						const ok = pcall(Remotes.Event.BeequipEvent, "Discard", { BeequipIDs = ids })
+						if ok then
+							deleted += 1
+							task.wait(0.2)
+						end
 					end
 				end
 			end

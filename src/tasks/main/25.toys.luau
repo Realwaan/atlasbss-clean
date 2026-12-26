@@ -28,21 +28,45 @@ const LOOT_DROP_TOYS: { [string]: boolean } = {
 	["Gingerbread House"] = true,
 }
 
+const UP_3 = Vector3.new(0, 3, 0)
+const SWEEP_RANGE_SQ = 42 * 42
+
+const EXTRA_BOOST_ITEMS = {
+	{ Name = "Loaded Dice", Key = "LoadedDice" },
+	{ Name = "Smooth Dice", Key = "SmoothDice" },
+	{ Name = "Field Dice", Key = "FieldDice" },
+	{ Name = "Glitter", Key = "Glitter" },
+}
+
+type FieldBoostKeys = {
+	read Full: string,
+	read Short: string,
+}
+
+const FIELD_BOOST_KEYS: { [string]: FieldBoostKeys } = {}
+
 const function sweep_nearby_toy_loot(origin: Vector3, duration_sec: number)
 	const collectibles = if workspace then workspace:FindFirstChild("Collectibles") else nil
 	if not collectibles then
 		return
 	end
+	const ox, oy, oz = origin.X, origin.Y, origin.Z
 	const deadline = os.clock() + duration_sec
 	while os.clock() < deadline and State.Active and not Context.Cancelled do
 		local best_pos: Vector3? = nil
-		local best_dist = 42
+		local best_dist_sq = SWEEP_RANGE_SQ
 		for _, tok in collectibles:GetChildren() do
 			if tok:IsA("BasePart") and tok.Transparency < 0.9 then
-				const d = (tok.Position - origin).Magnitude
-				if d < best_dist and math.abs(tok.Position.Y - origin.Y) <= 10 then
-					best_dist = d
-					best_pos = tok.Position
+				const pos = tok.Position
+				const dy = pos.Y - oy
+				if dy >= -10 and dy <= 10 then
+					const dx = pos.X - ox
+					const dz = pos.Z - oz
+					const d_sq = dx * dx + dy * dy + dz * dz
+					if d_sq < best_dist_sq then
+						best_dist_sq = d_sq
+						best_pos = pos
+					end
 				end
 			end
 		end
@@ -153,12 +177,21 @@ const function is_gather_interrupt_allowed(category: string): boolean
 	return wl[category] == true
 end
 
-const function get_field_boost_info(field_name: string): (number, number)
-	const now = if workspace and type(workspace.GetServerTimeNow) == "function"
-		then workspace:GetServerTimeNow()
+const function get_field_boost_info(field_name: string, now_override: number?): (number, number)
+	const now = if now_override
+		then now_override
+		elseif workspace and type(workspace.GetServerTimeNow) == "function" then workspace:GetServerTimeNow()
 		else os.time()
-	const short = field_name:gsub(" Field$", ""):gsub(" Patch$", ""):gsub(" Forest$", "")
-	const tile = Remotes.GetBuffTile(`{field_name} Boost`) or Remotes.GetBuffTile(`{short} Boost`)
+	local keys = FIELD_BOOST_KEYS[field_name]
+	if not keys then
+		const short = field_name:gsub(" Field$", ""):gsub(" Patch$", ""):gsub(" Forest$", "")
+		keys = {
+			Full = `{field_name} Boost`,
+			Short = `{short} Boost`,
+		}
+		FIELD_BOOST_KEYS[field_name] = keys
+	end
+	const tile = Remotes.GetBuffTile(keys.Full) or Remotes.GetBuffTile(keys.Short)
 	if type(tile) ~= "table" then
 		return 0, 0
 	end
@@ -182,6 +215,9 @@ const function try_field_boosters(cache: any): string?
 	const wanted_boost = if type(StateConfig["boosters_wanted"]) == "number" then StateConfig["boosters_wanted"] else 1
 	const min_dice_time = if type(StateConfig["boosters_dice_time"]) == "number" then StateConfig["boosters_dice_time"] else 90
 	const require_fb = StateConfig["boosters_required"] == true
+	const now = if workspace and type(workspace.GetServerTimeNow) == "function"
+		then workspace:GetServerTimeNow()
+		else os.time()
 
 	local best_field: string? = nil
 	local best_stack = 0
@@ -190,7 +226,7 @@ const function try_field_boosters(cache: any): string?
 		if not Field.FieldNames[fname] or (type(bl) == "table" and bl[fname] == true) then
 			continue
 		end
-		const stack, rem = get_field_boost_info(fname)
+		const stack, rem = get_field_boost_info(fname, now)
 		if stack > best_stack then
 			best_stack = stack
 			best_rem = rem
@@ -201,11 +237,10 @@ const function try_field_boosters(cache: any): string?
 	-- Use Dice / Glitter boosters when allowed and below wanted boost
 	const allowed = StateConfig["boosters_allowed"]
 	const can_use_extra = not require_fb or best_stack > 0
-	if can_use_extra and best_stack < wanted_boost and (best_stack == 0 or best_rem >= min_dice_time) and type(cache.Eggs) == "table" then
-		for _, item_name in { "Loaded Dice", "Smooth Dice", "Field Dice", "Glitter" } do
-			const egg_key = (item_name:gsub("%s", ""))
-			if type(allowed) == "table" and allowed[item_name] == true and (cache.Eggs[egg_key] or 0) > 0 then
-				pcall(Remotes.Event.PlayerActivesCommand, { Name = item_name })
+	if can_use_extra and best_stack < wanted_boost and (best_stack == 0 or best_rem >= min_dice_time) and type(cache.Eggs) == "table" and type(allowed) == "table" then
+		for _, item in EXTRA_BOOST_ITEMS do
+			if allowed[item.Name] == true and (cache.Eggs[item.Key] or 0) > 0 then
+				pcall(Remotes.Event.PlayerActivesCommand, { Name = item.Name })
 				task.wait(0.4)
 				break
 			end
@@ -229,7 +264,7 @@ const function try_gummy_beacon(): string?
 		if platform and platform:IsA("BasePart") then
 			const ok_t, text, color, disabled = pcall(Remotes.Button, "Toys", true, Player, beacon)
 			if ok_t and color ~= "Red" and disabled ~= true and (type(text) ~= "string" or not text:lower():find("cooldown", 1, true)) then
-				if Move(platform.Position + Vector3.new(0, 3, 0), "Gummy Beacon") then
+				if Move(platform.Position + UP_3, "Gummy Beacon") then
 					task.wait(0.25)
 					pcall(Remotes.Button, "Toys", false, Player, beacon)
 					task.wait(0.5)
@@ -238,18 +273,26 @@ const function try_gummy_beacon(): string?
 		end
 	end
 
+	if not Remotes.GetBuffInfo("Gummy Beacon") then
+		return nil
+	end
+
 	const bl = StateConfig["gummy_beacon_fields_bl"]
 	for _, fname in Field.AllFields do
 		if Field.FieldNames[fname] and not (type(bl) == "table" and bl[fname] == true) then
-			if Remotes.GetBuffInfo("Gummy Beacon") then
-				return fname
-			end
+			return fname
 		end
 	end
 	return nil
 end
 
-const function is_toy_ready(toy: ToyEntry, toy_times: { [string]: number }, now: number): boolean
+const function is_toy_ready(
+	toy: ToyEntry,
+	toy_times: { [string]: number },
+	now: number,
+	toys_folder_override: Instance?,
+	in_rbc_override: boolean?
+): boolean
 	if StateConfig[toy.ConfigKey] ~= true then
 		return false
 	end
@@ -258,9 +301,15 @@ const function is_toy_ready(toy: ToyEntry, toy_times: { [string]: number }, now:
 			return false
 		end
 		if StateConfig["rbc_booster_srbc"] == true then
-			const ok_c, cache = pcall(Remotes.Cache)
-			if not (ok_c and RBC.GetActiveChallenge(cache) ~= nil) then
-				return false
+			if in_rbc_override ~= nil then
+				if not in_rbc_override then
+					return false
+				end
+			else
+				const ok_c, cache = pcall(Remotes.Cache)
+				if not (ok_c and RBC.GetActiveChallenge(cache) ~= nil) then
+					return false
+				end
 			end
 		end
 	end
@@ -276,7 +325,7 @@ const function is_toy_ready(toy: ToyEntry, toy_times: { [string]: number }, now:
 		return false
 	end
 
-	const toys_folder = workspace:FindFirstChild("Toys")
+	const toys_folder = toys_folder_override or workspace:FindFirstChild("Toys")
 	const obj = if toys_folder then toys_folder:FindFirstChild(toy.ToyName) else nil
 	if not obj then
 		return false
@@ -316,13 +365,14 @@ Manager.Add("toys", function(_context)
 	if not toys_folder then
 		return true
 	end
+	const in_rbc = RBC.GetActiveChallenge(cache) ~= nil
 
 	for _, toy in TOY_LIST do
 		if Context.Cancelled or not State.Active or StateConfig["toys_enabled"] ~= true then
 			return false
 		end
 
-		if not is_toy_ready(toy, toy_times, now) then
+		if not is_toy_ready(toy, toy_times, now, toys_folder, in_rbc) then
 			continue
 		end
 
@@ -336,7 +386,7 @@ Manager.Add("toys", function(_context)
 			State.Console.Status(true, `Using toy: {toy.ToyName}`)
 		end
 
-		if not Move(platform.Position + Vector3.new(0, 3, 0), toy.ToyName) then
+		if not Move(platform.Position + UP_3, toy.ToyName) then
 			continue
 		end
 
@@ -358,7 +408,6 @@ Manager.Add("toys", function(_context)
 	end
 
 	-- Extended toy-tab automation (Wind Shrine, Stickers, Condenser, Dapper Shop / Beequips)
-	const in_rbc = RBC.GetActiveChallenge(cache) ~= nil
 	if WindShrine.TryDonate(cache) then
 		return true
 	end

@@ -19,12 +19,12 @@ const FormatTime = Format.FormatTime
 
 const session_start = os.clock()
 
-const NECTAR_NAMES = {
-	"Comforting Nectar",
-	"Motivating Nectar",
-	"Satisfying Nectar",
-	"Refreshing Nectar",
-	"Invigorating Nectar",
+const NECTAR_ENTRIES = {
+	{ Buff = "Comforting Nectar", Short = "Comforting" },
+	{ Buff = "Motivating Nectar", Short = "Motivating" },
+	{ Buff = "Satisfying Nectar", Short = "Satisfying" },
+	{ Buff = "Refreshing Nectar", Short = "Refreshing" },
+	{ Buff = "Invigorating Nectar", Short = "Invigorating" },
 }
 
 const TRACKED_ITEMS = {
@@ -78,7 +78,13 @@ const function build_status_fields(elapsed: number, gained: number): { EmbedFiel
 		table.insert(fields, { name = "Total Sprouts", value = tostring(total_sprouts), inline = true })
 	end
 
-	const cache = safe_cache()
+	const need_cache = StateConfig.webhook_balloon
+		or StateConfig.webhook_items
+		or StateConfig.webhook_drives
+		or StateConfig.webhook_stickers
+		or StateConfig.webhook_beequips
+		or StateConfig.webhook_dappershop
+	const cache = if need_cache then safe_cache() else nil
 
 	if StateConfig.webhook_balloon and cache then
 		const hb = cache.HiveBalloon
@@ -96,10 +102,9 @@ const function build_status_fields(elapsed: number, gained: number): { EmbedFiel
 			then workspace:GetServerTimeNow()
 			else os.time()
 		const NECTAR_MAX_DUR = 86400
-		for _, nectar in NECTAR_NAMES do
-			const ok, tile = pcall(Remotes.GetBuffTile, nectar)
+		for _, entry in NECTAR_ENTRIES do
+			const ok, tile = pcall(Remotes.GetBuffTile, entry.Buff)
 			if ok and type(tile) == "table" then
-				const short_name = nectar:gsub(" Nectar", "")
 				local pct = "Active"
 				if type(tile.TimerStart) == "number" and type(tile.TimerDur) == "number" and tile.TimerDur > 0 then
 					const remaining = math.clamp((tile.TimerStart + tile.TimerDur) - now, 0, NECTAR_MAX_DUR)
@@ -110,7 +115,7 @@ const function build_status_fields(elapsed: number, gained: number): { EmbedFiel
 						continue
 					end
 				end
-				table.insert(lines, `{short_name}: {pct}`)
+				table.insert(lines, `{entry.Short}: {pct}`)
 			end
 		end
 		if #lines > 0 then
@@ -265,6 +270,9 @@ const function TestGraphDestination(): (boolean, string?)
 end
 
 const function SendStatus(): (boolean, string?)
+	if not IsValidDiscordWebhook(StateConfig.webhook_url) then
+		return false, "Invalid or unset Discord webhook URL (must start with https://discord.com/api/webhooks/)"
+	end
 	const current_honey = get_honey()
 	const elapsed = math.max(os.clock() - session_start, 1)
 	const gained = current_honey - honey_start

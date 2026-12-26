@@ -23,19 +23,25 @@ for _, entry in PriorityTokenCatalog do
 	end
 end
 
-const function matches_priority(tbl: any, asset_id: number?): boolean
-	if type(tbl) ~= "table" or not asset_id then
+type IconInfo = {
+	read Id: number,
+	read Str: string,
+	read Name: string?,
+}
+
+const function matches_priority(tbl: any, info: IconInfo): boolean
+	if type(tbl) ~= "table" then
 		return false
 	end
-	if tbl[asset_id] == true or tbl[tostring(asset_id)] == true then
+	if tbl[info.Id] == true or tbl[info.Str] == true then
 		return true
 	end
-	const name = ICON_TO_TOKEN_NAME[asset_id]
+	const name = info.Name
 	return name ~= nil and tbl[name] == true
 end
 
-const icon_id_cache: {
-	[string]: number | false,
+const icon_info_cache: {
+	[string]: IconInfo | false,
 } = {}
 
 const buff_tokens: { read [string]: string? } = {
@@ -84,34 +90,52 @@ const function on_event(name: string, t: unknown): ...unknown
 					const target_bucket = field_bucket.BuffToken
 					target_bucket[id] = { Pos = pos, Name = buff_name }
 					bucket1 = target_bucket
+				elseif rainbow then
+					const prio_bucket = field_bucket.PriorityToken
+					const loot_bucket = field_bucket.PriorityTokenLoot
+					prio_bucket[id] = pos
+					loot_bucket[id] = pos
+					bucket1 = prio_bucket
+					bucket2 = loot_bucket
 				else
-					local asset_id = icon_id_cache[icon]
-					if asset_id == nil then
+					local info = icon_info_cache[icon]
+					if info == nil then
 						const match = strmatch(icon, "%d+")
-						asset_id = if match then tonumber(match) else nil
-						icon_id_cache[icon] = asset_id
+						const num = if match then tonumber(match) else nil
+						if num then
+							info = {
+								Id = num,
+								Str = tostring(num),
+								Name = ICON_TO_TOKEN_NAME[num],
+							}
+							icon_info_cache[icon] = info
+						else
+							info = false
+							icon_info_cache[icon] = false
+						end
 					end
 
-					if rainbow then
-						const prio_bucket = field_bucket.PriorityToken
-						const loot_bucket = field_bucket.PriorityTokenLoot
-						prio_bucket[id] = pos
-						loot_bucket[id] = pos
-						bucket1 = prio_bucket
-						bucket2 = loot_bucket
-					elseif matches_priority(StateConfig.priority_autofarm_tokens, asset_id) then
-						const prio_bucket = field_bucket.PriorityToken
-						prio_bucket[id] = pos
-						bucket1 = prio_bucket
-						if matches_priority(StateConfig.priority_loot_tokens, asset_id) then
+					if info then
+						const prio_autofarm = StateConfig.priority_autofarm_tokens
+						const prio_loot = StateConfig.priority_loot_tokens
+						if matches_priority(prio_autofarm, info) then
+							const prio_bucket = field_bucket.PriorityToken
+							prio_bucket[id] = pos
+							bucket1 = prio_bucket
+							if matches_priority(prio_loot, info) then
+								const loot_bucket = field_bucket.PriorityTokenLoot
+								loot_bucket[id] = pos
+								bucket2 = loot_bucket
+							end
+						elseif matches_priority(prio_loot, info) then
 							const loot_bucket = field_bucket.PriorityTokenLoot
 							loot_bucket[id] = pos
-							bucket2 = loot_bucket
+							bucket1 = loot_bucket
+						else
+							const token_bucket = field_bucket.Token
+							token_bucket[id] = pos
+							bucket1 = token_bucket
 						end
-					elseif matches_priority(StateConfig.priority_loot_tokens, asset_id) then
-						const loot_bucket = field_bucket.PriorityTokenLoot
-						loot_bucket[id] = pos
-						bucket1 = loot_bucket
 					else
 						const token_bucket = field_bucket.Token
 						token_bucket[id] = pos

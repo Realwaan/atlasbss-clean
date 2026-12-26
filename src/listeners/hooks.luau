@@ -66,6 +66,15 @@ Tasks.Add("items", function()
 	const flames = Items.Flame
 	const cog_saws = Items.CogSaw
 
+	const petal_buckets = {}
+	for _, data in fields do
+		if data then
+			petal_buckets[#petal_buckets + 1] = data.Petal
+		end
+	end
+	const expire_count = #expire_buckets
+	const petal_count = #petal_buckets
+
 	while true do
 		const now = clock()
 		local nextwake = 1
@@ -122,7 +131,8 @@ Tasks.Add("items", function()
 			end
 		end
 
-		for _, bucket in expire_buckets do
+		for i = 1, expire_count do
+			const bucket = expire_buckets[i]
 			for pos, data in bucket do
 				const remaining = data.End - now
 
@@ -144,8 +154,8 @@ Tasks.Add("items", function()
 			end
 		end
 
-		for _, data in fields do
-			const petals = data.Petal
+		for i = 1, petal_count do
+			const petals = petal_buckets[i]
 			for pos, end_time in petals do
 				const remaining = end_time - now
 

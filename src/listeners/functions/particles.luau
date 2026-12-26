@@ -38,7 +38,7 @@ const Events = require("@s/remotes").Events
 const func = getconnections(Events.LocalFX.OnClientEvent)[1].Function
 local original: (...unknown) -> ...unknown
 
-const IGNORED = {
+const FAST_IGNORED: { read [string]: boolean? } = {
 	AquaWave = true,
 	BeamShot = true,
 	BubbleBloatCollect = true,
@@ -58,15 +58,12 @@ const IGNORED = {
 	JellyBeanToss = true,
 	KickableCoconut = true,
 	KickedComboCoconut = true,
-	LocalFlames = true,
 	MechsquitoShot = true,
 	OrbExplode = true,
 	PartyPopper = true,
 	PetalShuriken = true,
-	PluckedPetal = true,
 	PopStar = true,
 	PorcelainDipperAbility = true,
-	PuffshroomSporeThrow = true,
 	RectPulse = true,
 	RingPulse = true,
 	ScorchingStar = true,
@@ -87,6 +84,10 @@ const function is_hidden(name: string): boolean
 end
 
 const function on_event(name: string, t: unknown): ...unknown
+	if FAST_IGNORED[name] then
+		return
+	end
+
 	if name == "FallingStar" or name == "BeesmasLightsFallingStar" then
 		const data = t :: Types.ShowerEventData
 
@@ -161,9 +162,10 @@ const function on_event(name: string, t: unknown): ...unknown
 
 		if data.Target == Player or data.Combo then
 			if radius == 20 then
+				const now = clock()
 				CrabCoconuts[data.Pos] = {
-					Start = clock(),
-					End = clock() + data.FallDuration,
+					Start = now,
+					End = now + data.FallDuration,
 				}
 
 				if State.Status == "farm" then
@@ -184,9 +186,10 @@ const function on_event(name: string, t: unknown): ...unknown
 						CancelTask2("combo")
 					end
 				elseif StateConfig.coconuts or StateConfig.convert_coconut_stand then
+					const now = clock()
 					Coconuts[data.Pos] = {
-						Start = clock(),
-						End = clock() + data.Dur,
+						Start = now,
+						End = now + data.Dur,
 					}
 
 					EnabledTasks.coconuts = true
@@ -285,17 +288,23 @@ const function on_event(name: string, t: unknown): ...unknown
 		if is_hidden("Flames") then
 			return
 		end
-	elseif name == "PuffshroomSporeThrow" and StateConfig.puffs_enabled then
+	elseif name == "PuffshroomSporeThrow" then
+		if not StateConfig.puffs_enabled then
+			return
+		end
 		const spore_data = t :: { Start: Vector3?, End: Vector3? }
 		if spore_data and typeof(spore_data.Start) == "Vector3" and typeof(spore_data.End) == "Vector3" then
-			const dist = (spore_data.End - spore_data.Start).Magnitude
+			const start_v = spore_data.Start
+			const end_v = spore_data.End
+			const dx, dy, dz = end_v.X - start_v.X, end_v.Y - start_v.Y, end_v.Z - start_v.Z
+			const dist = math.sqrt(dx * dx + dy * dy + dz * dz)
 			const flight_sec = math.pow(math.max(1, dist), 0.7) / 6 + 0.35
-			Items.PuffshroomSpore[spore_data.End] = {
-				End = os.clock() + flight_sec + 4,
+			Items.PuffshroomSpore[end_v] = {
+				End = clock() + flight_sec + 4,
 				Field = nil,
 			}
-			Manager.EnabledTasks.puffshrooms = true
-			Manager.CancelTask1("puffshrooms")
+			EnabledTasks.puffshrooms = true
+			CancelTask1("puffshrooms")
 		end
 	elseif name == "MythicMeteor" then
 		--todo meteors
@@ -312,8 +321,6 @@ const function on_event(name: string, t: unknown): ...unknown
 		end) ]]
 	elseif name == "Triangulate" then
 		--todo triangulate
-	elseif IGNORED[name] then
-		return
 	end
 
 	return original(name, t)

@@ -48,7 +48,23 @@ const GLOBAL_BADGES = {
 	"Hive Hub",
 }
 
+const ALL_BADGE_NAMES: { string } = {}
+for _, bname in FIELD_TO_BADGE do
+	table.insert(ALL_BADGE_NAMES, bname)
+end
+for _, bname in GLOBAL_BADGES do
+	table.insert(ALL_BADGE_NAMES, bname)
+end
+
+const EMPTY_TABLE: { [any]: any } = {}
+const BADGE_PICK_INTERVAL = 5
+
 local last_claim_check = 0
+local last_badge_pick = 0
+local last_badge_field: string? = nil
+local last_badge_prio: any = nil
+local last_badge_bl: any = nil
+local badge_pick_valid = false
 
 const function get_badges_module(): any
 	const rs = Services.ReplicatedStorage
@@ -77,16 +93,8 @@ const function claim_collectible_badges(cache: any): number
 		return 0
 	end
 
-	const all_names: { string } = {}
-	for _, bname in FIELD_TO_BADGE do
-		table.insert(all_names, bname)
-	end
-	for _, bname in GLOBAL_BADGES do
-		table.insert(all_names, bname)
-	end
-
 	local claimed = 0
-	for _, bname in all_names do
+	for _, bname in ALL_BADGE_NAMES do
 		const ok, set_data = pcall(badges_mod.GetSetData, bname, cache)
 		if ok and type(set_data) == "table" and set_data.Collectible == true then
 			const cok = pcall(Remotes.Event.BadgeEvent, "Collect", bname)
@@ -103,13 +111,14 @@ end
 
 const function pick_badge_field(cache: any): string?
 	const bl = StateConfig["badges_bl"]
+	const has_bl = type(bl) == "table"
 	const prio = if type(StateConfig["badges_prio"]) == "string"
 		then StateConfig["badges_prio"]
 		else "Lowest Pollen Needed"
 
-	const badges_tbl = if type(cache) == "table" and type(cache.Badges) == "table" then cache.Badges else {}
-	const totals = if type(cache) == "table" and type(cache.Totals) == "table" then cache.Totals else {}
-	const zone_pollen = if type(totals.ZonePollen) == "table" then totals.ZonePollen else {}
+	const badges_tbl = if type(cache) == "table" and type(cache.Badges) == "table" then cache.Badges else EMPTY_TABLE
+	const totals = if type(cache) == "table" and type(cache.Totals) == "table" then cache.Totals else EMPTY_TABLE
+	const zone_pollen = if type(totals.ZonePollen) == "table" then totals.ZonePollen else EMPTY_TABLE
 	const badges_mod = get_badges_module()
 
 	local best_field: string? = nil
@@ -122,7 +131,7 @@ const function pick_badge_field(cache: any): string?
 		if not Field.FieldNames[field_name] then
 			continue
 		end
-		if type(bl) == "table" and bl[field_name] == true then
+		if has_bl and bl[field_name] == true then
 			continue
 		end
 
@@ -174,6 +183,31 @@ Manager.Add("badges", function()
 	const claim_on = StateConfig["badges_claim"] == true
 	if not farm_on and not claim_on then
 		Manager.EnabledTasks.badges = nil
+		badge_pick_valid = false
+		last_badge_field = nil
+		return true
+	end
+
+	const now = os.clock()
+	const need_claim = claim_on and (now - last_claim_check) >= 15
+	const cur_prio = StateConfig["badges_prio"]
+	const cur_bl = StateConfig["badges_bl"]
+	const need_pick = farm_on
+		and (
+			not badge_pick_valid
+			or (now - last_badge_pick) >= BADGE_PICK_INTERVAL
+			or cur_prio ~= last_badge_prio
+			or cur_bl ~= last_badge_bl
+			or (last_badge_field ~= nil and type(cur_bl) == "table" and cur_bl[last_badge_field] == true)
+		)
+
+	if not need_claim and not need_pick then
+		if farm_on and last_badge_field then
+			if last_badge_field ~= State.FieldName then
+				Field.Set(last_badge_field, true, true)
+			end
+			return "farm"
+		end
 		return true
 	end
 
@@ -182,15 +216,24 @@ Manager.Add("badges", function()
 		return true
 	end
 
-	if claim_on then
-		claim_collectible_badges(cache)
+	local claimed = 0
+	if need_claim then
+		claimed = claim_collectible_badges(cache)
 	end
 
 	if not farm_on then
 		return true
 	end
 
-	const target_field = pick_badge_field(cache)
+	if need_pick or claimed > 0 then
+		last_badge_field = pick_badge_field(cache)
+		last_badge_pick = now
+		last_badge_prio = cur_prio
+		last_badge_bl = cur_bl
+		badge_pick_valid = true
+	end
+
+	const target_field = last_badge_field
 	if not target_field then
 		return true
 	end

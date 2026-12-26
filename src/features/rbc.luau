@@ -82,6 +82,23 @@ const COLOR_DEFAULT_FIELDS: { [string]: string } = {
 	White = "Spider Field",
 }
 
+const BEE_BONUS_SCORE: { [string]: number } = {
+	Digital = 250,
+	Precise = 60,
+	Spicy = 60,
+	Buoyant = 60,
+	Tadpole = 60,
+	Vector = 60,
+	Fuzzy = 60,
+	Music = 45,
+	Baby = 45,
+	Bear = 45,
+	Tabby = 45,
+	Vicious = 45,
+}
+
+const EMPTY_TABLE: { [any]: any } = {}
+
 local last_pass_buy = 0
 
 const function ApplyPreset(preset_name: string)
@@ -160,12 +177,9 @@ const function PickBestBeeIndex(options: { any }, rerolls_used: number, cache: a
 		if type(prio_map) == "table" and prio_map[name] == true then
 			score += 100
 		end
-		if name == "Digital" then
-			score += 250
-		elseif name == "Precise" or name == "Spicy" or name == "Buoyant" or name == "Tadpole" or name == "Vector" or name == "Fuzzy" then
-			score += 60
-		elseif name == "Music" or name == "Baby" or name == "Bear" or name == "Tabby" or name == "Vicious" then
-			score += 45
+		const bonus = BEE_BONUS_SCORE[name]
+		if bonus then
+			score += bonus
 		end
 		if score > best_score then
 			best_score = score
@@ -324,10 +338,25 @@ const function ApplyRoundEquipment(round: number, color: string?)
 end
 
 const function TryBuyDrivesAndPass(cache: any): boolean
-	const eggs = if type(cache) == "table" and type(cache.Eggs) == "table" then cache.Eggs else {}
-	const now = os.clock()
+	const want_pass = StateConfig["rbc_buy_pass"] == true
+	const buy_drives = StateConfig["rbc_buy_drives"]
+	local has_drive_cfg = false
+	if type(buy_drives) == "table" then
+		for _, enabled in buy_drives do
+			if enabled == true then
+				has_drive_cfg = true
+				break
+			end
+		end
+	end
+	if not want_pass and not has_drive_cfg then
+		return false
+	end
 
-	if StateConfig["rbc_buy_pass"] == true and (eggs.RoboPass or 0) <= 0 then
+	const eggs = if type(cache) == "table" and type(cache.Eggs) == "table" then cache.Eggs else EMPTY_TABLE
+
+	if want_pass and (eggs.RoboPass or 0) <= 0 then
+		const now = os.clock()
 		const cd_mins = if type(StateConfig["rbc_pass_cooldown"]) == "number" then StateConfig["rbc_pass_cooldown"] else 0
 		if (now - last_pass_buy) >= (cd_mins * 60) then
 			last_pass_buy = now
@@ -339,8 +368,7 @@ const function TryBuyDrivesAndPass(cache: any): boolean
 		end
 	end
 
-	const buy_drives = StateConfig["rbc_buy_drives"]
-	if type(buy_drives) == "table" and next(buy_drives) then
+	if has_drive_cfg then
 		for color_name, enabled in buy_drives do
 			if enabled == true then
 				const dkey = DRIVE_KEY_MAP[color_name]

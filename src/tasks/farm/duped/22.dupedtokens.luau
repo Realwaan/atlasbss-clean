@@ -28,6 +28,8 @@ const Hit = require("@s/utils/hit")
 
 const Services = require("@s/services")
 const RunService = Services.RunService
+const PreRender = RunService.PreRender
+const Heartbeat = RunService.Heartbeat
 
 Manager.Add("dupedtokens", function(context)
 	if not next(Bucket) then
@@ -42,6 +44,7 @@ Manager.Add("dupedtokens", function(context)
 
 	const root, humanoid = State.Root, State.Humanoid
 	const start_pos = root.Position
+	const sx, sz = start_pos.X, start_pos.Z
 
 	local id
 	local nearest, nearestd
@@ -57,8 +60,8 @@ Manager.Add("dupedtokens", function(context)
 			continue
 		end
 
-		const dx = pos.X - start_pos.X
-		const dz = pos.Z - start_pos.Z
+		const dx = pos.X - sx
+		const dz = pos.Z - sz
 		const distance = dx * dx + dz * dz
 
 		if
@@ -78,34 +81,40 @@ Manager.Add("dupedtokens", function(context)
 		return true
 	end
 
-	const start = os.clock()
-	local last = start_pos
-	local stuck = 0
+	const mdx = nearest.Position.X - sx
+	const mdz = nearest.Position.Z - sz
+	const mdist_sq = mdx * mdx + mdz * mdz
 
-	while true do
-		if context.Cancelled or context.Cancelled2 or id and not Bucket[id] then
-			return true
-		end
+	if mdist_sq >= 16 then
+		const inv = 1 / math.sqrt(mdist_sq)
+		const move_dir = Vector3.new(mdx * inv, 0, mdz * inv)
+		const start = os.clock()
+		local last = start_pos
+		local stuck = 0
 
-		const dx = nearest.Position.X - start_pos.X
-		const dz = nearest.Position.Z - start_pos.Z
-		const distance = dx * dx + dz * dz
-
-		if nearest.ChargeStart or distance < 16 then
-			break
-		end
-
-		humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
-		const dt = RunService.PreRender:Wait()
-
-		if os.clock() - start > 0.2 and (root.Position - last).Magnitude < 0.1 then
-			stuck += dt
-			if stuck > 0.1 then
+		while true do
+			if context.Cancelled or context.Cancelled2 or id and not Bucket[id] then
 				return true
 			end
-		else
-			last = root.Position
-			stuck = 0
+
+			if nearest.ChargeStart then
+				break
+			end
+
+			humanoid:Move(move_dir, false)
+			const dt = PreRender:Wait()
+
+			const cur = root.Position
+			const ldx, ldy, ldz = cur.X - last.X, cur.Y - last.Y, cur.Z - last.Z
+			if os.clock() - start > 0.2 and (ldx * ldx + ldy * ldy + ldz * ldz) < 0.01 then
+				stuck += dt
+				if stuck > 0.1 then
+					return true
+				end
+			else
+				last = cur
+				stuck = 0
+			end
 		end
 	end
 
@@ -115,7 +124,7 @@ Manager.Add("dupedtokens", function(context)
 		and nearest.ChargeStart
 		and os.clock() - nearest.ChargeStart < 1
 	do
-		RunService.Heartbeat:Wait()
+		Heartbeat:Wait()
 	end
 
 	return true

@@ -2,7 +2,6 @@ const Manager = require("@s/core/manager")
 const State = require("@s/state")
 
 const FarmParticle = require("@s/movement").FarmParticle
-const CheckRange = require("@s/tasks/farm/check_range")
 const Hit = require("@s/utils/hit")
 
 const Bucket = require("@s/listeners/state").Items.Field
@@ -18,25 +17,42 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 
 	const root = State.Root
 	const start_pos = root.Position
+	const sx, sy, sz = start_pos.X, start_pos.Y, start_pos.Z
+	const ignore_height = context.IgnoreHeight
+	const xflame = context.XFlame
+	const avoid = context.Avoid
+	const origin = context.Origin
+	const range = context.Range
+	const has_range = origin ~= nil and range ~= nil
+	const ox = if origin then origin.X else 0
+	const oz = if origin then origin.Z else 0
+	const range_sq = if range then range * range else 0
 
 	local id_bucket
 	local id, nearest, nearestd
 
 	const bucket_loot = bucket.PriorityTokenLoot
 	for i, pos in bucket_loot do
-		if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
+		if not ignore_height and math.abs(pos.Y - sy) > 6 then
 			continue
 		end
 
-		const dx = pos.X - start_pos.X
-		const dz = pos.Z - start_pos.Z
+		const px, pz = pos.X, pos.Z
+		const dx = px - sx
+		const dz = pz - sz
 		const distance = dx * dx + dz * dz
 
-		if
-			nearestd and distance >= nearestd
-			or context.XFlame and not CheckRange(pos, context.Origin, context.Range)
-			or context.Avoid and Hit(context.Avoid, start_pos, pos)
-		then
+		if nearestd and distance >= nearestd then
+			continue
+		end
+		if xflame and has_range then
+			const rx = px - ox
+			const rz = pz - oz
+			if rx * rx + rz * rz > range_sq then
+				continue
+			end
+		end
+		if avoid and Hit(avoid, start_pos, pos) then
 			continue
 		end
 
@@ -49,19 +65,26 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 	if not loot then
 		const bucket_token = bucket.PriorityToken
 		for i, pos in bucket_token do
-			if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
+			if not ignore_height and math.abs(pos.Y - sy) > 6 then
 				continue
 			end
 
-			const dx = pos.X - start_pos.X
-			const dz = pos.Z - start_pos.Z
+			const px, pz = pos.X, pos.Z
+			const dx = px - sx
+			const dz = pz - sz
 			const distance = dx * dx + dz * dz
 
-			if
-				nearestd and distance >= nearestd
-				or context.XFlame and not CheckRange(pos, context.Origin, context.Range)
-				or context.Avoid and Hit(context.Avoid, start_pos, pos)
-			then
+			if nearestd and distance >= nearestd then
+				continue
+			end
+			if xflame and has_range then
+				const rx = px - ox
+				const rz = pz - oz
+				if rx * rx + rz * rz > range_sq then
+					continue
+				end
+			end
+			if avoid and Hit(avoid, start_pos, pos) then
 				continue
 			end
 
@@ -72,40 +95,49 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 		end
 
 		const bucket_buff = bucket.BuffToken
-		local nearest_time
+		if next(bucket_buff) ~= nil then
+			const now_sec = os.time()
+			local nearest_time
 
-		for i, data in bucket_buff do
-			const pos = data.Pos
-			if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
-				continue
+			for i, data in bucket_buff do
+				const pos = data.Pos
+				if not ignore_height and math.abs(pos.Y - sy) > 6 then
+					continue
+				end
+
+				const px, pz = pos.X, pos.Z
+				const dx = px - sx
+				const dz = pz - sz
+				const distance = dx * dx + dz * dz
+
+				if nearestd and distance >= nearestd then
+					continue
+				end
+
+				const tile = GetBuffTile(data.Name)
+				local time_left = if tile then (tile.TimerDur - (now_sec - tile.TimerStart)) else 0
+				local time_left_p = if tile then (time_left / tile.TimerDur) else 0
+
+				if time_left > 4 or (nearest_time and time_left_p >= nearest_time) then
+					continue
+				end
+				if has_range then
+					const rx = px - ox
+					const rz = pz - oz
+					if rx * rx + rz * rz > range_sq then
+						continue
+					end
+				end
+				if avoid and Hit(avoid, start_pos, pos) then
+					continue
+				end
+
+				nearest_time = time_left_p
+				id_bucket = bucket_buff
+				id = i
+				nearest = pos
+				nearestd = distance
 			end
-
-			const dx = pos.X - start_pos.X
-			const dz = pos.Z - start_pos.Z
-			const distance = dx * dx + dz * dz
-
-			if nearestd and distance >= nearestd then
-				continue
-			end
-
-			const tile = GetBuffTile(data.Name)
-			local time_left = if tile then (tile.TimerDur - (os.time() - tile.TimerStart)) else 0
-			local time_left_p = if tile then (time_left / tile.TimerDur) else 0
-
-			if
-				time_left > 4
-				or nearest_time and time_left_p >= nearest_time
-				or not CheckRange(pos, context.Origin, context.Range)
-				or context.Avoid and Hit(context.Avoid, start_pos, pos)
-			then
-				continue
-			end
-
-			nearest_time = time_left_p
-			id_bucket = bucket_buff
-			id = i
-			nearest = pos
-			nearestd = distance
 		end
 	end
 

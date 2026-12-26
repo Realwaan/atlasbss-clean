@@ -15,6 +15,11 @@ const Hit = require("@s/utils/hit")
 
 const Services = require("@s/services")
 const RunService = Services.RunService
+const PreRender = RunService.PreRender
+const Heartbeat = RunService.Heartbeat
+
+const DUPED_BUCKETS = { Items.DupedBear, Items.DupedSmiley, Items.DupedTokens }
+const MARK_BUCKETS = { Items.Mark, Items.PreciseMark }
 
 const MAP = {
 	inspire = "Inspire",
@@ -67,7 +72,7 @@ Manager.Add("dupedsmiley", function(context)
 			elseif value == "duped" then
 				local count = 0
 
-				for _, bucket in { Items.DupedBear, Items.DupedSmiley, Items.DupedTokens } do
+				for _, bucket in DUPED_BUCKETS do
 					for _ in pairs(bucket) do
 						count += 1
 					end
@@ -80,7 +85,7 @@ Manager.Add("dupedsmiley", function(context)
 			elseif value == "marks" then
 				local count = 0
 
-				for _, bucket in { Items.Mark, Items.PreciseMark } do
+				for _, bucket in MARK_BUCKETS do
 					for _ in bucket do
 						count += 1
 					end
@@ -96,12 +101,14 @@ Manager.Add("dupedsmiley", function(context)
 
 	const root, humanoid = State.Root, State.Humanoid
 	const start_pos = root.Position
+	const sx, sz = start_pos.X, start_pos.Z
+	const scan_now = os.clock()
 
 	local id
 	local nearest, nearestd
 
 	for i, data in Bucket do
-		if not all_conditions_met and data.End - os.clock() > 6 then
+		if not all_conditions_met and data.End - scan_now > 6 then
 			continue
 		end
 
@@ -110,8 +117,8 @@ Manager.Add("dupedsmiley", function(context)
 			continue
 		end
 
-		const dx = pos.X - start_pos.X
-		const dz = pos.Z - start_pos.Z
+		const dx = pos.X - sx
+		const dz = pos.Z - sz
 		const distance = dx * dx + dz * dz
 
 		if
@@ -131,34 +138,40 @@ Manager.Add("dupedsmiley", function(context)
 		return true
 	end
 
-	const start = os.clock()
-	local last = root.Position
-	local stuck = 0
+	const mdx = nearest.Position.X - sx
+	const mdz = nearest.Position.Z - sz
+	const mdist_sq = mdx * mdx + mdz * mdz
 
-	while true do
-		if context.Cancelled or context.Cancelled2 or id and not Bucket[id] then
-			return true
-		end
+	if mdist_sq >= 16 then
+		const inv = 1 / math.sqrt(mdist_sq)
+		const move_dir = Vector3.new(mdx * inv, 0, mdz * inv)
+		const start = os.clock()
+		local last = root.Position
+		local stuck = 0
 
-		const dx = nearest.Position.X - start_pos.X
-		const dz = nearest.Position.Z - start_pos.Z
-		const distance = dx * dx + dz * dz
-
-		if nearest.ChargeStart or distance < 16 then
-			break
-		end
-
-		humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
-		local dt = RunService.PreRender:Wait()
-
-		if os.clock() - start > 0.2 and (root.Position - last).Magnitude < 0.1 then
-			stuck += dt
-			if stuck > 0.1 then
+		while true do
+			if context.Cancelled or context.Cancelled2 or id and not Bucket[id] then
 				return true
 			end
-		else
-			last = root.Position
-			stuck = 0
+
+			if nearest.ChargeStart then
+				break
+			end
+
+			humanoid:Move(move_dir, false)
+			const dt = PreRender:Wait()
+
+			const cur = root.Position
+			const ldx, ldy, ldz = cur.X - last.X, cur.Y - last.Y, cur.Z - last.Z
+			if os.clock() - start > 0.2 and (ldx * ldx + ldy * ldy + ldz * ldz) < 0.01 then
+				stuck += dt
+				if stuck > 0.1 then
+					return true
+				end
+			else
+				last = cur
+				stuck = 0
+			end
 		end
 	end
 
@@ -168,7 +181,7 @@ Manager.Add("dupedsmiley", function(context)
 		and nearest.ChargeStart
 		and os.clock() - nearest.ChargeStart < 1
 	do
-		RunService.Heartbeat:Wait()
+		Heartbeat:Wait()
 	end
 
 	return true

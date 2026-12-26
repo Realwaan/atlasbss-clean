@@ -6,10 +6,58 @@ const Bucket = require("@s/listeners/state").Items.Field
 const StateConfig = require("@s/core/config").State
 
 const CheckOverlap = require("@s/tasks/farm/avoid/31.overlap")
-const CheckRange = require("@s/tasks/farm/check_range")
 
 const FarmParticle = require("@s/movement").FarmParticle
 const Hit = require("@s/utils/hit")
+
+const function scan_prio_bucket(
+	bucket: { [number]: Vector3? },
+	start_pos: Vector3,
+	sx: number,
+	sy: number,
+	sz: number,
+	ignore_height: boolean?,
+	has_range: boolean,
+	ox: number,
+	oz: number,
+	range_sq: number,
+	avoid: Types.AvoidMap?,
+	id_bucket: Types.TokenBucket?,
+	id: number?,
+	nearest: Vector3?,
+	nearestd: number?
+): (Types.TokenBucket?, number?, Vector3?, number?)
+	for i, pos in bucket do
+		if not ignore_height and math.abs(pos.Y - sy) > 6 then
+			continue
+		end
+
+		const px, pz = pos.X, pos.Z
+		const dx = px - sx
+		const dz = pz - sz
+		const distance = dx * dx + dz * dz
+
+		if nearestd and distance >= nearestd then
+			continue
+		end
+		if has_range then
+			const rx = px - ox
+			const rz = pz - oz
+			if rx * rx + rz * rz > range_sq then
+				continue
+			end
+		end
+		if avoid and Hit(avoid, start_pos, pos) then
+			continue
+		end
+
+		id_bucket = bucket
+		id = i
+		nearest = pos
+		nearestd = distance
+	end
+	return id_bucket, id, nearest, nearestd
+end
 
 const function get_token(
 	context: Types.Context,
@@ -20,31 +68,44 @@ const function get_token(
 	local id_bucket: Types.TokenBucket?
 	local id, nearest
 
+	const sx, sy, sz = start_pos.X, start_pos.Y, start_pos.Z
+	const ignore_height = context.IgnoreHeight
+	const origin = context.Origin
+	const range = context.Range
+	const has_range = origin ~= nil and range ~= nil
+	const ox = if origin then origin.X else 0
+	const oz = if origin then origin.Z else 0
+	const range_sq = if range then range * range else 0
+	const avoid = context.Avoid
+	const skip_overlap = context.Loot or avoid ~= nil or (not StateConfig.balloons and not StateConfig.marks)
+
 	if context.Loot2 or not context.Loot and StateConfig.honey_tokens then
 		const bucket = field.TreatToken
 		for i, pos in bucket do
-			if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
+			if not ignore_height and math.abs(pos.Y - sy) > 6 then
 				continue
 			end
 
-			const dx = pos.X - start_pos.X
-			const dz = pos.Z - start_pos.Z
+			const px, pz = pos.X, pos.Z
+			const dx = px - sx
+			const dz = pz - sz
 			const distance = dx * dx + dz * dz
 
-			if
-				nearestd and distance >= nearestd
-				or not CheckRange(pos, context.Origin, context.Range)
-				or context.Avoid and Hit(context.Avoid, start_pos, pos)
-			then
+			if nearestd and distance >= nearestd then
+				continue
+			end
+			if has_range then
+				const rx = px - ox
+				const rz = pz - oz
+				if rx * rx + rz * rz > range_sq then
+					continue
+				end
+			end
+			if avoid and Hit(avoid, start_pos, pos) then
 				continue
 			end
 
-			if
-				context.Loot
-				or context.Avoid
-				or not StateConfig.balloons and not StateConfig.marks
-				or CheckOverlap(pos)
-			then
+			if skip_overlap or CheckOverlap(pos) then
 				id_bucket = bucket
 				id = i
 				nearest = pos
@@ -56,23 +117,30 @@ const function get_token(
 	const bucket_buff = field.BuffToken
 	for i, data in bucket_buff do
 		const pos = data.Pos
-		if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
+		if not ignore_height and math.abs(pos.Y - sy) > 6 then
 			continue
 		end
 
-		const dx = pos.X - start_pos.X
-		const dz = pos.Z - start_pos.Z
+		const px, pz = pos.X, pos.Z
+		const dx = px - sx
+		const dz = pz - sz
 		const distance = dx * dx + dz * dz
 
-		if
-			nearestd and distance >= nearestd
-			or not CheckRange(pos, context.Origin, context.Range)
-			or context.Avoid and Hit(context.Avoid, start_pos, pos)
-		then
+		if nearestd and distance >= nearestd then
+			continue
+		end
+		if has_range then
+			const rx = px - ox
+			const rz = pz - oz
+			if rx * rx + rz * rz > range_sq then
+				continue
+			end
+		end
+		if avoid and Hit(avoid, start_pos, pos) then
 			continue
 		end
 
-		if context.Loot or context.Avoid or not StateConfig.balloons and not StateConfig.marks or CheckOverlap(pos) then
+		if skip_overlap or CheckOverlap(pos) then
 			id_bucket = bucket_buff
 			id = i
 			nearest = pos
@@ -82,23 +150,30 @@ const function get_token(
 
 	const bucket_token = field.Token
 	for i, pos in bucket_token do
-		if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
+		if not ignore_height and math.abs(pos.Y - sy) > 6 then
 			continue
 		end
 
-		const dx = pos.X - start_pos.X
-		const dz = pos.Z - start_pos.Z
+		const px, pz = pos.X, pos.Z
+		const dx = px - sx
+		const dz = pz - sz
 		const distance = dx * dx + dz * dz
 
-		if
-			nearestd and distance >= nearestd
-			or not CheckRange(pos, context.Origin, context.Range)
-			or context.Avoid and Hit(context.Avoid, start_pos, pos)
-		then
+		if nearestd and distance >= nearestd then
+			continue
+		end
+		if has_range then
+			const rx = px - ox
+			const rz = pz - oz
+			if rx * rx + rz * rz > range_sq then
+				continue
+			end
+		end
+		if avoid and Hit(avoid, start_pos, pos) then
 			continue
 		end
 
-		if context.Loot or context.Avoid or not StateConfig.balloons and not StateConfig.marks or CheckOverlap(pos) then
+		if skip_overlap or CheckOverlap(pos) then
 			id_bucket = bucket_token
 			id = i
 			nearest = pos
@@ -107,30 +182,15 @@ const function get_token(
 	end
 
 	if context.IgnorePrio then
-		for _, bucket in { field.PriorityToken, field.PriorityTokenLoot, field.TokenLink } do
-			for i, pos in bucket do
-				if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
-					continue
-				end
-
-				const dx = pos.X - start_pos.X
-				const dz = pos.Z - start_pos.Z
-				const distance = dx * dx + dz * dz
-
-				if
-					nearestd and distance >= nearestd
-					or not CheckRange(pos, context.Origin, context.Range)
-					or context.Avoid and Hit(context.Avoid, start_pos, pos)
-				then
-					continue
-				end
-
-				id_bucket = bucket
-				id = i
-				nearest = pos
-				nearestd = distance
-			end
-		end
+		id_bucket, id, nearest, nearestd = scan_prio_bucket(
+			field.PriorityToken, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, nearestd
+		)
+		id_bucket, id, nearest, nearestd = scan_prio_bucket(
+			field.PriorityTokenLoot, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, nearestd
+		)
+		id_bucket, id, nearest, nearestd = scan_prio_bucket(
+			field.TokenLink, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, nearestd
+		)
 	end
 
 	return id_bucket, id, nearest, nearestd

@@ -69,18 +69,30 @@ const function MoveTowardFor(
 ): boolean
 	const x, z = target.X, target.Z
 	const base_r = radius or 4
+	local last_ws = -1
+	local eff_r_sq = base_r * base_r
 
 	while not Stopped(humanoid) do
 		const pos = root.Position
 		const dx, dz = x - pos.X, z - pos.Z
 		const ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
-		const eff_r = base_r + math.clamp((ws - 40) * 0.05, 0, 2.5)
+		if ws ~= last_ws then
+			last_ws = ws
+			const eff_r = base_r + math.clamp((ws - 40) * 0.05, 0, 2.5)
+			eff_r_sq = eff_r * eff_r
+		end
 
-		if dx * dx + dz * dz < eff_r * eff_r or duration <= 0 then
+		const dist_sq = dx * dx + dz * dz
+		if dist_sq < eff_r_sq or duration <= 0 then
 			return true
 		end
 
-		humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
+		if dist_sq > 0 then
+			const inv = 1 / math.sqrt(dist_sq)
+			humanoid:Move(Vector3.new(dx * inv, 0, dz * inv), false)
+		else
+			humanoid:Move(Vector3.zero, false)
+		end
 		duration -= PreRender:Wait()
 	end
 
@@ -105,12 +117,21 @@ const function WalkTo(
 	const init_dist = math.sqrt(init_dx * init_dx + init_dz * init_dz)
 	const turn_cos = if next_target then Kinematics.TurnCosine(start_pos, target, next_target) else nil
 	const is_precise = precision == true or next_target == nil or spatial == true
+	const check_drop = next_target ~= nil and route_start_y ~= nil
+	const next_x = if next_target then next_target.X else 0
+	const next_z = if next_target then next_target.Z else 0
+	const check_overshoot = next_target ~= nil and not is_precise and turn_cos ~= nil and turn_cos > 0.1
+	const min_edge_time = if bounded then 4.0 else 6.0
 
 	local elapsed = 0
 	local win_dt = 0
 	local win_start_dist = init_dist
 	local hopped = false
 	local min_ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
+	local last_ws = min_ws
+	local eff_r = Kinematics.ArrivalRadius(radius, min_ws, turn_cos, is_precise)
+	local eff_r_sq = eff_r * eff_r
+	local max_time = if not farm_path then Kinematics.EdgeTimeout(init_dist, min_ws, min_edge_time, 22.0) else math.huge
 	local pos = start_pos
 
 	while not Stopped(humanoid) and not (farm_path and Context.Cancelled2) do
@@ -118,41 +139,50 @@ const function WalkTo(
 		const dy = if spatial then y - pos.Y else 0
 		const horizontal = dx * dx + dz * dz
 		const ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
-		if ws < min_ws then
-			min_ws = ws
+		if ws ~= last_ws then
+			last_ws = ws
+			eff_r = Kinematics.ArrivalRadius(radius, ws, turn_cos, is_precise)
+			eff_r_sq = eff_r * eff_r
+			if ws < min_ws then
+				min_ws = ws
+				if not farm_path then
+					max_time = Kinematics.EdgeTimeout(init_dist, min_ws, min_edge_time, 22.0)
+				end
+			end
 		end
 
-		const eff_r = Kinematics.ArrivalRadius(radius, ws, turn_cos, is_precise)
-		if horizontal + dy * dy < eff_r * eff_r then
+		if horizontal + dy * dy < eff_r_sq then
 			return true
 		end
 
-		if next_target and route_start_y and route_start_y > pos.Y + 2 then
-			if horizontal > HorizontalDistanceSquared(pos, next_target) then
+		if check_drop and route_start_y and route_start_y > pos.Y + 2 then
+			const ndx, ndz = next_x - pos.X, next_z - pos.Z
+			if horizontal > ndx * ndx + ndz * ndz then
 				return true
 			end
 		end
 
-		if next_target and not is_precise and turn_cos and turn_cos > 0.1 then
+		if check_overshoot then
 			if Kinematics.HasOvershot(start_pos, target, pos, eff_r * 1.5) then
 				return true
 			end
 		end
 
-		const max_time = Kinematics.EdgeTimeout(init_dist, min_ws, if bounded then 4.0 else 6.0, 22.0)
 		if (not farm_path and elapsed >= max_time) or horizontal == 0 then
 			break
 		end
 
-		humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
+		const inv = 1 / math.sqrt(horizontal)
+		humanoid:Move(Vector3.new(dx * inv, 0, dz * inv), false)
 		const dt = PreRender:Wait()
 		elapsed += dt
 
 		pos = root.Position
 		if elapsed > 0.2 then
-			const cur_dist = math.sqrt(HorizontalDistanceSquared(pos, target))
 			win_dt += dt
 			if win_dt >= STUCK_WINDOW then
+				const cdx, cdz = x - pos.X, z - pos.Z
+				const cur_dist = math.sqrt(cdx * cdx + cdz * cdz)
 				const progress = win_start_dist - cur_dist
 				const expected = math.max(1.5, ws * 0.12) * win_dt
 				if progress < expected then
@@ -172,7 +202,8 @@ const function WalkTo(
 				end
 			end
 		else
-			win_start_dist = math.sqrt(HorizontalDistanceSquared(pos, target))
+			const cdx, cdz = x - pos.X, z - pos.Z
+			win_start_dist = math.sqrt(cdx * cdx + cdz * cdz)
 			win_dt = 0
 		end
 	end

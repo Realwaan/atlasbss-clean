@@ -27,8 +27,10 @@ const function get_matches(active_game: MemoryMatchGame): { Types.MemoryMatchSlo
 	const slots = active_game.Grid.SlotArray
 	const matched = active_game.MatchedTiles
 	const revealed = active_game.RevealedTiles
+	const slot_count = #slots
+	local config: { [any]: any }? = nil
 
-	for i, slot1 in slots do
+	for i = 1, slot_count do
 		if matched[i] then
 			continue
 		end
@@ -38,15 +40,19 @@ const function get_matches(active_game: MemoryMatchGame): { Types.MemoryMatchSlo
 			continue
 		end
 
-		const config = StateConfig[`memorymatch_bl_{active_game.GameType.Name}`]
-		assert(type(config) == "table")
+		if config == nil then
+			const raw_cfg = StateConfig[`memorymatch_bl_{active_game.GameType.Name}`]
+			assert(type(raw_cfg) == "table")
+			config = raw_cfg
+		end
 
-		if config[reward1] then
+		if (config :: any)[reward1] then
 			continue
 		end
 
-		for i2, slot2 in slots do
-			if i == i2 or matched[i2] then
+		const slot1 = slots[i]
+		for i2 = i + 1, slot_count do
+			if matched[i2] then
 				continue
 			end
 
@@ -56,6 +62,7 @@ const function get_matches(active_game: MemoryMatchGame): { Types.MemoryMatchSlo
 			end
 
 			if reward1 == reward2 then
+				const slot2 = slots[i2]
 				const matches = table.create(2) :: { Types.MemoryMatchSlot }
 
 				if slot1.Tile.Flipped then

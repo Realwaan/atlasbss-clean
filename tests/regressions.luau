@@ -757,4 +757,74 @@ check("Phase 3 (v1.11.0): Planter monthly wax summary, Total Sprouts webhook fie
 	MockState.TotalSprouts = nil
 end)
 
+check("v1.13.0: HiveCells O(1) lookup parity, Planters readiness-before-smoking skip, Quests attempted-claim retry", function()
+	-- 1. HiveCells fast x1..x10/y1..y25 lookup + out-of-range fallback + HasTrait
+	local hc_mod = MODS["@s/utils/hive_cells"]
+	local mock_hive_cache = {
+		Honeycomb = {
+			x1 = { y1 = { Type = "Basic", Lvl = 10, Traits = { "Gifted" } }, ["25"] = { Type = "Tabby", Lvl = 15, Traits = { "Radioactive", "Gifted" } } },
+			[5] = { [10] = { Type = "Buoyant", Lvl = 18, G = true } },
+			x12 = { y30 = { Type = "Digital", Lvl = 20, Rad = true } },
+		},
+	}
+	assert(hc_mod.GetCell(mock_hive_cache, 1, 1).Type == "Basic")
+	assert(hc_mod.GetCell(mock_hive_cache, 1, 25).Type == "Tabby")
+	assert(hc_mod.GetCell(mock_hive_cache, 5, 10).Type == "Buoyant")
+	assert(hc_mod.GetCell(mock_hive_cache, 12, 30).Type == "Digital")
+	assert(hc_mod.HasTrait(hc_mod.GetCell(mock_hive_cache, 1, 25), "Gifted"))
+	assert(hc_mod.HasTrait(hc_mod.GetCell(mock_hive_cache, 1, 25), "Radioactive"))
+	assert(hc_mod.HasTrait(hc_mod.GetCell(mock_hive_cache, 5, 10), "Gifted"))
+	assert(hc_mod.HasTrait(hc_mod.GetCell(mock_hive_cache, 12, 30), "Radioactive"))
+	local seen_cells = 0
+	hc_mod.ForEachCell(mock_hive_cache, function(c, r, cell)
+		seen_cells += 1
+		assert(type(c) == "number" and type(r) == "number" and type(cell.Type) == "string")
+		return false
+	end)
+	assert(seen_cells == 4, "ForEachCell expected 4 cells across fast+fallback keys, got " .. tostring(seen_cells))
+
+	-- 2. Planters ShouldHarvest checks growth/time readiness BEFORE is_smoking() PotModel:GetDescendants()
+	local planters = load_mod("tasks/main/22.planters", "@s/tasks/main/22.planters")
+	Config.Values.planters_nectar_ignore_smoking = true
+	Config.Values.planters_nectar_harvest_atpercentage = true
+	Config.Values.planters_nectar_harvest_at = 100
+	Config.Values.planters_nectar_harvest_after_time = false
+	local pot_desc_calls = 0
+	local growing_planter = {
+		ActorID = 901,
+		Type = "Plastic",
+		GrowthPercent = 0.5,
+		Pos = Vector3.new(-30, 4, 220),
+		PotModel = {
+			GetDescendants = function()
+				pot_desc_calls += 1
+				return {}
+			end,
+		},
+	}
+	assert(planters.ShouldHarvest(growing_planter, "Nectar") == false and pot_desc_calls == 0,
+		"Growing planter must skip is_smoking() PotModel:GetDescendants() when below harvest threshold")
+	growing_planter.GrowthPercent = 1.0
+	assert(planters.ShouldHarvest(growing_planter, "Nectar") == true and pot_desc_calls == 1,
+		"Ready planter must check is_smoking() once when ignore_smoking is enabled (calls=" .. tostring(pot_desc_calls) .. ")")
+
+	-- 3. Quests attempted claim retry: back-to-back DoDialog call executes after failed claim
+	load_mod("tasks/main/20.quests", "@s/tasks/main/20.quests")
+	local dialog_attempts = 0
+	local saved_do_dialog = MODS["@s/tasks/main/2.menus"].DoDialog
+	local saved_cancelled = MockState.Context.Cancelled
+	MockState.Context.Cancelled = nil
+	MODS["@s/tasks/main/2.menus"].DoDialog = function()
+		dialog_attempts += 1
+		return false
+	end
+	Config.Set("quest_enabled", true, true)
+	Config.Set("quest_claim", { ["Black Bear"] = true }, true)
+	registered_tasks.quests(MockState.Context)
+	registered_tasks.quests(MockState.Context)
+	MODS["@s/tasks/main/2.menus"].DoDialog = saved_do_dialog
+	MockState.Context.Cancelled = saved_cancelled
+	assert(dialog_attempts == 2, "Attempted NPC claim must not be throttled out on synchronous retry, got " .. tostring(dialog_attempts))
+end)
+
 print("PASS_UNITS: original suite and regression checks passed")

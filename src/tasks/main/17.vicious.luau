@@ -18,6 +18,7 @@ const VICIOUS_FIELDS = {
 	"Clover Field",
 }
 
+const UP_3 = Vector3.new(0, 3, 0)
 local last_kill_utc_day: string? = nil
 
 const function get_utc_day(): string
@@ -82,7 +83,6 @@ Manager.Add("vicious", function()
 		return true
 	end
 
-	const ok_c, cache = pcall(Remotes.Cache)
 	const info = Items.Vicious
 	if not info or not info.Instance or not info.Instance.Parent then
 		-- Check for hidden night stinger spike if daily not satisfied
@@ -91,7 +91,7 @@ Manager.Add("vicious", function()
 			if State.Console then
 				State.Console.Status(true, `Triggering Vicious Bee spike ({spike_field})`)
 			end
-			Move(spike_pos + Vector3.new(0, 3, 0), `Vicious Spike ({spike_field})`)
+			Move(spike_pos + UP_3, `Vicious Spike ({spike_field})`)
 			task.wait(0.8)
 		else
 			Manager.EnabledTasks.vicious = nil
@@ -99,6 +99,7 @@ Manager.Add("vicious", function()
 		return true
 	end
 
+	const ok_c, cache = pcall(Remotes.Cache)
 	if not should_fight_vicious(info, if ok_c then cache else nil) then
 		return true
 	end
@@ -111,7 +112,7 @@ Manager.Add("vicious", function()
 	const zones = if workspace then workspace:FindFirstChild("FlowerZones") else nil
 	const zone = if zones then zones:FindFirstChild(info.Field) else nil
 	if zone and zone:IsA("BasePart") then
-		if not Move(zone.Position + Vector3.new(0, 3, 0), info.Field) then
+		if not Move(zone.Position + UP_3, info.Field) then
 			return false
 		end
 	end
@@ -126,7 +127,7 @@ Manager.Add("vicious", function()
 		end
 		const center = if info.Root and info.Root.Parent then info.Root.Position else State.Root.Position
 		angle += 1.0
-		const target = center + Vector3.new(math.cos(angle) * 18, 0, math.sin(angle) * 18)
+		const target = Vector3.new(center.X + math.cos(angle) * 18, center.Y, center.Z + math.sin(angle) * 18)
 		WalkTo(State.Humanoid, State.Root, target, 4)
 		task.wait(0.25)
 	end
