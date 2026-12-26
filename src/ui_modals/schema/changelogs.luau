@@ -1,5 +1,13 @@
 return {
 	{
+		Version = "v1.14.2 (Atlas Clean — Fix Quest Path Loop-Back Around Field Obstacles)",
+		Changes = {
+			"Added FieldDecos, Toys, NPCs, and standalone Decorations BaseParts to LosFilter so pathfinding stops snapping across or collinear-merging straight through giant mushrooms/field obstacles (e.g. Mushroom Field -> Red Cannon -> Mountain Top Field)",
+			"Changed Pathfind retries (attempt >= 1) to walk raw unsmoothed waypoints (instead of re-entering the same merged shortcut), added an alternating perpendicular 7-stud un-wedge step when stuck near the same spot, tightened attempt-0 merge cap (26..48 studs), and added a 0.35s backoff on exhausted retries",
+			"Hardened cannon.luau (duration=0 landings such as Mountain Top Field) to wait for touchdown and verify landing within 30 studs instead of falsely reporting success",
+		},
+	},
+	{
 		Version = "v1.14.1 (Atlas Clean — High-Throughput WalkSpeed Token Collection)",
 		Changes = {
 			"Fixed over-braking & slow token expiry from v1.14.0: WalkSpeed <= 65 runs at full 100% speed; above 65 WS only trims in the final 3..6 studs with a 58 studs/s floor (instead of crawling at 20 studs/s over 14 studs)",

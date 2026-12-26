@@ -33,7 +33,7 @@ end
 _G.dev = true
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.14.1"
+return "Atlas Clean v1.14.2"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -13613,6 +13613,8 @@ local function Pathfind(waypoint, name, waypoints)
 		else nil
 
 	local max_attempts = if waypoints == nil then MAX_REPATHS else 0
+	local last_fail_pos = nil
+	local last_fail_dir = nil
 
 	for attempt = 0, max_attempts do
 		-- stylua: ignore start
@@ -13622,6 +13624,23 @@ local function Pathfind(waypoint, name, waypoints)
 
 		if attempt > 0 and DistanceSq(root.Position, waypoint) <= 25 then
 			return true
+		end
+
+		-- If stuck at nearly the same spot (e.g. wedged between Mushroom Field stems), step sideways before re-pathing
+		if attempt > 0 and last_fail_pos and DistanceSq(root.Position, last_fail_pos) <= 64 then
+			local fdir = last_fail_dir
+			local sx = if fdir then -fdir.Z else 1
+			local sz = if fdir then fdir.X else 0
+			local slen = math.sqrt(sx * sx + sz * sz)
+			if slen <= 1e-3 then
+				sx, sz, slen = 1, 0, 1
+			end
+			local side = if attempt % 2 == 1 then 1 else -1
+			local nudge = root.Position + Vector3.new((sx / slen) * side * 7, 0, (sz / slen) * side * 7)
+			Walk.MoveTowardFor(humanoid, root, nudge, 0.3, 1.5)
+			if Stopped(humanoid) then
+				return false
+			end
 		end
 
 		local raw_path = if attempt == 0 and waypoints
@@ -13651,12 +13670,14 @@ local function Pathfind(waypoint, name, waypoints)
 		end
 
 		local ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
-		local path = if waypoints == nil
-			then Kinematics.SmoothCollinear(raw_path, math.clamp(ws * 0.85, 32, 65), can_merge_los)
+		-- Only smooth on attempt 0; retries walk raw node-by-node so blocked obstacle shortcuts are never re-entered
+		local path = if waypoints == nil and attempt == 0
+			then Kinematics.SmoothCollinear(raw_path, math.clamp(ws * 0.65, 26, 48), can_merge_los)
 			else raw_path
 
 		local overlay = if draw_route then draw_route.Draw(root.Position, path) else nil
 		local success = true
+		local failed_target = nil
 
 		for i, point in path do
 			if Stopped(humanoid) then
@@ -13669,6 +13690,7 @@ local function Pathfind(waypoint, name, waypoints)
 
 			if label ~= "" and not should_jump then
 				if RunCustomPath(label, point.Position) == false then
+					failed_target = point.Position
 					success = false
 					break
 				end
@@ -13706,6 +13728,7 @@ local function Pathfind(waypoint, name, waypoints)
 				local next_point = path[i + 1]
 				local precision = next_point == nil or next_point.Label ~= "" or should_jump
 				if not WalkTo(humanoid, root, target, 4, false, next_point and next_point.Position, start_y, false, precision) then
+					failed_target = target
 					success = false
 					break
 				end
@@ -13719,7 +13742,16 @@ local function Pathfind(waypoint, name, waypoints)
 		if success then
 			return true
 		end
+		last_fail_pos = root.Position
+		if failed_target then
+			last_fail_dir = Vector3.new(failed_target.X - last_fail_pos.X, 0, failed_target.Z - last_fail_pos.Z)
+		else
+			last_fail_dir = nil
+		end
 		if Stopped(humanoid) or attempt >= max_attempts then
+			if not Stopped(humanoid) then
+				task.wait(0.35)
+			end
 			return false
 		end
 	end
@@ -14187,7 +14219,7 @@ local function GetParams()
 
 	local ok, params = pcall(function()
 		local filter = {}
-		for _, folder_name in { "Map", "Gates", "Leaderboards" } do
+		for _, folder_name in { "Map", "Gates", "Leaderboards", "FieldDecos", "Toys", "NPCs" } do
 			local found = workspace:FindFirstChild(folder_name)
 			if found then
 				table.insert(filter, found)
@@ -14197,7 +14229,7 @@ local function GetParams()
 		local decos = workspace:FindFirstChild("Decorations")
 		if decos and type(decos.GetDescendants) == "function" then
 			for _, v in decos:GetDescendants() do
-				if v:IsA("Model") then
+				if v:IsA("Model") or v:IsA("BasePart") then
 					table.insert(filter, v)
 				end
 			end
@@ -15167,6 +15199,10 @@ return function(target, delay, duration)
 			return DistanceSq(root.Position, target) > 16
 				and not Stopped(humanoid)
 		end, delay)
+		if Stopped(humanoid) or not WaitUntilLanded(character, humanoid) then
+			return false
+		end
+		return DistanceSq(root.Position, target) <= 30 * 30
 	else
 		task.wait(delay)
 
@@ -30849,6 +30885,14 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.14.2 (Atlas Clean — Fix Quest Path Loop-Back Around Field Obstacles)",
+		Changes = {
+			"Added FieldDecos, Toys, NPCs, and standalone Decorations BaseParts to LosFilter so pathfinding stops snapping across or collinear-merging straight through giant mushrooms/field obstacles (e.g. Mushroom Field -> Red Cannon -> Mountain Top Field)",
+			"Changed Pathfind retries (attempt >= 1) to walk raw unsmoothed waypoints (instead of re-entering the same merged shortcut), added an alternating perpendicular 7-stud un-wedge step when stuck near the same spot, tightened attempt-0 merge cap (26..48 studs), and added a 0.35s backoff on exhausted retries",
+			"Hardened cannon.luau (duration=0 landings such as Mountain Top Field) to wait for touchdown and verify landing within 30 studs instead of falsely reporting success",
+		},
+	},
 	{
 		Version = "v1.14.1 (Atlas Clean — High-Throughput WalkSpeed Token Collection)",
 		Changes = {

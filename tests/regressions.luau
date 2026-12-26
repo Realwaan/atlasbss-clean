@@ -2503,4 +2503,162 @@ check("v1.14.0: High WalkSpeed token collection (proportional brake, 3D sphere, 
 	MockState.Context.Cancelled2 = saved_cancel2
 end)
 
+check("v1.14.2: LosFilter includes FieldDecos/Toys/NPCs, Pathfind retry skips smoothing + sidesteps, cannon verifies landing", function()
+	local saved_ws_find = workspace.FindFirstChild
+	local saved_rp = RaycastParams
+	local saved_enum = Enum
+	local saved_svc = MODS["@s/services"]
+	local saved_walk = MODS["@s/movement/walk"]
+	local saved_root = MockState.Root
+	local saved_hum = MockState.Humanoid
+	local saved_char = MockState.Character
+	local saved_active = MockState.Active
+	local saved_cancel = MockState.Context.Cancelled
+	local saved_v3 = Vector3
+	local saved_use_toy = MODS["@s/movement/pathfinding/paths/toys"]
+	local saved_search = MODS["@s/movement/pathfinding/search"]
+	local saved_fn = MODS["@s/movement/pathfinding/find_nodes"]
+	local saved_rr = MODS["@s/movement/pathfinding/route_rules"]
+	local saved_run_custom = MODS["@s/movement/pathfinding/paths"]
+	local saved_wp = MODS["@s/movement/pathfinding/mesh_data/waypoints"]
+	local saved_conn = MODS["@s/movement/pathfinding/mesh_data/connections"]
+	local saved_er = MODS["@s/movement/pathfinding/mesh_data/edge_rules"]
+	local saved_nr = MODS["@s/movement/pathfinding/mesh_data/node_rules"]
+	local saved_cl = MODS["@s/movement/pathfinding/mesh_data/cannonlinks"]
+	local saved_jl = MODS["@s/movement/pathfinding/mesh_data/jumplinks"]
+	local saved_cc = MODS["@s/movement/pathfinding/paths/cannon_costs"]
+	local saved_lf = MODS["@s/movement/pathfinding/los_filter"]
+	local saved_kin = MODS["@s/movement/pathfinding/kinematics"]
+	local saved_tween = MODS["@s/movement/tween"]
+
+	local function v3(x, y, z)
+		return setmetatable({ X = x, Y = y, Z = z }, {
+			__add = function(a, b) return v3(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end,
+			__sub = function(a, b)
+				local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
+				return setmetatable({ X = dx, Y = dy, Z = dz, Magnitude = math.sqrt(dx * dx + dy * dy + dz * dz) }, getmetatable(a))
+			end,
+		})
+	end
+	Vector3 = { new = v3, zero = v3(0, 0, 0) }
+	Enum = { RaycastFilterType = { Include = 1 }, EasingStyle = { Linear = 1 }, EasingDirection = { Out = 1 } }
+	RaycastParams = { new = function() return {} end }
+
+	-- 1. LosFilter includes FieldDecos, Toys, NPCs, and standalone Decorations BaseParts
+	local seen_folders = {}
+	local deco_part = { Name = "MushroomStem", IsA = function(_, c) return c == "BasePart" end }
+	local deco_model = { Name = "BigTree", IsA = function(_, c) return c == "Model" end }
+	workspace.FindFirstChild = function(self, name)
+		seen_folders[name] = { Name = name, GetDescendants = function() return { deco_part, deco_model } end }
+		return seen_folders[name]
+	end
+	local lf = load_mod("movement/pathfinding/los_filter", "@s/movement/pathfinding/los_filter")
+	lf.Reset()
+	local params = lf.GetParams()
+	assert(params and params.FilterDescendantsInstances, "LosFilter.GetParams must build params")
+	local found_names = {}
+	for _, inst in ipairs(params.FilterDescendantsInstances) do
+		found_names[inst.Name] = true
+	end
+	for _, req in ipairs({ "Map", "Gates", "Leaderboards", "FieldDecos", "Toys", "NPCs", "MushroomStem", "BigTree" }) do
+		assert(found_names[req], "LosFilter missing obstacle filter entry: " .. req)
+	end
+
+	-- 2. Pathfind: smooths collinear nodes on attempt 0, walks RAW unsmoothed nodes on attempt 1+, and sidesteps when stuck
+	local walk_targets = {}
+	local nudge_calls = {}
+	local attempt_fail_done = false
+	MODS["@s/movement/pathfinding/mesh_data/waypoints"] = {}
+	MODS["@s/movement/pathfinding/mesh_data/connections"] = {}
+	MODS["@s/movement/pathfinding/mesh_data/edge_rules"] = {}
+	MODS["@s/movement/pathfinding/mesh_data/node_rules"] = {}
+	MODS["@s/movement/pathfinding/mesh_data/cannonlinks"] = {}
+	MODS["@s/movement/pathfinding/mesh_data/jumplinks"] = {}
+	MODS["@s/movement/pathfinding/paths/cannon_costs"] = { Costs = {} }
+	MODS["@s/movement/pathfinding/los_filter"] = { GetParams = function() return nil end, Reset = function() end }
+	MODS["@s/movement/pathfinding/route_rules"] = function() return nil end
+	MODS["@s/movement/pathfinding/paths"] = function() return nil end
+	MODS["@s/movement/pathfinding/find_nodes"] = function() return 1, 5 end
+	local raw_route = {
+		{ Position = v3(-92, 1, 123), Label = "" },
+		{ Position = v3(-92, 1, 136), Label = "" },
+		{ Position = v3(-92, 1, 149), Label = "" },
+		{ Position = v3(-92, 1, 162), Label = "" },
+	}
+	MODS["@s/movement/pathfinding/search"] = function() return raw_route end
+	MODS["@s/movement/pathfinding/kinematics"] = load_mod("movement/pathfinding/kinematics", "@s/movement/pathfinding/kinematics")
+	MODS["@s/movement/walk"] = {
+		HorizontalDistanceSquared = function(a, b) local dx, dz = b.X - a.X, b.Z - a.Z return dx * dx + dz * dz end,
+		Stopped = function(h) return h.Health == 0 or MockState.Context.Cancelled == true end,
+		InAir = function() return false end,
+		Jump = function() end,
+		WaitUntilLanded = function() return true end,
+		MoveTowardFor = function(_, _, goal)
+			table.insert(nudge_calls, goal)
+			return true
+		end,
+		WalkTo = function(_, _, target)
+			table.insert(walk_targets, target)
+			if not attempt_fail_done then
+				attempt_fail_done = true
+				return false -- simulate getting stuck on mushroom stem on attempt 0
+			end
+			return true
+		end,
+	}
+	local svc = {}
+	for k, val in pairs(saved_svc) do svc[k] = val end
+	svc.WaitWhile = function(cond) return not cond() end
+	MODS["@s/services"] = svc
+	MockState.Active = true
+	MockState.Context.Cancelled = nil
+	MockState.Root = make_part(v3(-92, 1, 123))
+	MockState.Humanoid = { Health = 100, WalkSpeed = 60, Move = function() end }
+	MockState.Character = {}
+	Config.Set("tween_enabled", false, true)
+
+	local pf = load_mod("movement/pathfinding/init", "@s/movement/pathfinding/init")
+	local ok = pf.Pathfind(v3(-92, 1, 162), "Mountain Top Field")
+	assert(ok == true, "Pathfind must recover cleanly on retry using raw unsmoothed nodes")
+	assert(#nudge_calls == 1 and math.abs(nudge_calls[1].X - (-92)) >= 6,
+		"Pathfind retry stuck at same position must sidestep ~7 studs perpendicular before re-pathing")
+	-- Attempt 0 merged 4 collinear nodes -> 2 targets (failed on #1); Attempt 1 walked ALL 4 raw nodes (1 + 4 = 5)
+	assert(#walk_targets == 5, "Attempt 0 must smooth (1 failed target) and Attempt 1 must walk all 4 raw nodes (got " .. tostring(#walk_targets) .. ")")
+
+	-- 3. cannon.luau (duration=0, Mountain Top Field) returns false if landing missed >30 studs
+	MODS["@s/movement/pathfinding/paths/toys"] = function() return true end
+	local cannon = load_mod("movement/pathfinding/paths/cannon", "@s/movement/pathfinding/paths/cannon")
+	MockState.Root.Position = v3(-233, 18, 349) -- failed to reach Mountain Top
+	assert(cannon(v3(72, 174, -189), 2.25, 0) == false, "duration=0 cannon shot landing >30 studs away must return false")
+	MockState.Root.Position = v3(75, 174, -185) -- landed cleanly within 30 studs
+	assert(cannon(v3(72, 174, -189), 2.25, 0) == true, "duration=0 cannon shot landing <=30 studs away must return true")
+
+	workspace.FindFirstChild = saved_ws_find
+	RaycastParams = saved_rp
+	Enum = saved_enum
+	MODS["@s/services"] = saved_svc
+	MODS["@s/movement/walk"] = saved_walk
+	MODS["@s/movement/pathfinding/paths/toys"] = saved_use_toy
+	MODS["@s/movement/pathfinding/search"] = saved_search
+	MODS["@s/movement/pathfinding/find_nodes"] = saved_fn
+	MODS["@s/movement/pathfinding/route_rules"] = saved_rr
+	MODS["@s/movement/pathfinding/paths"] = saved_run_custom
+	MODS["@s/movement/pathfinding/mesh_data/waypoints"] = saved_wp
+	MODS["@s/movement/pathfinding/mesh_data/connections"] = saved_conn
+	MODS["@s/movement/pathfinding/mesh_data/edge_rules"] = saved_er
+	MODS["@s/movement/pathfinding/mesh_data/node_rules"] = saved_nr
+	MODS["@s/movement/pathfinding/mesh_data/cannonlinks"] = saved_cl
+	MODS["@s/movement/pathfinding/mesh_data/jumplinks"] = saved_jl
+	MODS["@s/movement/pathfinding/paths/cannon_costs"] = saved_cc
+	MODS["@s/movement/pathfinding/los_filter"] = saved_lf
+	MODS["@s/movement/pathfinding/kinematics"] = saved_kin
+	MODS["@s/movement/tween"] = saved_tween
+	MockState.Root = saved_root
+	MockState.Humanoid = saved_hum
+	MockState.Character = saved_char
+	MockState.Active = saved_active
+	MockState.Context.Cancelled = saved_cancel
+	Vector3 = saved_v3
+end)
+
 print("PASS_UNITS: original suite and regression checks passed")

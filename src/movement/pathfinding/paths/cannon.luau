@@ -26,6 +26,10 @@ return function(target: Vector3, delay: number, duration: number): boolean
 			return DistanceSq(root.Position, target) > 16
 				and not Stopped(humanoid)
 		end, delay)
+		if Stopped(humanoid) or not WaitUntilLanded(character, humanoid) then
+			return false
+		end
+		return DistanceSq(root.Position, target) <= 30 * 30
 	else
 		task.wait(delay)
 

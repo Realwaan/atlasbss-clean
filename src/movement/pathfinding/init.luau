@@ -137,6 +137,8 @@ const function Pathfind(waypoint: Vector3, name: string?, waypoints: Path?): boo
 		else nil
 
 	const max_attempts = if waypoints == nil then MAX_REPATHS else 0
+	local last_fail_pos: Vector3? = nil
+	local last_fail_dir: Vector3? = nil
 
 	for attempt = 0, max_attempts do
 		-- stylua: ignore start
@@ -146,6 +148,23 @@ const function Pathfind(waypoint: Vector3, name: string?, waypoints: Path?): boo
 
 		if attempt > 0 and DistanceSq(root.Position, waypoint) <= 25 then
 			return true
+		end
+
+		-- If stuck at nearly the same spot (e.g. wedged between Mushroom Field stems), step sideways before re-pathing
+		if attempt > 0 and last_fail_pos and DistanceSq(root.Position, last_fail_pos) <= 64 then
+			const fdir = last_fail_dir
+			local sx = if fdir then -fdir.Z else 1
+			local sz = if fdir then fdir.X else 0
+			local slen = math.sqrt(sx * sx + sz * sz)
+			if slen <= 1e-3 then
+				sx, sz, slen = 1, 0, 1
+			end
+			const side = if attempt % 2 == 1 then 1 else -1
+			const nudge = root.Position + Vector3.new((sx / slen) * side * 7, 0, (sz / slen) * side * 7)
+			Walk.MoveTowardFor(humanoid, root, nudge, 0.3, 1.5)
+			if Stopped(humanoid) then
+				return false
+			end
 		end
 
 		const raw_path = if attempt == 0 and waypoints
@@ -175,12 +194,14 @@ const function Pathfind(waypoint: Vector3, name: string?, waypoints: Path?): boo
 		end
 
 		const ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
-		const path = if waypoints == nil
-			then Kinematics.SmoothCollinear(raw_path, math.clamp(ws * 0.85, 32, 65), can_merge_los)
+		-- Only smooth on attempt 0; retries walk raw node-by-node so blocked obstacle shortcuts are never re-entered
+		const path = if waypoints == nil and attempt == 0
+			then Kinematics.SmoothCollinear(raw_path, math.clamp(ws * 0.65, 26, 48), can_merge_los)
 			else raw_path
 
 		const overlay = if draw_route then draw_route.Draw(root.Position, path) else nil
 		local success = true
+		local failed_target: Vector3? = nil
 
 		for i, point in path do
 			if Stopped(humanoid) then
@@ -193,6 +214,7 @@ const function Pathfind(waypoint: Vector3, name: string?, waypoints: Path?): boo
 
 			if label ~= "" and not should_jump then
 				if RunCustomPath(label, point.Position) == false then
+					failed_target = point.Position
 					success = false
 					break
 				end
@@ -230,6 +252,7 @@ const function Pathfind(waypoint: Vector3, name: string?, waypoints: Path?): boo
 				const next_point = path[i + 1]
 				const precision = next_point == nil or next_point.Label ~= "" or should_jump
 				if not WalkTo(humanoid, root, target, 4, false, next_point and next_point.Position, start_y, false, precision) then
+					failed_target = target
 					success = false
 					break
 				end
@@ -243,7 +266,16 @@ const function Pathfind(waypoint: Vector3, name: string?, waypoints: Path?): boo
 		if success then
 			return true
 		end
+		last_fail_pos = root.Position
+		if failed_target then
+			last_fail_dir = Vector3.new(failed_target.X - last_fail_pos.X, 0, failed_target.Z - last_fail_pos.Z)
+		else
+			last_fail_dir = nil
+		end
 		if Stopped(humanoid) or attempt >= max_attempts then
+			if not Stopped(humanoid) then
+				task.wait(0.35)
+			end
 			return false
 		end
 	end

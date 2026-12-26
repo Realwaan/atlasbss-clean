@@ -10,7 +10,7 @@ const function GetParams(): RaycastParams?
 
 	const ok, params = pcall(function()
 		const filter: { Instance } = {}
-		for _, folder_name in { "Map", "Gates", "Leaderboards" } do
+		for _, folder_name in { "Map", "Gates", "Leaderboards", "FieldDecos", "Toys", "NPCs" } do
 			const found = workspace:FindFirstChild(folder_name)
 			if found then
 				table.insert(filter, found)
@@ -20,7 +20,7 @@ const function GetParams(): RaycastParams?
 		const decos = workspace:FindFirstChild("Decorations")
 		if decos and type(decos.GetDescendants) == "function" then
 			for _, v in decos:GetDescendants() do
-				if v:IsA("Model") then
+				if v:IsA("Model") or v:IsA("BasePart") then
 					table.insert(filter, v)
 				end
 			end
