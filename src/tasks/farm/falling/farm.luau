@@ -61,8 +61,15 @@ return function<V>(
 
 		if distance > 1e-4 then
 			const dist = math.sqrt(distance)
-			const brake_d = math.clamp(ws * 0.14, 3.0, 14.0)
-			const scale = if dist < brake_d then math.clamp(dist / brake_d, 0.2, 1.0) else 1.0
+			local scale = 1.0
+			if ws > 65 then
+				const brake_d = math.clamp((ws - 55) * 0.1, 3.0, 6.0)
+				if dist < brake_d then
+					const min_scale = math.clamp(58 / ws, 0.35, 1.0)
+					const t = math.clamp((dist - 2.0) / math.max(brake_d - 2.0, 1.0), 0, 1)
+					scale = min_scale + (1.0 - min_scale) * t
+				end
+			end
 			const inv = scale / dist
 			humanoid:Move(Vector3.new(dx * inv, 0, dz * inv), false)
 			last_move_scale = scale
@@ -106,8 +113,15 @@ return function<V>(
 		if hdist_sq > eff_r_sq then
 			const hdist = math.sqrt(hdist_sq)
 			const ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
-			const brake_d = math.clamp(ws * 0.14, 3.0, 14.0)
-			const scale = if hdist < brake_d then math.clamp(hdist / brake_d, 0.2, 1.0) else 1.0
+			local scale = 1.0
+			if ws > 65 then
+				const brake_d = math.clamp((ws - 55) * 0.1, 3.0, 6.0)
+				if hdist < brake_d then
+					const min_scale = math.clamp(58 / ws, 0.35, 1.0)
+					const t = math.clamp((hdist - 2.0) / math.max(brake_d - 2.0, 1.0), 0, 1)
+					scale = min_scale + (1.0 - min_scale) * t
+				end
+			end
 			const inv = scale / hdist
 			humanoid:Move(Vector3.new(hdx * inv, 0, hdz * inv), false)
 			PreRender:Wait()

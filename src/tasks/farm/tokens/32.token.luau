@@ -2,7 +2,9 @@ const Types = require("@s/types")
 const Manager = require("@s/core/manager")
 const State = require("@s/state")
 
-const Bucket = require("@s/listeners/state").Items.Field
+const Items = require("@s/listeners/state").Items
+const Bucket = Items.Field
+const TokensIdMap = Items.TokensIdMap
 const StateConfig = require("@s/core/config").State
 
 const CheckOverlap = require("@s/tasks/farm/avoid/31.overlap")
@@ -25,9 +27,18 @@ const function scan_prio_bucket(
 	id_bucket: Types.TokenBucket?,
 	id: number?,
 	nearest: Vector3?,
-	nearestd: number?
+	nearestd: number?,
+	now: number
 ): (Types.TokenBucket?, number?, Vector3?, number?)
 	for i, pos in bucket do
+		const entry = TokensIdMap and TokensIdMap[i]
+		if entry and entry.End and entry.End <= now then
+			TokensIdMap[i] = nil
+			bucket[i] = nil
+			if entry.Bucket1 then entry.Bucket1[i] = nil end
+			if entry.Bucket2 then entry.Bucket2[i] = nil end
+			continue
+		end
 		if not ignore_height and math.abs(pos.Y - sy) > 6 then
 			continue
 		end
@@ -78,10 +89,17 @@ const function get_token(
 	const range_sq = if range then range * range else 0
 	const avoid = context.Avoid
 	const skip_overlap = context.Loot or avoid ~= nil or (not StateConfig.balloons and not StateConfig.marks)
+	const now = os.clock()
 
 	if context.Loot2 or not context.Loot and StateConfig.honey_tokens then
 		const bucket = field.TreatToken
 		for i, pos in bucket do
+			const entry = TokensIdMap and TokensIdMap[i]
+			if entry and entry.End and entry.End <= now then
+				TokensIdMap[i] = nil
+				bucket[i] = nil
+				continue
+			end
 			if not ignore_height and math.abs(pos.Y - sy) > 6 then
 				continue
 			end
@@ -116,6 +134,12 @@ const function get_token(
 
 	const bucket_buff = field.BuffToken
 	for i, data in bucket_buff do
+		const entry = TokensIdMap and TokensIdMap[i]
+		if entry and entry.End and entry.End <= now then
+			TokensIdMap[i] = nil
+			bucket_buff[i] = nil
+			continue
+		end
 		const pos = data.Pos
 		if not ignore_height and math.abs(pos.Y - sy) > 6 then
 			continue
@@ -150,6 +174,12 @@ const function get_token(
 
 	const bucket_token = field.Token
 	for i, pos in bucket_token do
+		const entry = TokensIdMap and TokensIdMap[i]
+		if entry and entry.End and entry.End <= now then
+			TokensIdMap[i] = nil
+			bucket_token[i] = nil
+			continue
+		end
 		if not ignore_height and math.abs(pos.Y - sy) > 6 then
 			continue
 		end
@@ -183,13 +213,13 @@ const function get_token(
 
 	if context.IgnorePrio then
 		id_bucket, id, nearest, nearestd = scan_prio_bucket(
-			field.PriorityToken, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, nearestd
+			field.PriorityToken, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, nearestd, now
 		)
 		id_bucket, id, nearest, nearestd = scan_prio_bucket(
-			field.PriorityTokenLoot, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, nearestd
+			field.PriorityTokenLoot, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, nearestd, now
 		)
 		id_bucket, id, nearest, nearestd = scan_prio_bucket(
-			field.TokenLink, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, nearestd
+			field.TokenLink, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, nearestd, now
 		)
 	end
 

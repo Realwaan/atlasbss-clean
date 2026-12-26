@@ -2379,23 +2379,24 @@ check("v1.14.0: High WalkSpeed token collection (proportional brake, 3D sphere, 
 	local items = MODS["@s/listeners/state"].Items
 	items.TokensIdMap = items.TokensIdMap or {}
 
-	-- 1. Tracked token at (10, 7, 0): at 3.5 studs must NOT delete token prematurely; brakes proportionally;
-	--    on arrival (<=2.5 XZ, <4.2 3D) holds with Move(0,0,0), recenters if drifted >1.25, exits on Collect, returns false
+	-- 1. Tracked token at (10, 7, 0): at 4.0 studs w/ WS=100 (brake_d=4.5, floor=0.58) trims lightly without crawling;
+	--    on arrival (<=3.5 XZ, <4.6 3D) holds briefly (<=0.08s), recenters only if drifted >3.5 XZ, exits on Collect, returns false;
+	--    expired ghost tokens (End <= os.clock()) are purged immediately with zero Move calls.
 	local tok_bucket = { [404] = v3(10, 7, 0) }
 	items.TokensIdMap[404] = { End = os.clock() + 10, Bucket1 = tok_bucket }
-	root.Position = v3(6.5, 7, 0) -- 3.5 studs away (old code deleted token here!)
+	root.Position = v3(6.0, 7, 0) -- 4.0 studs away (inside brake_d=4.5, outside 3.5 arrive gate)
 	move_calls = {}
 	local tick = 0
 	step_hook = function()
 		tick += 1
 		if tick == 1 then
-			-- Simulate braking approach moving into (8.5, 7, 0) -> 1.5 studs from token
+			-- Arrive at (8.5, 7, 0) -> 1.5 studs from token
 			root.Position = v3(8.5, 7, 0)
 		elseif tick == 2 then
-			-- Momentum overshoot to (12.0, 7, 0) -> 2.0 studs past token (> 1.25 recenter threshold!)
-			root.Position = v3(12.0, 7, 0)
+			-- Momentum overshoot to (14.5, 7, 0) -> 4.5 studs past token (> 3.5 recenter threshold!)
+			root.Position = v3(14.5, 7, 0)
 		elseif tick == 3 then
-			-- Pull back to center and server fires CollectibleEvent("Collect")
+			-- Pull back and server fires CollectibleEvent("Collect")
 			root.Position = v3(10.0, 7, 0)
 			tok_bucket[404] = nil
 			items.TokensIdMap[404] = nil
@@ -2406,12 +2407,20 @@ check("v1.14.0: High WalkSpeed token collection (proportional brake, 3D sphere, 
 	assert(fp_res == false, "WalkSpeed tracked token must return false so run_fallback() chains to next token")
 	assert(#move_calls >= 3, "Expected approach + hold + recenter Move calls, got " .. tostring(#move_calls))
 	local c1 = move_calls[1]
-	assert(c1.X > 0 and c1.X < 0.5, "At 3.5 studs w/ WS=100 (brake_d=14), Move X must brake smoothly (got " .. tostring(c1.X) .. ")")
+	assert(c1.X >= 0.58 and c1.X < 1.0, "At 4.0 studs w/ WS=100 (brake_d=4.5), Move X must keep >=58 studs/s floor (got " .. tostring(c1.X) .. ")")
 	local saw_recenter_west = false
 	for _, mc in ipairs(move_calls) do
 		if mc.X < 0 then saw_recenter_west = true end
 	end
-	assert(saw_recenter_west, "Hold loop must steer back (-X) when high-WS momentum overshoots past 1.25 studs")
+	assert(saw_recenter_west, "Hold loop must steer back (-X) when high-WS momentum overshoots past 3.5 studs")
+
+	-- 1b. Expired ghost token purged immediately without walking or waiting
+	tok_bucket[405] = v3(30, 7, 0)
+	items.TokensIdMap[405] = { End = os.clock() - 1, Bucket1 = tok_bucket }
+	move_calls = {}
+	assert(mov.FarmParticle(v3(30, 7, 0), 4, tok_bucket, 405, true) == false)
+	assert(tok_bucket[405] == nil and items.TokensIdMap[405] == nil and #move_calls == 0,
+		"Expired token must be purged immediately without any Move call")
 
 	-- 2. Duped token walk (22.dupedtokens): live re-steer when player drifts perpendicular + stop inside 2.0 studs
 	items.DupedTokens = items.DupedTokens or {}
@@ -2469,8 +2478,8 @@ check("v1.14.0: High WalkSpeed token collection (proportional brake, 3D sphere, 
 	local ff_ok = falling_farm(MockState.Context, fall_bucket, fall_tgt, 25, false)
 	step_hook = nil
 	assert(ff_ok == true)
-	assert(move_calls[1] and move_calls[1].X > 0 and move_calls[1].X < 0.6,
-		"falling/farm must keep moving at 5.8 studs (no radius inflation past 5.0) and brake smoothly")
+	assert(move_calls[1] and move_calls[1].X >= 0.48 and move_calls[1].X < 1.0,
+		"falling/farm must keep moving at 5.8 studs (no radius inflation past 5.0) and trim gently (got " .. tostring(move_calls[1] and move_calls[1].X) .. ")")
 	local saw_hold_back = false
 	for _, mc in ipairs(move_calls) do
 		if mc.X < -0.1 then saw_hold_back = true end

@@ -4,7 +4,9 @@ const State = require("@s/state")
 const FarmParticle = require("@s/movement").FarmParticle
 const Hit = require("@s/utils/hit")
 
-const Bucket = require("@s/listeners/state").Items.Field
+const Items = require("@s/listeners/state").Items
+const Bucket = Items.Field
+const TokensIdMap = Items.TokensIdMap
 const GetBuffTile = require("@s/remotes").GetBuffTile
 
 Manager.Add("prioritytoken", function(context, loot: boolean?)
@@ -30,9 +32,18 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 
 	local id_bucket
 	local id, nearest, nearestd
+	const now = os.clock()
 
 	const bucket_loot = bucket.PriorityTokenLoot
 	for i, pos in bucket_loot do
+		const entry = TokensIdMap and TokensIdMap[i]
+		if entry and entry.End and entry.End <= now then
+			TokensIdMap[i] = nil
+			bucket_loot[i] = nil
+			if entry.Bucket1 then entry.Bucket1[i] = nil end
+			if entry.Bucket2 then entry.Bucket2[i] = nil end
+			continue
+		end
 		if not ignore_height and math.abs(pos.Y - sy) > 6 then
 			continue
 		end
@@ -65,6 +76,14 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 	if not loot then
 		const bucket_token = bucket.PriorityToken
 		for i, pos in bucket_token do
+			const entry = TokensIdMap and TokensIdMap[i]
+			if entry and entry.End and entry.End <= now then
+				TokensIdMap[i] = nil
+				bucket_token[i] = nil
+				if entry.Bucket1 then entry.Bucket1[i] = nil end
+				if entry.Bucket2 then entry.Bucket2[i] = nil end
+				continue
+			end
 			if not ignore_height and math.abs(pos.Y - sy) > 6 then
 				continue
 			end
@@ -100,6 +119,12 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 			local nearest_time
 
 			for i, data in bucket_buff do
+				const entry = TokensIdMap and TokensIdMap[i]
+				if entry and entry.End and entry.End <= now then
+					TokensIdMap[i] = nil
+					bucket_buff[i] = nil
+					continue
+				end
 				const pos = data.Pos
 				if not ignore_height and math.abs(pos.Y - sy) > 6 then
 					continue

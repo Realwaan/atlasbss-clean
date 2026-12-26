@@ -33,7 +33,7 @@ end
 if _G.dev == nil then _G.dev = false end
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.14.0"
+return "Atlas Clean v1.14.1"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -12929,12 +12929,12 @@ local CLOUD_BOOSTS = {
 	"Cloud Boost+",
 }
 local TOKEN_CONFIRM_TIMEOUT = 0.18
-local WALK_TOKEN_CONFIRM_TIMEOUT = 0.25
+local WALK_TOKEN_CONFIRM_TIMEOUT = 0.08
 local TWEEN_TOKEN_ARRIVE_XZ_SQ = 4.0 -- 2.0 studs XZ
 local TWEEN_TOKEN_ARRIVE_3D_SQ = 16.0 -- < 4.0 studs 3D (strictly inside BSS < 5.0 stud sphere)
-local WALK_TOKEN_ARRIVE_XZ_SQ = 6.25 -- 2.5 studs XZ
-local WALK_TOKEN_ARRIVE_3D_SQ = 17.64 -- 4.2 studs 3D (strictly inside BSS < 5.0 stud sphere)
-local WALK_HOLD_RECENTER_XZ_SQ = 1.5625 -- 1.25 studs XZ
+local WALK_TOKEN_ARRIVE_XZ_SQ = 12.25 -- 3.5 studs XZ (inside BSS < 5.0 stud sphere for normal |dy|)
+local WALK_TOKEN_ARRIVE_3D_SQ = 21.16 -- 4.6 studs 3D (strictly inside BSS < 5.0 stud sphere)
+local WALK_HOLD_RECENTER_XZ_SQ = 12.25 -- only steer back if momentum exited 3.5-stud pickup zone
 
 local function walk_move_scaled(humanoid, dx, dz, dist_sq, ws)
 	if dist_sq <= 1e-4 then
@@ -12942,8 +12942,17 @@ local function walk_move_scaled(humanoid, dx, dz, dist_sq, ws)
 		return 0
 	end
 	local dist = math.sqrt(dist_sq)
-	local brake_d = math.clamp(ws * 0.14, 3.0, 14.0)
-	local scale = if dist < brake_d then math.clamp(dist / brake_d, 0.2, 1.0) else 1.0
+	-- Only trim speed above 65 WS in the final 3..6 studs (floor 58 studs/s) so tokens stay >=100ms
+	-- inside BSS's 5-stud sphere without crawling at 20 studs/s and letting other tokens expire
+	local scale = 1.0
+	if ws > 65 then
+		local brake_d = math.clamp((ws - 55) * 0.1, 3.0, 6.0)
+		if dist < brake_d then
+			local min_scale = math.clamp(58 / ws, 0.35, 1.0)
+			local t = math.clamp((dist - 2.0) / math.max(brake_d - 2.0, 1.0), 0, 1)
+			scale = min_scale + (1.0 - min_scale) * t
+		end
+	end
 	local inv = scale / dist
 	humanoid:Move(Vector3.new(dx * inv, 0, dz * inv), false)
 	return scale
@@ -12996,6 +13005,18 @@ local function FarmParticle(
 	while true do
 		if Context.Cancelled or Context.Cancelled2 or bucket and id and not bucket[id] then
 			return false
+		end
+		if bucket and id and tokens_id_map then
+			local entry = (tokens_id_map)[id]
+			if entry and entry.End and entry.End <= os.clock() then
+				(tokens_id_map)[id] = nil
+				local b_any = bucket
+				b_any[id] = nil
+				if entry.Bucket2 then
+					entry.Bucket2[id] = nil
+				end
+				return false
+			end
 		end
 
 		local tx, ty, tz
@@ -13081,9 +13102,6 @@ local function FarmParticle(
 					PreRender:Wait()
 					cur_p = root.Position
 				end
-				pcall(function()
-					humanoid:Move(Vector3.zero, false)
-				end)
 				local b_any = bucket
 				if b_any[id] ~= nil then
 					b_any[id] = nil
@@ -19398,11 +19416,11 @@ Manager.Add("dupedsmiley", function(context)
 			local cur = root.Position
 			local cdx, cdz = tx - cur.X, tz - cur.Z
 			local cd_sq = cdx * cdx + cdz * cdz
-			if cd_sq <= 4.0 then
+			if cd_sq <= 9.0 then
 				humanoid:Move(Vector3.zero, false)
 				if not arrived_at then
 					arrived_at = os.clock()
-				elseif (os.clock() - arrived_at) >= 0.25 then
+				elseif (os.clock() - arrived_at) >= 0.10 then
 					break
 				end
 				PreRender:Wait()
@@ -19412,8 +19430,15 @@ Manager.Add("dupedsmiley", function(context)
 			arrived_at = nil
 			local dist = math.sqrt(cd_sq)
 			local ws = math.clamp(humanoid.WalkSpeed, 16, 200)
-			local brake_d = math.clamp(ws * 0.14, 3.0, 14.0)
-			local scale = if dist < brake_d then math.clamp(dist / brake_d, 0.2, 1.0) else 1.0
+			local scale = 1.0
+			if ws > 65 then
+				local brake_d = math.clamp((ws - 55) * 0.1, 3.0, 6.0)
+				if dist < brake_d then
+					local min_scale = math.clamp(58 / ws, 0.35, 1.0)
+					local t = math.clamp((dist - 2.0) / math.max(brake_d - 2.0, 1.0), 0, 1)
+					scale = min_scale + (1.0 - min_scale) * t
+				end
+			end
 			local inv = scale / dist
 			humanoid:Move(Vector3.new(cdx * inv, 0, cdz * inv), false)
 			local dt = PreRender:Wait()
@@ -19560,11 +19585,11 @@ Manager.Add("dupedbear", function(context)
 			local cur = root.Position
 			local cdx, cdz = tx - cur.X, tz - cur.Z
 			local cd_sq = cdx * cdx + cdz * cdz
-			if cd_sq <= 4.0 then
+			if cd_sq <= 9.0 then
 				humanoid:Move(Vector3.zero, false)
 				if not arrived_at then
 					arrived_at = os.clock()
-				elseif (os.clock() - arrived_at) >= 0.25 then
+				elseif (os.clock() - arrived_at) >= 0.10 then
 					break
 				end
 				PreRender:Wait()
@@ -19574,8 +19599,15 @@ Manager.Add("dupedbear", function(context)
 			arrived_at = nil
 			local dist = math.sqrt(cd_sq)
 			local ws = math.clamp(humanoid.WalkSpeed, 16, 200)
-			local brake_d = math.clamp(ws * 0.14, 3.0, 14.0)
-			local scale = if dist < brake_d then math.clamp(dist / brake_d, 0.2, 1.0) else 1.0
+			local scale = 1.0
+			if ws > 65 then
+				local brake_d = math.clamp((ws - 55) * 0.1, 3.0, 6.0)
+				if dist < brake_d then
+					local min_scale = math.clamp(58 / ws, 0.35, 1.0)
+					local t = math.clamp((dist - 2.0) / math.max(brake_d - 2.0, 1.0), 0, 1)
+					scale = min_scale + (1.0 - min_scale) * t
+				end
+			end
 			local inv = scale / dist
 			humanoid:Move(Vector3.new(cdx * inv, 0, cdz * inv), false)
 			local dt = PreRender:Wait()
@@ -19735,11 +19767,11 @@ Manager.Add("dupedtokens", function(context)
 			local cur = root.Position
 			local cdx, cdz = tx - cur.X, tz - cur.Z
 			local cd_sq = cdx * cdx + cdz * cdz
-			if cd_sq <= 4.0 then
+			if cd_sq <= 9.0 then
 				humanoid:Move(Vector3.zero, false)
 				if not arrived_at then
 					arrived_at = os.clock()
-				elseif (os.clock() - arrived_at) >= 0.25 then
+				elseif (os.clock() - arrived_at) >= 0.10 then
 					break
 				end
 				PreRender:Wait()
@@ -19749,8 +19781,15 @@ Manager.Add("dupedtokens", function(context)
 			arrived_at = nil
 			local dist = math.sqrt(cd_sq)
 			local ws = math.clamp(humanoid.WalkSpeed, 16, 200)
-			local brake_d = math.clamp(ws * 0.14, 3.0, 14.0)
-			local scale = if dist < brake_d then math.clamp(dist / brake_d, 0.2, 1.0) else 1.0
+			local scale = 1.0
+			if ws > 65 then
+				local brake_d = math.clamp((ws - 55) * 0.1, 3.0, 6.0)
+				if dist < brake_d then
+					local min_scale = math.clamp(58 / ws, 0.35, 1.0)
+					local t = math.clamp((dist - 2.0) / math.max(brake_d - 2.0, 1.0), 0, 1)
+					scale = min_scale + (1.0 - min_scale) * t
+				end
+			end
 			local inv = scale / dist
 			humanoid:Move(Vector3.new(cdx * inv, 0, cdz * inv), false)
 			local dt = PreRender:Wait()
@@ -19992,8 +20031,15 @@ return function(
 
 		if distance > 1e-4 then
 			local dist = math.sqrt(distance)
-			local brake_d = math.clamp(ws * 0.14, 3.0, 14.0)
-			local scale = if dist < brake_d then math.clamp(dist / brake_d, 0.2, 1.0) else 1.0
+			local scale = 1.0
+			if ws > 65 then
+				local brake_d = math.clamp((ws - 55) * 0.1, 3.0, 6.0)
+				if dist < brake_d then
+					local min_scale = math.clamp(58 / ws, 0.35, 1.0)
+					local t = math.clamp((dist - 2.0) / math.max(brake_d - 2.0, 1.0), 0, 1)
+					scale = min_scale + (1.0 - min_scale) * t
+				end
+			end
 			local inv = scale / dist
 			humanoid:Move(Vector3.new(dx * inv, 0, dz * inv), false)
 			last_move_scale = scale
@@ -20037,8 +20083,15 @@ return function(
 		if hdist_sq > eff_r_sq then
 			local hdist = math.sqrt(hdist_sq)
 			local ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
-			local brake_d = math.clamp(ws * 0.14, 3.0, 14.0)
-			local scale = if hdist < brake_d then math.clamp(hdist / brake_d, 0.2, 1.0) else 1.0
+			local scale = 1.0
+			if ws > 65 then
+				local brake_d = math.clamp((ws - 55) * 0.1, 3.0, 6.0)
+				if hdist < brake_d then
+					local min_scale = math.clamp(58 / ws, 0.35, 1.0)
+					local t = math.clamp((hdist - 2.0) / math.max(brake_d - 2.0, 1.0), 0, 1)
+					scale = min_scale + (1.0 - min_scale) * t
+				end
+			end
 			local inv = scale / hdist
 			humanoid:Move(Vector3.new(hdx * inv, 0, hdz * inv), false)
 			PreRender:Wait()
@@ -21589,7 +21642,9 @@ __ATLAS_MODS["@s/tasks/farm/tokens/24.tokenlink"] = function()
 local Manager = __ATLAS_REQUIRE("@s/core/manager")
 local State = __ATLAS_REQUIRE("@s/state")
 
-local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Field
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Bucket = Items.Field
+local TokensIdMap = Items.TokensIdMap
 local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
 
 local CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
@@ -21609,8 +21664,16 @@ Manager.Add("tokenlink", function(context)
 
 	local id, nearest
 	local nearestd
+	local now = os.clock()
 
 	for i, pos in bucket do
+		local entry = TokensIdMap and TokensIdMap[i]
+		if entry and entry.End and entry.End <= now then
+			TokensIdMap[i] = nil
+			bucket[i] = nil
+			if entry.Bucket2 then entry.Bucket2[i] = nil end
+			continue
+		end
 		if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
 			continue
 		end
@@ -21646,7 +21709,9 @@ local State = __ATLAS_REQUIRE("@s/state")
 local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
 local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
-local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Field
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Bucket = Items.Field
+local TokensIdMap = Items.TokensIdMap
 local GetBuffTile = __ATLAS_REQUIRE("@s/remotes").GetBuffTile
 
 Manager.Add("prioritytoken", function(context, loot)
@@ -21672,9 +21737,18 @@ Manager.Add("prioritytoken", function(context, loot)
 
 	local id_bucket
 	local id, nearest, nearestd
+	local now = os.clock()
 
 	local bucket_loot = bucket.PriorityTokenLoot
 	for i, pos in bucket_loot do
+		local entry = TokensIdMap and TokensIdMap[i]
+		if entry and entry.End and entry.End <= now then
+			TokensIdMap[i] = nil
+			bucket_loot[i] = nil
+			if entry.Bucket1 then entry.Bucket1[i] = nil end
+			if entry.Bucket2 then entry.Bucket2[i] = nil end
+			continue
+		end
 		if not ignore_height and math.abs(pos.Y - sy) > 6 then
 			continue
 		end
@@ -21707,6 +21781,14 @@ Manager.Add("prioritytoken", function(context, loot)
 	if not loot then
 		local bucket_token = bucket.PriorityToken
 		for i, pos in bucket_token do
+			local entry = TokensIdMap and TokensIdMap[i]
+			if entry and entry.End and entry.End <= now then
+				TokensIdMap[i] = nil
+				bucket_token[i] = nil
+				if entry.Bucket1 then entry.Bucket1[i] = nil end
+				if entry.Bucket2 then entry.Bucket2[i] = nil end
+				continue
+			end
 			if not ignore_height and math.abs(pos.Y - sy) > 6 then
 				continue
 			end
@@ -21742,6 +21824,12 @@ Manager.Add("prioritytoken", function(context, loot)
 			local nearest_time
 
 			for i, data in bucket_buff do
+				local entry = TokensIdMap and TokensIdMap[i]
+				if entry and entry.End and entry.End <= now then
+					TokensIdMap[i] = nil
+					bucket_buff[i] = nil
+					continue
+				end
 				local pos = data.Pos
 				if not ignore_height and math.abs(pos.Y - sy) > 6 then
 					continue
@@ -21795,7 +21883,9 @@ local Types = __ATLAS_REQUIRE("@s/types")
 local Manager = __ATLAS_REQUIRE("@s/core/manager")
 local State = __ATLAS_REQUIRE("@s/state")
 
-local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.Field
+local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
+local Bucket = Items.Field
+local TokensIdMap = Items.TokensIdMap
 local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 
 local CheckOverlap = __ATLAS_REQUIRE("@s/tasks/farm/avoid/31.overlap")
@@ -21818,9 +21908,18 @@ local function scan_prio_bucket(
 	id_bucket,
 	id,
 	nearest,
-	nearestd
+	nearestd,
+	now
 )
 	for i, pos in bucket do
+		local entry = TokensIdMap and TokensIdMap[i]
+		if entry and entry.End and entry.End <= now then
+			TokensIdMap[i] = nil
+			bucket[i] = nil
+			if entry.Bucket1 then entry.Bucket1[i] = nil end
+			if entry.Bucket2 then entry.Bucket2[i] = nil end
+			continue
+		end
 		if not ignore_height and math.abs(pos.Y - sy) > 6 then
 			continue
 		end
@@ -21871,10 +21970,17 @@ local function get_token(
 	local range_sq = if range then range * range else 0
 	local avoid = context.Avoid
 	local skip_overlap = context.Loot or avoid ~= nil or (not StateConfig.balloons and not StateConfig.marks)
+	local now = os.clock()
 
 	if context.Loot2 or not context.Loot and StateConfig.honey_tokens then
 		local bucket = field.TreatToken
 		for i, pos in bucket do
+			local entry = TokensIdMap and TokensIdMap[i]
+			if entry and entry.End and entry.End <= now then
+				TokensIdMap[i] = nil
+				bucket[i] = nil
+				continue
+			end
 			if not ignore_height and math.abs(pos.Y - sy) > 6 then
 				continue
 			end
@@ -21909,6 +22015,12 @@ local function get_token(
 
 	local bucket_buff = field.BuffToken
 	for i, data in bucket_buff do
+		local entry = TokensIdMap and TokensIdMap[i]
+		if entry and entry.End and entry.End <= now then
+			TokensIdMap[i] = nil
+			bucket_buff[i] = nil
+			continue
+		end
 		local pos = data.Pos
 		if not ignore_height and math.abs(pos.Y - sy) > 6 then
 			continue
@@ -21943,6 +22055,12 @@ local function get_token(
 
 	local bucket_token = field.Token
 	for i, pos in bucket_token do
+		local entry = TokensIdMap and TokensIdMap[i]
+		if entry and entry.End and entry.End <= now then
+			TokensIdMap[i] = nil
+			bucket_token[i] = nil
+			continue
+		end
 		if not ignore_height and math.abs(pos.Y - sy) > 6 then
 			continue
 		end
@@ -21976,13 +22094,13 @@ local function get_token(
 
 	if context.IgnorePrio then
 		id_bucket, id, nearest, nearestd = scan_prio_bucket(
-			field.PriorityToken, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, nearestd
+			field.PriorityToken, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, nearestd, now
 		)
 		id_bucket, id, nearest, nearestd = scan_prio_bucket(
-			field.PriorityTokenLoot, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, nearestd
+			field.PriorityTokenLoot, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, nearestd, now
 		)
 		id_bucket, id, nearest, nearestd = scan_prio_bucket(
-			field.TokenLink, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, nearestd
+			field.TokenLink, start_pos, sx, sy, sz, ignore_height, has_range, ox, oz, range_sq, avoid, id_bucket, id, nearest, nearestd, now
 		)
 	end
 
@@ -30464,6 +30582,15 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.14.1 (Atlas Clean — High-Throughput WalkSpeed Token Collection)",
+		Changes = {
+			"Fixed over-braking & slow token expiry from v1.14.0: WalkSpeed <= 65 runs at full 100% speed; above 65 WS only trims in the final 3..6 studs with a 58 studs/s floor (instead of crawling at 20 studs/s over 14 studs)",
+			"Widened WalkSpeed pickup gate to 3.5 XZ / 4.6 3D (still strictly inside BSS <5.0 sphere), cut confirm hold from 0.25s to 0.08s, recenter only if drifted past 3.5 XZ, and removed post-token dead-stop Move(0,0,0) so momentum chains seamlessly between tokens",
+			"Purged expired ghost tokens (TokensIdMap.End <= os.clock()) in FarmParticle and token scanners (24.tokenlink / 25.prioritytoken / 32.token) so the bot never wastes time walking to expired tokens",
+			"Applied matching fast high-WS trim (3..6 studs, 58 studs/s floor) to falling/farm.luau and duped/{19,20,22} (3.0-stud arrival, 0.10s hold)",
+		},
+	},
 	{
 		Version = "v1.14.0 (Atlas Clean — Smooth Tween Turning & Accurate WalkSpeed Tokens)",
 		Changes = {

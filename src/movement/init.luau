@@ -321,12 +321,12 @@ const CLOUD_BOOSTS = {
 	"Cloud Boost+",
 }
 const TOKEN_CONFIRM_TIMEOUT = 0.18
-const WALK_TOKEN_CONFIRM_TIMEOUT = 0.25
+const WALK_TOKEN_CONFIRM_TIMEOUT = 0.08
 const TWEEN_TOKEN_ARRIVE_XZ_SQ = 4.0 -- 2.0 studs XZ
 const TWEEN_TOKEN_ARRIVE_3D_SQ = 16.0 -- < 4.0 studs 3D (strictly inside BSS < 5.0 stud sphere)
-const WALK_TOKEN_ARRIVE_XZ_SQ = 6.25 -- 2.5 studs XZ
-const WALK_TOKEN_ARRIVE_3D_SQ = 17.64 -- 4.2 studs 3D (strictly inside BSS < 5.0 stud sphere)
-const WALK_HOLD_RECENTER_XZ_SQ = 1.5625 -- 1.25 studs XZ
+const WALK_TOKEN_ARRIVE_XZ_SQ = 12.25 -- 3.5 studs XZ (inside BSS < 5.0 stud sphere for normal |dy|)
+const WALK_TOKEN_ARRIVE_3D_SQ = 21.16 -- 4.6 studs 3D (strictly inside BSS < 5.0 stud sphere)
+const WALK_HOLD_RECENTER_XZ_SQ = 12.25 -- only steer back if momentum exited 3.5-stud pickup zone
 
 const function walk_move_scaled(humanoid: Humanoid, dx: number, dz: number, dist_sq: number, ws: number): number
 	if dist_sq <= 1e-4 then
@@ -334,8 +334,17 @@ const function walk_move_scaled(humanoid: Humanoid, dx: number, dz: number, dist
 		return 0
 	end
 	const dist = math.sqrt(dist_sq)
-	const brake_d = math.clamp(ws * 0.14, 3.0, 14.0)
-	const scale = if dist < brake_d then math.clamp(dist / brake_d, 0.2, 1.0) else 1.0
+	-- Only trim speed above 65 WS in the final 3..6 studs (floor 58 studs/s) so tokens stay >=100ms
+	-- inside BSS's 5-stud sphere without crawling at 20 studs/s and letting other tokens expire
+	local scale = 1.0
+	if ws > 65 then
+		const brake_d = math.clamp((ws - 55) * 0.1, 3.0, 6.0)
+		if dist < brake_d then
+			const min_scale = math.clamp(58 / ws, 0.35, 1.0)
+			const t = math.clamp((dist - 2.0) / math.max(brake_d - 2.0, 1.0), 0, 1)
+			scale = min_scale + (1.0 - min_scale) * t
+		end
+	end
 	const inv = scale / dist
 	humanoid:Move(Vector3.new(dx * inv, 0, dz * inv), false)
 	return scale
@@ -388,6 +397,18 @@ const function FarmParticle<K, V>(
 	while true do
 		if Context.Cancelled or Context.Cancelled2 or bucket and id and not bucket[id] then
 			return false
+		end
+		if bucket and id and tokens_id_map then
+			const entry = (tokens_id_map :: any)[id]
+			if entry and entry.End and entry.End <= os.clock() then
+				(tokens_id_map :: any)[id] = nil
+				const b_any: any = bucket
+				b_any[id] = nil
+				if entry.Bucket2 then
+					entry.Bucket2[id] = nil
+				end
+				return false
+			end
 		end
 
 		local tx, ty, tz
@@ -473,9 +494,6 @@ const function FarmParticle<K, V>(
 					PreRender:Wait()
 					cur_p = root.Position
 				end
-				pcall(function()
-					humanoid:Move(Vector3.zero, false)
-				end)
 				const b_any: any = bucket
 				if b_any[id] ~= nil then
 					b_any[id] = nil

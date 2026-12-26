@@ -1,5 +1,14 @@
 return {
 	{
+		Version = "v1.14.1 (Atlas Clean — High-Throughput WalkSpeed Token Collection)",
+		Changes = {
+			"Fixed over-braking & slow token expiry from v1.14.0: WalkSpeed <= 65 runs at full 100% speed; above 65 WS only trims in the final 3..6 studs with a 58 studs/s floor (instead of crawling at 20 studs/s over 14 studs)",
+			"Widened WalkSpeed pickup gate to 3.5 XZ / 4.6 3D (still strictly inside BSS <5.0 sphere), cut confirm hold from 0.25s to 0.08s, recenter only if drifted past 3.5 XZ, and removed post-token dead-stop Move(0,0,0) so momentum chains seamlessly between tokens",
+			"Purged expired ghost tokens (TokensIdMap.End <= os.clock()) in FarmParticle and token scanners (24.tokenlink / 25.prioritytoken / 32.token) so the bot never wastes time walking to expired tokens",
+			"Applied matching fast high-WS trim (3..6 studs, 58 studs/s floor) to falling/farm.luau and duped/{19,20,22} (3.0-stud arrival, 0.10s hold)",
+		},
+	},
+	{
 		Version = "v1.14.0 (Atlas Clean — Smooth Tween Turning & Accurate WalkSpeed Tokens)",
 		Changes = {
 			"Added exponential shortest-arc body yaw turning (WrapAngle / LookYaw / StepYaw, TURN_RATE=10 rad/s) & display-locked PreRender cadence in movement/tween.luau so gliding, long-range TweenTo (native quaternion slerp), and boss stepping turn smoothly instead of sliding sideways/backwards",

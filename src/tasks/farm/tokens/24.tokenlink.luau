@@ -1,7 +1,9 @@
 const Manager = require("@s/core/manager")
 const State = require("@s/state")
 
-const Bucket = require("@s/listeners/state").Items.Field
+const Items = require("@s/listeners/state").Items
+const Bucket = Items.Field
+const TokensIdMap = Items.TokensIdMap
 const FarmParticle = require("@s/movement").FarmParticle
 
 const CheckRange = require("@s/tasks/farm/check_range")
@@ -21,8 +23,16 @@ Manager.Add("tokenlink", function(context)
 
 	local id, nearest
 	local nearestd
+	const now = os.clock()
 
 	for i, pos in bucket do
+		const entry = TokensIdMap and TokensIdMap[i]
+		if entry and entry.End and entry.End <= now then
+			TokensIdMap[i] = nil
+			bucket[i] = nil
+			if entry.Bucket2 then entry.Bucket2[i] = nil end
+			continue
+		end
 		if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
 			continue
 		end

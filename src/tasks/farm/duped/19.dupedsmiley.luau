@@ -180,11 +180,11 @@ Manager.Add("dupedsmiley", function(context)
 			const cur = root.Position
 			const cdx, cdz = tx - cur.X, tz - cur.Z
 			const cd_sq = cdx * cdx + cdz * cdz
-			if cd_sq <= 4.0 then
+			if cd_sq <= 9.0 then
 				humanoid:Move(Vector3.zero, false)
 				if not arrived_at then
 					arrived_at = os.clock()
-				elseif (os.clock() - arrived_at) >= 0.25 then
+				elseif (os.clock() - arrived_at) >= 0.10 then
 					break
 				end
 				PreRender:Wait()
@@ -194,8 +194,15 @@ Manager.Add("dupedsmiley", function(context)
 			arrived_at = nil
 			const dist = math.sqrt(cd_sq)
 			const ws = math.clamp(humanoid.WalkSpeed, 16, 200)
-			const brake_d = math.clamp(ws * 0.14, 3.0, 14.0)
-			const scale = if dist < brake_d then math.clamp(dist / brake_d, 0.2, 1.0) else 1.0
+			local scale = 1.0
+			if ws > 65 then
+				const brake_d = math.clamp((ws - 55) * 0.1, 3.0, 6.0)
+				if dist < brake_d then
+					const min_scale = math.clamp(58 / ws, 0.35, 1.0)
+					const t = math.clamp((dist - 2.0) / math.max(brake_d - 2.0, 1.0), 0, 1)
+					scale = min_scale + (1.0 - min_scale) * t
+				end
+			end
 			const inv = scale / dist
 			humanoid:Move(Vector3.new(cdx * inv, 0, cdz * inv), false)
 			const dt = PreRender:Wait()
