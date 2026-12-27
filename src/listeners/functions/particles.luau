@@ -93,7 +93,6 @@ const FAST_IGNORED: { read [string]: boolean? } = {
 	SnowballThrow = true,
 	SnowflakeBreeze = true,
 	SpotlightBeam = true,
-	StarSaw = true,
 	StarShowerGuide = true,
 	StickerTokenBeam = true,
 	SweepArch = true,
@@ -107,7 +106,7 @@ const function is_hidden(name: string): boolean
 end
 
 const function on_event(name: string, t: unknown): ...unknown
-	if FAST_IGNORED[name] then
+	if FAST_IGNORED[name] or (name == "StarSaw" and is_hidden("Star Saw")) then
 		return
 	end
 
@@ -209,6 +208,8 @@ const function on_event(name: string, t: unknown): ...unknown
 		if State.Status == "farm" and t1 and t1.Name == "rbc" then
 			Context.Cancelled2 = true
 		end
+		-- Keep the avoidance data even when the visual is hidden.
+		if is_hidden("Cog Saw Projectiles") then return end
 	elseif name == "FallingCoconut" then
 		const data = t :: Types.CoconutEventData
 		const radius = data.Radius

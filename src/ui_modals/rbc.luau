@@ -11,17 +11,21 @@ const MODE_META: { [string]: { Title: string, Key: string, Index: number } } = {
 }
 
 local modal_instance: Frame?
+local modal_mode: string?
 
 return function(library: Types.UI, mode: "bees" | "upgrades" | "materials")
 	if modal_instance then
+		const same = modal_mode == mode
 		modal_instance:Destroy()
 		modal_instance = nil
-		return
+		modal_mode = nil
+		if same then return end
 	end
 
 	const meta = MODE_META[mode] or MODE_META.bees
 	const modal = CreateModal(library.Screen, library.Main, meta.Title)
 	modal_instance = modal.Instance
+	modal_mode = mode
 
 	const box = modal.Box
 	const search = box.TextBox
@@ -62,7 +66,10 @@ return function(library: Types.UI, mode: "bees" | "upgrades" | "materials")
 	end)
 
 	modal.Instance.Destroying:Once(function()
-		modal_instance = nil
+		if modal_instance == modal.Instance then
+			modal_instance = nil
+			modal_mode = nil
+		end
 		unsub()
 	end)
 end

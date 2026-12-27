@@ -68,8 +68,10 @@ return UI.Tab("RBC", "rbxassetid://113324128574355", {
 			{ Field = true, Start = "None", Width = 250, Values = Field.ListWhite }
 		),
 		UI.Dropdown("Goo Method", "rbc_goo_method", { "Passive", "Gumdrops" }, "Gumdrops"),
-		UI.Switch("Auto Homepage", "rbc_homepage", false),
-		UI.Slider("Minimum Level (Homepage)", "rbc_homepage_min", 1, 10, 1),
+		UI.Switch("Auto Homepage (Inactive)", "rbc_homepage", false, {
+			Tooltip = "Saved for compatibility. Homepage field selection is not implemented.",
+		}),
+		UI.Slider("Minimum Round (Homepage)", "rbc_homepage_min", 1, 10, 1, { Indent = true, ShowIf = { Id = "rbc_homepage" } }),
 		UI.Switch("Choose Highest Cog Quest", "rbc_highest_cog", false),
 		UI.Switch("Allow Convert Quests", "rbc_cog_convert", false, { Indent = true }),
 		UI.Slider("Maximum Round For Cog Quest", "rbc_cog_max_round", 1, 15, 9),

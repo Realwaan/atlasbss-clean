@@ -22,6 +22,7 @@ Manager.Add("avoidmobs", function(context)
 	const prx = if player_pos then player_pos.X else 0
 	const pry = if player_pos then player_pos.Y else 0
 	const prz = if player_pos then player_pos.Z else 0
+	const prior_ignore_convert = context.IgnoreConvert
 	local found = false
 	local nearest_mob_pos: Vector3? = nil
 	local nearest_mob_part: BasePart? = nil
@@ -72,7 +73,7 @@ Manager.Add("avoidmobs", function(context)
 		any_ctx.AvoidMobSpec = nearest_mob_spec
 		-- Keep convert unblocked if the nearest targeting mob is well outside immediate danger
 		if nearest_d_sq > 900 then
-			context.IgnoreConvert = nil
+			context.IgnoreConvert = prior_ignore_convert
 		end
 	else
 		Manager.EnabledTasks.avoidmobs = nil

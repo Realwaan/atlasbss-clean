@@ -3379,7 +3379,11 @@ check("v1.16.1: Balloon convert decoupled + bloat fix, overlap sync, nearest fac
 	local moved_to = nil
 	local hb_count = 0
 	local fake_pad = { Position = mkv3(50, 5, 300), IsA = function(_, c) return c == "BasePart" end }
-	local fake_platform = { FindFirstChild = function(_, n) if n == "Platform" then return fake_pad end return nil end }
+	local fake_platform = { FindFirstChild = function(_, n)
+		if n == "Platform" then return fake_pad end
+		if n == "PlayerRef" then return { Value = MockPlayer } end
+		return nil
+	end }
 	local fake_phase = { Value = "Idle" }
 	MockPlayer.Honeycomb = { Value = { Phase = fake_phase, Platform = { Value = fake_platform } } }
 	MockPlayer.SpawnPos = { Value = { Position = mkv3(62, 5, 300) } } -- 12 studs off from Platform!
@@ -4257,6 +4261,300 @@ check("v1.17.4: 1.convert falls back to WalkTo when tween_farm=false & uses Ball
 		"1.convert must read Balloon Blessing TimerDur via GetBuffTile")
 	assert(c_src:find("dist={dist_xz}", 1, true) ~= nil,
 		"1.convert error log must report dist, phase, and hb")
+end)
+
+-- Use fresh module bindings for these scenarios and restore every shared fixture,
+-- including keys whose original value was nil.
+local function isolated(name, run)
+	check(name, function()
+		local saved = {}
+		for _, t in { MODS, MockState, MockState.Context, MockPlayer, MOCK_REMOTES, MOCK_REMOTES.Event,
+			registered_tasks, MockManager.EnabledTasks, Config.Values, VFS, mock_quests_state, workspace } do
+			saved[t] = table.clone(t)
+		end
+		local vec, cf, rp, enum, del, exists = Vector3, CFrame, RaycastParams, Enum, delfile, isfile
+		local ok, err = pcall(run)
+		for t, old in saved do
+			table.clear(t)
+			for k, v in old do t[k] = v end
+		end
+		Vector3, CFrame, RaycastParams, Enum, delfile, isfile = vec, cf, rp, enum, del, exists
+		assert(ok, tostring(err))
+	end)
+end
+
+isolated("v1.18.0: blessing boundary, instant and aura precedence, hive bounds, session and cancellation", function()
+	local v = Vector3.new
+	local cfg = Config.Values
+	local phase = { Value = "Idle" }
+	local pad = { Position = v(0, 5, 0), IsA = function(_, name) return name == "BasePart" end }
+	local owner = { Value = MockPlayer }
+	local model = { FindFirstChild = function(_, n) return if n == "Platform" then pad elseif n == "PlayerRef" then owner else nil end }
+	MockPlayer.Honeycomb = { Value = { Phase = phase, Platform = { Value = model } } }
+	MockPlayer.CoreStats = { Pollen = { Value = 72 }, Capacity = { Value = 1000 } }
+	local cache = { HiveBalloon = { Pollen = 500 }, Eggs = { ["Micro-Converter"] = 1 }, PlayerActiveTimes = {} }
+	local rem, aura = 3301, true
+	local pos = v(0, 8, 0)
+	local pressed, used, steps, walks = 0, 0, 0, 0
+	local cancel, drain
+	MockState.Root = { Position = pos }
+	MockState.Character = { PrimaryPart = MockState.Root }
+	MockState.Humanoid = { Health = 100 }
+	MockState.Console = { Status = function() end, Error = function() end }
+	MockState.Context.Cancelled, MockState.Context.Cancelled2, MockState.Context.IgnoreConvert = nil, nil, nil
+	MOCK_REMOTES.Cache = function() return cache end
+	MOCK_REMOTES.GetBuffTile = function(name)
+		if name == "Balloon Blessing" then return { TimerStart = mock_now - 3900 + rem, TimerDur = 3900 } end
+		if name == "Festive Blessing" then return { TimerStart = mock_now - 5, TimerDur = if aura then 15 else 1 } end
+	end
+	MOCK_REMOTES.GetBuffInfo = function(name) return if name == "Festive Blessing" then mock_now - 5 else nil end
+	MOCK_REMOTES.Event.PlayerActivesCommand = function() used += 1 end
+	MOCK_REMOTES.Button = function(kind, _, plr, platform)
+		assert(kind == "Hives" and platform == model and plr == MockPlayer)
+		pressed += 1
+		if drain then
+			phase.Value = if phase.Value == "Idle" then "Making" else "Idle"
+			MockPlayer.CoreStats.Pollen.Value = 0
+		end
+	end
+	local svc = table.clone(MODS["@s/services"])
+	svc.RunService = { Heartbeat = { Wait = function()
+		steps += 1
+		return steps <= (if drain then 2 else 1)
+	end } }
+	svc.WaitWhile = function() return true end
+	MODS["@s/services"] = svc
+	MODS["@s/movement"] = { Move = function()
+		MockState.Root.Position = pos
+		if cancel then MockState.Context[cancel] = true end
+		return true
+	end }
+	MODS["@s/movement/walk"] = { WalkTo = function() walks += 1 end }
+	MODS["@s/features/materials"] = { Run = function() end }
+	cfg.convert_honey, cfg.convert_honey_at, cfg.convert_instant = true, 1, true
+	cfg.convert_allowed_instants = { ["Micro Converter"] = true }
+	cfg.convert_balloon, cfg.convert_balloon_at, cfg.convert_balloon_bag = true, 55, false
+	cfg.convert_honey_mask, cfg.convert_reset, cfg.convert_enzymes, cfg.convert_cool_breeze = false, false, false, false
+	cfg.convert_field, cfg.convert_wait, cfg.convert_festive_gift, cfg.tween_farm = false, false, false, false
+	cfg.convert_snowflake, cfg.convert_coconut_stand = false, false
+	load_mod("tasks/farm/1.convert", "@test/convert")
+	local function trip()
+		steps, pressed, used, walks = 0, 0, 0, 0
+		registered_tasks.convert(MockState.Context)
+		return pressed
+	end
+	assert(trip() == 0 and used == 0, "55:01 and active aura")
+	rem = 3300
+	cache.PlayerActiveTimes.Coconut = mock_now
+	assert(trip() == 1 and used == 0, "55:00 must win over cooldown and active blessing")
+	cache.PlayerActiveTimes.Coconut = nil
+	rem, aura = 3086, false
+	assert(trip() == 1 and used == 0, "51:26 must win over Micro-Converter")
+	rem = 3301
+	assert(trip() == 0 and used == 1, "expired aura cannot suppress bag action")
+	cfg.convert_balloon_bag, cfg.convert_balloon_bloat = true, false
+	assert(trip() == 1 and used == 0, "explicit bag override must win over instant items")
+	cfg.convert_balloon_bag = false
+	cfg.convert_instant, drain = false, true
+	assert(trip() == 2 and phase.Value == "Idle", "stop our bag-only trip while balloon is early")
+	drain, rem = false, 3000
+	pos = v(10, 5, 0)
+	assert(trip() == 1 and walks == 1, "inclusive XZ and lower Y boundaries")
+	for _, invalid in { v(10.1, 5, 0), v(0, 4.99, 0), v(0, 45, 0) } do
+		pos = invalid
+		assert(trip() == 0 and walks == 1, "must recheck failed approach")
+	end
+	pos = v(0, 8, 0)
+	for _, key in { "IgnoreConvert", "Cancelled", "Cancelled2" } do
+		cancel = key
+		assert(trip() == 0, "cancelled during Move: " .. key)
+		MockState.Context[key] = nil
+	end
+	cancel, owner.Value = nil, {}
+	assert(trip() == 0, "never operate another player's platform")
+end)
+
+isolated("v1.18.0: tracked glide follows Y, WalkSpeed damps horizontal slide and counts sustained contact", function()
+	local v = Vector3.new
+	Vector3 = { new = v, zero = v(0, 0, 0) }
+	RaycastParams, Enum = { new = function() return {} end }, { RaycastFilterType = { Include = 1 } }
+	local root = { Position = v(0, 7, 0), AssemblyLinearVelocity = v(95, 2, -12) }
+	MockState.Root, MockState.FieldPosition = root, v(0, 4, 0)
+	MockState.Context.Cancelled, MockState.Context.Cancelled2 = false, false
+	MockState.Humanoid = { Health = 100, WalkSpeed = 100, Move = function() end }
+	local target = v(10, 10, 0)
+	local bucket = { [1] = target }
+	local map = { [1] = { End = os.clock() + 10 } }
+	MODS["@s/listeners/state"] = { Items = { TokensIdMap = map } }
+	local timeouts, holds, frames = 0, 0, 0
+	MODS["@s/utils/token_telemetry"] = {
+		RecordAttempt = function() end, RecordSweep = function() end,
+		RecordTimeout = function() timeouts += 1 return 1 end,
+	}
+	local svc = table.clone(MODS["@s/services"])
+	svc.RunService = { PreRender = { Wait = function()
+		frames += 1
+		assert(frames <= 12)
+		if frames == 1 then
+			assert(root.AssemblyLinearVelocity.X == 0 and root.AssemblyLinearVelocity.Z == 0 and root.AssemblyLinearVelocity.Y == 2)
+			root.Position = v(14, 10, 0)
+		else root.Position = target end
+		return 0.1
+	end } }
+	MODS["@s/services"] = svc
+	MODS["@s/movement/tween"] = {
+		GlideTo = function(goal, _, _, _, lock)
+			assert(lock == false and goal.Y == 11)
+			root.Position = goal
+			return true
+		end,
+		HoldAt = function(goal, seconds, done)
+			assert(seconds == 0.5 and goal.Y == 11)
+			holds += 1
+			bucket[1], map[1] = nil, nil
+			return done()
+		end,
+	}
+	Config.Values.tween_enabled, Config.Values.tween_farm, Config.Values.token_hold_ms = true, true, 500
+	local mov = load_mod("movement/init", "@test/contact")
+	assert(not mov.FarmParticle(target, 4, bucket, 1, true) and holds == 1 and timeouts == 0)
+	Config.Values.tween_enabled = false
+	bucket[1], map[1] = target, { End = os.clock() + 10 }
+	root.Position = target
+	assert(not mov.FarmParticle(target, 4, bucket, 1, true))
+	assert(frames == 7 and timeouts == 1 and bucket[1], "drift must not consume the 500 ms contact window")
+end)
+
+isolated("v1.18.0: profile case matching, rename rollback, failed file probes and private listeners", function()
+	local real_delete = delfile
+	delfile = function(path)
+		if path == "atlas/Original.json" then error("locked") end
+		real_delete(path)
+	end
+	local real_exists = isfile
+	isfile = function(path)
+		if path == "atlas/BadProbe.json" then error("denied") end
+		return real_exists(path)
+	end
+	local auto = load_mod("utils/autoload", "@s/utils/autoload")
+	local utils = load_mod("utils/config", "@test/config")
+	assert(not auto.Add(MockPlayer.Name:upper()))
+	assert(auto.Add("TestFriend") and not auto.Add("testfriend"))
+	assert(auto.Select("TESTFRIEND") and MockState.SelectedProfile.Username == "TestFriend")
+	assert(utils.CreateConfig("Original") and auto.Set())
+	assert(not utils.RenameConfig("Original", "Copy"), "Rename should fail on locked source")
+	assert(VFS["atlas/Original.json"] and not VFS["atlas/Copy.json"])
+	assert(auto.Select("testfriend") and MockState.SelectedProfile.Autoload == "Original")
+	assert(not utils.CreateConfig("BadProbe") and not VFS["atlas/BadProbe.json"])
+	isfile = real_exists
+	local seen = {}
+	local unsubscribe = Config.Subscribe("webhook_url", function(val) table.insert(seen, val) end)
+	VFS["atlas/_secrets.json"] = '{"webhook_url":"PRIVATE_TEST"}'
+	assert(Config.LoadSecrets() and Config.LoadSecrets())
+	VFS["atlas/_secrets.json"] = "{}"
+	assert(Config.LoadSecrets())
+	unsubscribe()
+	assert(#seen == 2 and seen[1] == "PRIVATE_TEST" and seen[2] == "")
+end)
+
+isolated("v1.18.0: quest donations require item eligibility and use outstanding quantity, equipped tools skipped", function()
+	local svc = table.clone(MODS["@s/services"])
+	svc.ReplicatedStorage = table.clone(svc.ReplicatedStorage)
+	svc.ReplicatedStorage.EggTypes = "@test/eggs"
+	MODS["@s/services"] = svc
+	MODS["@test/eggs"] = { Get = function(id) return { DonatableToWindShrine = id == "HardWax" } end }
+	local pad = { Position = Vector3.new(0, 1, 0), IsA = function() return true end }
+	local shrine = { FindFirstChild = function() return pad end }
+	workspace.FindFirstChild = function() return { FindFirstChild = function() return shrine end } end
+	MOCK_REMOTES.StatTools = {}
+	local donations, equips = {}, 0
+	MOCK_REMOTES.Event.WindShrineDonation = function(k, n) table.insert(donations, { k, n }) end
+	MOCK_REMOTES.Event.WindShrineTrigger = function() end
+	MODS["@s/movement"] = { Move = function() return true end }
+	MODS["@s/features/equipment"] = { Equip = function() equips += 1 end }
+	MockState.Active, MockState.Context.Cancelled = true, nil
+	local wind = load_mod("features/wind_shrine", "@s/features/wind_shrine")
+	local cache = { Eggs = { Treat = 50, HardWax = 8 }, EquippedCollector = "Tide Popper" }
+	assert(not wind.Donate(cache, "Treat", 2) and #donations == 0)
+	local priority = {
+		{ Type = "Tool", Tool = "Tide Popper" },
+		{ Type = "Donate", Item = "HardWax", Progress = { 0.4, 4, 10 } },
+	}
+	MODS["@s/features/quests"] = { State = { Priority = priority } }
+	Config.Values.quest_tools, Config.Values.quest_windshrine = true, true
+	local quests = load_mod("tasks/main/20.quests", "@test/quest")
+	assert(quests.TryPriorityQuests(cache) and equips == 0)
+	assert(#donations == 1 and donations[1][1] == "HardWax" and donations[1][2] == 6)
+	assert(wind.Donate(cache, "HardWax", 30, true) and donations[2][2] == 8)
+end)
+
+isolated("v1.18.0: material exclusions and full objective planters respect field and type", function()
+	local calls, buff = {}, "Super Smoothie"
+	MOCK_REMOTES.GetBuffInfo = function(n) return if n == buff then mock_now else nil end
+	MOCK_REMOTES.Event.PlayerActivesCommand = function(d) table.insert(calls, d.Name) end
+	local mats = load_mod("features/materials", "@test/materials")
+	local cfg = Config.Values
+	cfg.materials = true
+	for _, key in { "glue", "enzymes", "purplepotion" } do
+		cfg["materials_" .. key] = true
+		cfg["materials_" .. key .. "_after_interval"] = true
+	end
+	local cache = { Eggs = { Enzymes = 2, Glue = 2, PurplePotion = 2 } }
+	mats.Run(nil, nil, cache)
+	assert(#calls == 0)
+	buff, cfg.materials_purplepotion = "Purple Potion", false
+	mats.Run(nil, nil, cache)
+	assert(#calls == 1 and calls[1] == "Enzymes")
+	local objective = { Field = "Test", Planter = "Plastic Planter" }
+	MODS["@s/features/quests"] = { State = { Planters = { objective } } }
+	MODS["@s/movement/field"] = { Find = function() return "Test" end }
+	local planters = load_mod("tasks/main/22.planters", "@test/planters")
+	cfg.quest_enabled, cfg.quest_planters, cfg.planters_rewards_enabled = true, true, false
+	local p = { Pos = Vector3.new(1, 2, 3), Type = "Plastic", GrowthPercent = 0.99 }
+	assert(not planters.ShouldHarvest(p, "Manual"))
+	p.GrowthPercent = 1
+	assert(planters.ShouldHarvest(p, "Manual") and planters.ShouldHarvest(p, "Cycles"))
+	p.Type = "Candy"
+	assert(not planters.ShouldHarvest(p, "Manual"))
+end)
+
+isolated("v1.18.0: precise avoidance precedes selection, off-field marks and unrelated groups ignored", function()
+	local v, cfg = Vector3.new, Config.Values
+	MockState.FieldName, MockState.Root, MockState.Humanoid = "Test", { Position = v(0, 5, 0) }, { WalkSpeed = 50 }
+	MockPlayer.CoreStats = { Pollen = { Value = 100 }, Capacity = { Value = 100 } }
+	local items = { Precise = {}, PreciseCollected = {}, PreciseGroup = { 1, 1, 1 }, PreciseMark = {}, Mark = {} }
+	MODS["@s/listeners/state"] = { Items = items }
+	MODS["@s/movement/field"] = { Find = function(p) return if p.X > 40 then "Elsewhere" else "Test" end }
+	MODS["@s/tasks/farm/check_range"] = function() return true end
+	MODS["@s/utils/hit"] = function(avoid) return next(avoid) ~= nil end
+	MOCK_REMOTES.GetBuffInfo = function(n) if n == "Precision" then return mock_now, 10 end end
+	local svc = table.clone(MODS["@s/services"])
+	svc.RunService = { Heartbeat = { Wait = function() return true end } }
+	local waits, visits = 0, {}
+	svc.WaitWhile = function() waits += 1 end
+	MODS["@s/services"] = svc
+	MODS["@s/core/manager"] = { Add = MockManager.Add, EnabledTasks = {}, Priorities = { preciseavoid = 1 } }
+	MODS["@s/movement"] = { FarmParticle = function(pos, _, _, id)
+		table.insert(visits, pos.X)
+		items.PreciseCollected[id] = true
+		return true
+	end }
+	MODS["@s/movement/pathfinding/mesh_cache"] = function() end
+	MODS["@s/movement/pathfinding"] = {}
+	cfg.precise, cfg.precise_mark, cfg.scorching = true, true, false
+	cfg.convert_precise_stand, cfg.convert_precise_stand_at = true, 90
+	for i = 1, 3 do
+		items.Precise[i] = { Position = v(i * 5, 5, 0), End = os.clock() + 5, Mark = i == 1, Field = "Test" }
+	end
+	load_mod("tasks/farm/red/15.preciseavoid", "@test/preciseavoid")
+	local ctx = {}
+	assert(registered_tasks.preciseavoid(ctx) and ctx.Avoid and not ctx.Precise)
+	cfg.precise_mark_stand = true
+	items.PreciseMark[9], items.Mark[9] = true, { Position = v(50, 5, 0) }
+	items.Precise[2].Field, items.PreciseGroup[3] = "Elsewhere", 2
+	load_mod("tasks/farm/red/18.precise", "@test/precise")
+	assert(registered_tasks.precise({ Precise = { Action = "Collect", ID = 1, Pos = items.Precise[1].Position } }))
+	assert(#visits == 1 and visits[1] == 5 and waits == 0)
 end)
 
 print("PASS_UNITS: original suite and regression checks passed")

@@ -153,7 +153,9 @@ return UI.Tab("Farming", "rbxassetid://10723407389", {
 
 		UI.Folder("Coconuts & Showers", {
 			UI.Switch("Farm Combo Coconuts", "combo", true),
-			UI.Switch("Change Field (Alt)", "combo_field", false, { Indent = true }),
+			UI.Switch("Catch Nearby Combos Across Fields", "combo_field", false, {
+				Indent = true, Tooltip = "Take short detours for reachable combos without changing your selected field.",
+			}),
 			UI.Slider("Maximum Combo Amount", "combo_amount", 1, 100, 100),
 			UI.Label("Set this to 100 to always farm"),
 
@@ -211,10 +213,10 @@ return UI.Tab("Farming", "rbxassetid://10723407389", {
 
 		UI.Folder("Balloon Settings", {
 			UI.Switch("Convert Hive Balloon", "convert_balloon", false),
-			UI.Slider("Convert Balloon At (blessing minutes)", "convert_balloon_at", 5, 55, 30),
+			UI.Slider("Convert Balloon At (blessing minutes)", "convert_balloon_at", 5, 55, 30, { Tooltip = "Convert at or below this many minutes remaining, or when the blessing is absent." }),
 			UI.Switch("Use Enzymes For Converting Balloon", "convert_enzymes", false),
 
-			UI.Switch("Convert Balloon When Bag Full", "convert_balloon_bag", false),
+			UI.Switch("Convert Balloon When Bag Full", "convert_balloon_bag", false, { Tooltip = "Also convert above the blessing threshold when Convert Honey At is reached." }),
 			UI.Switch("Require Max Bubble Bloat", "convert_balloon_bloat", false, {
 				Indent = true,
 				ShowIf = { Id = "convert_balloon_bag" },

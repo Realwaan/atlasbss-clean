@@ -39,9 +39,20 @@ Manager.Add("combo", function(context, background: boolean?)
 	const now = os.clock()
 	local nearest: Vector3? = nil
 	local best_end = math.huge
+	local alt: Vector3? = nil
+	local alt_end = math.huge
 
 	for pos, data in Bucket do
-		if GetField(pos, data, Bucket, pos) ~= field then
+		const zone = GetField(pos, data, Bucket, pos)
+		if zone ~= field then
+			if StateConfig.combo_field and zone and not background and not context.Avoid and not context.IgnoreField
+				and not context.Range and not (context :: any).FarmClaimed and speed > 0 and data.End < alt_end then
+				const dx, dz = pos.X - start_pos.X, pos.Z - start_pos.Z
+				const dist = math.sqrt(dx * dx + dz * dz)
+				if dist <= 24 and math.abs(pos.Y - start_pos.Y) <= 5 and now + dist / speed + 0.1 < data.End then
+					alt, alt_end = pos, data.End
+				end
+			end
 			continue
 		end
 
@@ -71,6 +82,7 @@ Manager.Add("combo", function(context, background: boolean?)
 		end
 	end
 
+	nearest = nearest or alt
 	if not nearest then
 		return true
 	end

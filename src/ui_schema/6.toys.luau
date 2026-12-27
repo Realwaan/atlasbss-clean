@@ -21,14 +21,14 @@ return UI.Tab("Toys", "rbxassetid://10747361919", {
 	}, { Enabled = true }),
 
 	UI.Folder("Miscellaneous", {
-		UI.Switch("Auto Honeystorm", "honeystorm", false),
-		UI.Switch("Auto Wealth Clock", "wealth_clock", false),
-		UI.Switch("Auto Sprout Summoner", "sprout_summoner", false),
-		UI.Switch("Auto Meteor Shower", "meteor", false, { Cannon = true }),
+		UI.Switch("Auto Honeystorm", "honeystorm", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Wealth Clock", "wealth_clock", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Sprout Summoner", "sprout_summoner", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Meteor Shower", "meteor", false, { Tooltip = "Requires Auto Toys.", Cannon = true }),
 	}, { Right = true, Enabled_D = true }),
 
 	UI.Folder("Boosters", {
-		UI.Switch("Auto Boosters", "boosters_enabled", false),
+		UI.Switch("Auto Boosters", "boosters_enabled", false, { Tooltip = "Requires Auto Toys." }),
 		UI.Switch(
 			"Require Field Booster",
 			"boosters_required",
@@ -58,18 +58,18 @@ return UI.Tab("Toys", "rbxassetid://10747361919", {
 	}),
 
 	UI.Folder("Beesmas", {
-		UI.Switch("Auto Beesmas Feast", "beesmas_feast", false, { ShowIf = { Id = IsBeesmas } }),
-		UI.Switch("Auto Candles", "candles", false),
-		UI.Switch("Auto Gingerbread House", "gingerbread_house", false),
-		UI.Switch("Auto Onett's Lid Art", "onett_lid_art", false),
-		UI.Switch("Auto Samovar", "samovar", false),
-		UI.Switch("Auto Stockings", "stockings", false),
-		UI.Switch("Auto Snow Machine", "snow_machine", false),
+		UI.Switch("Auto Beesmas Feast", "beesmas_feast", false, { Tooltip = "Requires Auto Toys.", ShowIf = { Id = IsBeesmas } }),
+		UI.Switch("Auto Candles", "candles", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Gingerbread House", "gingerbread_house", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Onett's Lid Art", "onett_lid_art", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Samovar", "samovar", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Stockings", "stockings", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Snow Machine", "snow_machine", false, { Tooltip = "Requires Auto Toys." }),
 		UI.Button("Check Gingerbread House", "check_gingerbread_house"),
 	}, { Right = true }),
 
 	UI.Folder("Gummy Beacon", {
-		UI.Switch("Auto Gummy Beacon", "gummy_beacon", false),
+		UI.Switch("Auto Gummy Beacon", "gummy_beacon", false, { Tooltip = "Requires Auto Toys." }),
 		UI.Switch("Auto Activate", "gummy_beacon_activate", false),
 		UI.Dropdown(
 			"Allowed Fields",
@@ -81,29 +81,29 @@ return UI.Tab("Toys", "rbxassetid://10747361919", {
 	}, { Right = true }),
 
 	UI.Folder("Dispensers", {
-		UI.Switch("Auto Blueberry Dispenser", "dispenser_blueberry", false, { Group = true }),
-		UI.Switch("Auto Honey Dispenser", "dispenser_honey", false, { Group = true }),
-		UI.Switch("Auto Strawberry Dispenser", "dispenser_strawberry", false, { Group = true }),
-		UI.Switch("Auto Treat Dispenser", "dispenser_treat", false, { Group = true }),
-		UI.Switch("Auto Coconut Dispenser", "dispenser_coconut", false),
-		UI.Switch("Auto Ant Pass Dispenser", "dispenser_antpass", false),
-		UI.Switch("Auto Robo Pass Dispenser", "dispenser_robopass", false),
-		UI.Switch("Auto Royal Jelly Dispenser", "dispenser_royaljelly", false, { Cannon = true }),
-		UI.Switch("Auto Glue Dispenser", "dispenser_glue", false),
+		UI.Switch("Auto Blueberry Dispenser", "dispenser_blueberry", false, { Tooltip = "Requires Auto Toys.", Group = true }),
+		UI.Switch("Auto Honey Dispenser", "dispenser_honey", false, { Tooltip = "Requires Auto Toys.", Group = true }),
+		UI.Switch("Auto Strawberry Dispenser", "dispenser_strawberry", false, { Tooltip = "Requires Auto Toys.", Group = true }),
+		UI.Switch("Auto Treat Dispenser", "dispenser_treat", false, { Tooltip = "Requires Auto Toys.", Group = true }),
+		UI.Switch("Auto Coconut Dispenser", "dispenser_coconut", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Ant Pass Dispenser", "dispenser_antpass", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Robo Pass Dispenser", "dispenser_robopass", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Royal Jelly Dispenser", "dispenser_royaljelly", false, { Tooltip = "Requires Auto Toys.", Cannon = true }),
+		UI.Switch("Auto Glue Dispenser", "dispenser_glue", false, { Tooltip = "Requires Auto Toys." }),
 	}),
 
 	UI.Folder("Memory Match", {
-		UI.Switch("Auto Memory Match", "memorymatch_basic", false),
-		UI.Switch("Auto Mega Memory Match", "memorymatch_mega", false),
-		UI.Switch("Auto Night Memory Match", "memorymatch_night", false),
-		UI.Switch("Auto Extreme Memory Match", "memorymatch_extreme", false),
-		UI.Switch("Auto Winter Memory Match", "memorymatch_winter", false, { ShowIf = { Id = IsBeesmas } }),
+		UI.Switch("Auto Memory Match", "memorymatch_basic", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Mega Memory Match", "memorymatch_mega", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Night Memory Match", "memorymatch_night", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Extreme Memory Match", "memorymatch_extreme", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Winter Memory Match", "memorymatch_winter", false, { Tooltip = "Requires Auto Toys.", ShowIf = { Id = IsBeesmas } }),
 		UI.Button("Configure Item Blacklist", "memorymatch_bl_open"),
 	}),
 
 	UI.Folder("Wind Shrine", {
-		UI.Switch("Auto Wind Shrine", "windshrine", false),
-		UI.Switch("Farm Winds", "winds_farm", false),
+		UI.Switch("Auto Wind Shrine", "windshrine", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Farm Winds", "winds_farm", false, { Tooltip = "Requires Auto Toys." }),
 		UI.Dropdown(
 			"Allowed Fields",
 			"winds_fields_bl",
@@ -122,16 +122,16 @@ return UI.Tab("Toys", "rbxassetid://10747361919", {
 	}),
 
 	UI.Folder("Stickers", {
-		UI.Switch("Auto Sticker Stacker", "stacker", false),
+		UI.Switch("Auto Sticker Stacker", "stacker", false, { Tooltip = "Requires Auto Toys." }),
 		UI.Switch("Use Tickets If No Sticker", "stacker_tickets", true),
 		UI.Button("Configure Stickers", "sticker_stacker_open"),
 
-		UI.Switch("Auto Discard Stickers", "stacker_discard", false, {
+		UI.Switch("Auto Discard Stickers", "stacker_discard", false, { Tooltip = "Requires Auto Toys.",
 			Confirm = "Permanently discard unplaced stickers selected in Configure Stickers (Discard)?",
 		}),
 		UI.Button("Configure Stickers", "sticker_discard_open"),
 
-		UI.Switch("Auto Sticker Printer", "printer", false, {
+		UI.Switch("Auto Sticker Printer", "printer", false, { Tooltip = "Requires Auto Toys.",
 			Confirm = "Spend selected Eggs in the Sticker Printer?",
 		}),
 		UI.Dropdown("Egg Types", "printer_eggs", {
@@ -163,11 +163,11 @@ return UI.Tab("Toys", "rbxassetid://10747361919", {
 	}),
 
 	UI.Folder("Dapper Bear Shop", {
-		UI.Switch("Auto Buy Beequips", "dapper", false),
+		UI.Switch("Auto Buy Beequips", "dapper", false, { Tooltip = "Requires Auto Toys." }),
 		UI.Slider("Allowed Slots", "dapper_slots", 1, 5, 5),
 		UI.Button("Beequips To Buy", "bqs_buy_open"),
 
-		UI.Switch("Auto Delete Beequips", "bq_del", false, {
+		UI.Switch("Auto Delete Beequips", "bq_del", false, { Tooltip = "Requires Auto Toys.",
 			Confirm = "Permanently delete unequipped beequips matching Configure Delete?",
 		}),
 		UI.Button("Configure Delete", "bqs_del_open"),
@@ -177,7 +177,7 @@ return UI.Tab("Toys", "rbxassetid://10747361919", {
 	}, { Right = true }),
 
 	UI.Folder("Nectar Condenser", {
-		UI.Switch("Auto Nectar Condenser", "condenser", false),
+		UI.Switch("Auto Nectar Condenser", "condenser", false, { Tooltip = "Requires Auto Toys." }),
 		UI.Dropdown("Nectars", "condenser_nectars", {
 			"Comforting",
 			"Motivating",

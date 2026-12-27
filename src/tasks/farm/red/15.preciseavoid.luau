@@ -10,6 +10,7 @@ const Group = Items.PreciseGroup
 const Bucket = Items.Precise
 
 const CheckRange = require("@s/tasks/farm/check_range")
+const FindField = require("@s/movement/field").Find
 const Hit = require("@s/utils/hit")
 
 const Services = require("@s/services")
@@ -30,7 +31,8 @@ Manager.Add("preciseavoid", function(context)
 	if not field then return false end
 	-- stylua: ignore end
 
-	const convert = StateConfig.convert_precise_stand
+	context.Precise = nil
+	const convert = StateConfig.convert_precise_stand and Capacity.Value > 0
 		and Pollen.Value / Capacity.Value * 100 >= StateConfig.convert_precise_stand_at
 
 	if not StateConfig.precise and not convert then
@@ -45,8 +47,9 @@ Manager.Add("preciseavoid", function(context)
 	-- Collect mark if <3 during scorching
 	if scorching_collect_all then
 		local count = 0
-		for _ in Items.PreciseMark do
-			count += 1
+		for mark_id in Items.PreciseMark do
+			const mark = Items.Mark[mark_id]
+			if mark and FindField(mark.Position) == field then count += 1 end
 		end
 
 		if count < 3 then
@@ -70,47 +73,44 @@ Manager.Add("preciseavoid", function(context)
 	local id, nearest_action
 	local nearest, nearestd
 
+	-- Classify every group before evaluating paths. A later red disk can block an earlier purple target.
+	const groups = {}
+	const now = os.clock()
+	if collectmark then
+		for i, target in Bucket do
+			const key = Group[i]
+			if key == nil or target.Field ~= field or target.End <= now then continue end
+			const group = groups[key] or { Count = 0, Touched = false }
+			groups[key] = group
+			group.Count += 1
+			if not target.Mark and target.Touched then group.Touched = true end
+		end
+	end
+
+	const candidates = {}
 	for i, instance in Bucket do
-		if instance.Touched or instance.Field ~= field or Collected[i] then
-			continue
+		if instance.Touched or instance.Field ~= field or Collected[i] or instance.End <= now then continue end
+		const group = groups[Group[i]]
+		if not collectmark or (group and group.Touched) then
+			candidates[i] = "Collect"
+		elseif group and group.Count == 3 and instance.Mark then
+			candidates[i] = "Purple"
+		else
+			const avoid = context.Avoid or {}
+			context.Avoid = avoid
+			avoid[instance.Position] = 8
 		end
+	end
 
-		local action = "Collect"
-		if collectmark then
-			action = nil
-			local group_amount = 0
-			const group = Group[i]
-
-			for instance2, group2 in Group do
-				if group == group2 then
-					group_amount += 1
-					const target = Bucket[instance2]
-
-					if target and not target.Mark and target.Touched then
-						action = "Collect"
-					end
-				end
-			end
-
-			if not action then
-				if group_amount == 3 and instance.Mark then
-					action = "Purple"
-				else
-					const avoid = context.Avoid or {}
-					context.Avoid = avoid
-
-					avoid[instance.Position] = 8
-				end
-			end
-		end
-
-		if action then
+	for i, action in candidates do
+		const instance = Bucket[i]
+		if instance then
 			const pos = instance.Position
 			const dx = pos.X - start_pos.X
 			const dz = pos.Z - start_pos.Z
 			const distance = dx * dx + dz * dz
 
-			if instance.End - os.clock() - 0.5 < distance / (speed * speed) then
+			if speed <= 0 or instance.End - now - 0.5 < math.sqrt(distance) / speed then
 				continue
 			end
 

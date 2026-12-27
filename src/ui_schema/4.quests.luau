@@ -65,7 +65,9 @@ return UI.Tab("Quests", "rbxassetid://10709781824", {
 		UI.Switch("Do Memory Match", "quest_memory_match", true),
 		UI.Switch("Share Jelly Beans", "quest_share_beans", false),
 		UI.Switch("Craft Items", "quest_craft", false),
-		UI.Switch("Use Items", "quest_items", false),
+		UI.Switch("Show Item Quest Reminders", "quest_items", false, {
+			Tooltip = "Show item-use objectives and progress in Console. Feed Bees and Royal Jelly have separate controls.",
+		}),
 		UI.Switch("Use Toys", "quest_toys", false),
 		UI.Switch("Use Tools", "quest_tools", false),
 

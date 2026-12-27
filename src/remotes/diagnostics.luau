@@ -304,10 +304,12 @@ const function Run(): DiagnosticsReport
 	const summary = Telemetry.FormatSummary(if cache_ok then cache else nil)
 	const ws_bad = snap.WalkSpeed.Attempted >= 20
 		and ((snap.WalkSpeed.AttemptedConfirmed / snap.WalkSpeed.Attempted) < 0.99
-			or (snap.WalkSpeed.Unconfirmed / snap.WalkSpeed.Attempted) >= 0.01)
+			or (snap.WalkSpeed.Unconfirmed / snap.WalkSpeed.Attempted) >= 0.01
+			or (snap.WalkSpeed.SweptTouched >= 20 and snap.WalkSpeed.GhostTouches / snap.WalkSpeed.SweptTouched >= 0.01))
 	const tw_bad = snap.Tween.Attempted >= 20
 		and ((snap.Tween.AttemptedConfirmed / snap.Tween.Attempted) < 0.99
-			or (snap.Tween.Unconfirmed / snap.Tween.Attempted) >= 0.01)
+			or (snap.Tween.Unconfirmed / snap.Tween.Attempted) >= 0.01
+			or (snap.Tween.SweptTouched >= 20 and snap.Tween.GhostTouches / snap.Tween.SweptTouched >= 0.01))
 	if ws_bad or tw_bad then
 		add("Token Pickup Telemetry", "WARN", summary)
 	else

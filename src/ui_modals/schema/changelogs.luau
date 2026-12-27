@@ -1,5 +1,15 @@
 return {
 	{
+		Version = "v1.18.0 (Atlas Clean — Balloon Timing and Token Contact)",
+		Changes = {
+			"Due hive balloons take priority over instant items and farm buffs. Hive trips recheck ownership, height, distance and cancellation.",
+			"WalkSpeed brakes during token contact and recenters after drift. Tween follows token height on slopes. The default hold remains 500 ms.",
+			"Protected profile renames and private setting updates. Added particle controls, nearby combo detours and Auto Toys dependency hints.",
+			"Checked shrine eligibility and quest quantities, material overrides, mature quest and reward planters, precise groups and flame paths.",
+			"Switch directly between amulet, beequip and RBC filter modes. Item quest reminders show progress in Console. Homepage is marked inactive.",
+		},
+	},
+	{
 		Version = "v1.17.5 (Atlas Clean — Extended Token Hold Dwell)",
 		Changes = {
 			"Raised token_hold_ms default 300 -> 500 ms and max 1000 -> 2000 ms across Settings -> Movement, movement/init.luau (Tween HoldAt & WalkSpeed hold), and duped/{19,20,22}.luau (still exits immediately on Collect/Destroy)",

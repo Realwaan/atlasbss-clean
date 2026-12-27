@@ -26,12 +26,16 @@ end
 type AutoloadMap = { [string]: { string }? }
 local autoload_map: AutoloadMap = {}
 
-if isfile(AUTOLOAD_PATH) then
+const can_read, exists = pcall(isfile, AUTOLOAD_PATH)
+local writable = can_read
+if can_read and exists then
+	writable = false
 	const ok, raw = pcall(readfile, AUTOLOAD_PATH)
 
 	if ok then
 		const ok2, map = pcall(HttpService.JSONDecode, HttpService, raw)
 		if ok2 and type(map) == "table" then
+			writable = true
 			for key, entry in map do
 				if type(key) == "string" and key ~= "" and type(entry) == "table" then
 					const config, username = entry[1], entry[2]
@@ -45,9 +49,16 @@ if isfile(AUTOLOAD_PATH) then
 end
 
 const own_entry = autoload_map[OWN_ID]
-const alias = autoload_map[Player.Name]
+local alias = nil
+for key, entry in autoload_map do
+	if key ~= OWN_ID and key:lower() == Player.Name:lower() then
+		alias = entry
+		autoload_map[key] = nil
+	end
+end
 
 const function save_autoload_file(map: AutoloadMap): (boolean, string?)
+	if not writable then return false, "Cannot overwrite unreadable autoload map" end
 	const ok, err = pcall(function()
 		writefile(AUTOLOAD_PATH, HttpService:JSONEncode(map))
 	end)
@@ -63,9 +74,6 @@ if not own_entry or own_entry[2] ~= Player.Name or alias then
 		Player.Name,
 	}
 
-	if alias then
-		autoload_map[Player.Name] = nil
-	end
 
 	-- stylua: ignore start
 	const ok, err = save_autoload_file(autoload_map)
@@ -97,13 +105,13 @@ end
 const function Add(username: string): (boolean, string?)
 	if username == "" then
 		return false, "Username cannot be empty"
-	elseif username == Player.Name then
+	elseif username:lower() == Player.Name:lower() then
 		return false, "Cannot add your own username"
 	elseif autoload_map[username] then
 		return false, "Username already added"
 	else
 		for _, data in autoload_map do
-			if data[2] == username then
+			if data[2]:lower() == username:lower() then
 				return false, "Username already added"
 			end
 		end
@@ -149,10 +157,10 @@ end
 
 const function Select(username: string): (boolean, string?)
 	for user_id, data in autoload_map do
-		if data[2] == username then
+		if data[2]:lower() == username:lower() then
 			State.SelectedProfile = {
 				UserId = user_id,
-				Username = username,
+				Username = data[2],
 				Autoload = data[1],
 			}
 			return true, nil
@@ -201,15 +209,15 @@ const function LoadPlayerConfig(load_config: (string) -> (boolean, string?))
 	end
 end
 
-const function Redirect(name: string, replacement: string): (boolean, string?)
+const function Redirect(name: string, replacement: string): (boolean, string?, boolean?)
 	if not Config.ValidateName(name) or not Config.ValidateName(replacement) or name:lower() == replacement:lower() then
-		return false, "Invalid config redirect"
+		return false, "Invalid config redirect", false
 	end
 	const old_map = autoload_map
 	local updated: AutoloadMap?
 
 	for index, entry in old_map do
-		if entry and entry[1] == name then
+		if entry and entry[1]:lower() == name:lower() then
 			const map = updated or table.clone(old_map)
 			map[index] = { replacement, entry[2] }
 			updated = map
@@ -217,13 +225,14 @@ const function Redirect(name: string, replacement: string): (boolean, string?)
 	end
 
 	if updated then
-		if not isfile(`atlas/{replacement}.json`) then
-			return false, "Cannot redirect to a missing config"
+		const ok_file, found = pcall(isfile, `atlas/{replacement}.json`)
+		if not ok_file or not found then
+			return false, "Cannot redirect to a missing config", false
 		end
 
 		-- stylua: ignore start
 		const ok, err = save_autoload(updated)
-		if not ok then return false, err end
+		if not ok then return false, err, false end
 	end
 
 	const selected = State.SelectedProfile
@@ -232,17 +241,18 @@ const function Redirect(name: string, replacement: string): (boolean, string?)
 	if not ok and updated then
 		const ok2, err2 = save_autoload(old_map)
 		if not ok2 then
-			if selected.Autoload == name then
+			if selected.Autoload:lower() == name:lower() then
 				selected.Autoload = replacement
 			end
 
-			return false, `{err}\n{err2}`
+			-- The new map still references the copy. Never remove it on a failed rollback.
+			return false, `{err}\n{err2}`, true
 		end
-	elseif ok and updated and selected.Autoload == name then
+	elseif ok and updated and selected.Autoload:lower() == name:lower() then
 		selected.Autoload = replacement
 	end
 
-	return ok, if ok then nil else `Failed to delete config file: {err}`
+	return ok, if ok then nil else `Failed to delete config file: {err}`, false
 end
 
 return {

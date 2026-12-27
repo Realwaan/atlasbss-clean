@@ -118,7 +118,7 @@ const function get_quest_type(task_info: Types.QuestTask): string?
 		if task_info.Item == "RoyalJelly" then
 			return if StateConfig.quest_rj then "RJ" else nil
 		else
-			return if (StateConfig.quest_items or StateConfig.quest_feed_bees) then "Items" else nil
+			return if StateConfig.quest_items or StateConfig.quest_feed_bees then "Items" else nil
 		end
 	elseif task_info.Type == "Have Bees" then
 		return if StateConfig.quest_level_bees and task_info.Level then "Level" else nil
@@ -260,8 +260,6 @@ const function Refresh(cache: Types.ClientStatCache?, prefetched_progress: { [st
 						else
 							continue
 						end
-					elseif quest_type == "Items" and not StateConfig.quest_feed_bees then
-						continue
 					end
 
 					local description = task_info.Description
@@ -272,7 +270,8 @@ const function Refresh(cache: Types.ClientStatCache?, prefetched_progress: { [st
 						continue
 					end
 
-					if quest_type == "Items" and not string.find(description, "Feed", 1, true) then
+					const feed = quest_type == "Items" and string.find(description, "Feed", 1, true) ~= nil
+					if quest_type == "Items" and not (if feed then StateConfig.quest_feed_bees else StateConfig.quest_items) then
 						continue
 					end
 
@@ -336,7 +335,7 @@ const function Refresh(cache: Types.ClientStatCache?, prefetched_progress: { [st
 							table.insert(list, quest)
 						end
 					elseif quest_type == "Items" then
-						quest.Type = "Feed"
+						quest.Type = if feed then "Feed" else "ItemReminder"
 						quest.Item = task_info.Item
 						quest.Progress = task_prog
 						table.insert(priority, quest)

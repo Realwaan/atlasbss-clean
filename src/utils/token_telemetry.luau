@@ -382,7 +382,7 @@ end
 const function FormatSummary(cache: any?): string
 	const delta = if cache then GetTotalsDelta(cache) else nil
 	const tail = if delta ~= nil then ` | Totals.Collectibles d=+{delta}` else ""
-	return `{format_mode("WS", stats.WalkSpeed)} | {format_mode("TW", stats.Tween)} | false=0%{tail}`
+	return `{format_mode("WS", stats.WalkSpeed)} | {format_mode("TW", stats.Tween)}{tail}`
 end
 
 const function Reset(cache: any?)

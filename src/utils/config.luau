@@ -14,7 +14,8 @@ const validate_name = Config.ValidateName
 const DEFAULT = "default"
 
 const function ListConfigs(): { string }
-	if not isfolder("atlas") then
+	const ok_dir, found = pcall(isfolder, "atlas")
+	if not ok_dir or not found then
 		return { DEFAULT }
 	end
 
@@ -25,6 +26,7 @@ const function ListConfigs(): { string }
 
 	const names = {}
 	for _, path in files do
+		if type(path) ~= "string" then continue end
 		const name = path:match("([^/\\]+)%.json$")
 		if name and validate_name(name) then
 			table.insert(names, name)
@@ -43,7 +45,9 @@ const function CreateConfig(name: string): (boolean, string?)
 	const ok, err = validate_name(name)
 	if not ok then return false, err end
 
-	if isfile(`atlas/{name}.json`) then
+	const checked, exists = pcall(isfile, `atlas/{name}.json`)
+	if not checked then return false, "Cannot check config file" end
+	if exists then
 		return false, "Config already exists"
 	end
 
@@ -64,7 +68,8 @@ const function DeleteConfig(name: string): (boolean, string?)
 
 	-- stylua: ignore start
 	const path = `atlas/{name}.json`
-	if not isfile(path) then return false, "Config file not found" end
+	const checked, exists = pcall(isfile, path)
+	if not checked or not exists then return false, "Config file not found" end
 
 	const ok, err = Autoload.Redirect(name, State.ActiveConfig)
 	if not ok then return false, err end
@@ -79,7 +84,8 @@ const function read_config(name: string, save: boolean): (string?, string?)
 
 	-- stylua: ignore start
 	const path = `atlas/{name}.json`
-	if not isfile(path) then return nil, "Config file not found" end
+	const checked, exists = pcall(isfile, path)
+	if not checked or not exists then return nil, "Config file not found" end
 	-- stylua: ignore end
 
 	if save then
@@ -97,7 +103,7 @@ const function read_config(name: string, save: boolean): (string?, string?)
 end
 
 const function copy_config(name: string, new_name: string): (boolean, string?)
-	const raw, err = read_config(name, name == State.ActiveConfig)
+	const raw, err = read_config(name, name:lower() == State.ActiveConfig:lower())
 
 	if raw == nil then
 		return false, err
@@ -115,7 +121,9 @@ const function DuplicateConfig(name: string): (boolean, string?)
 	while true do
 		const allowed, err = validate_name(new_name)
 		if not allowed then return false, err end
-		if not isfile(`atlas/{new_name}.json`) then break end
+		const checked, exists = pcall(isfile, `atlas/{new_name}.json`)
+		if not checked then return false, "Cannot check config file" end
+		if not exists then break end
 		index += 1
 		new_name = `{name}_copy{index}`
 	end
@@ -136,17 +144,25 @@ const function RenameConfig(old_name: string, new_name: string): (boolean, strin
 	const ok, err = validate_name(new_name)
 	if not ok then return false, err end
 
-	if isfile(`atlas/{new_name}.json`) then
+	const path = `atlas/{new_name}.json`
+	const checked, exists = pcall(isfile, path)
+	if not checked then return false, "Cannot check config file" end
+	if exists or old_name:lower() == new_name:lower() then
 		return false, "Config already exists"
 	end
 
 	const ok2, err2 = copy_config(old_name, new_name)
 	if not ok2 then return false, err2 end
 
-	const ok3, err3 = Autoload.Redirect(old_name, new_name)
-	if not ok3 then return false, err3 end
+	const ok3, err3, keep_copy = Autoload.Redirect(old_name, new_name)
+	if not ok3 then
+		if not keep_copy and not pcall(delfile, path) then
+			return false, `{err3} (could not remove {new_name} copy)`
+		end
+		return false, err3
+	end
 
-	if State.ActiveConfig == old_name then
+	if State.ActiveConfig:lower() == old_name:lower() then
 		State.ActiveConfig = new_name
 	end
 
@@ -158,7 +174,8 @@ const function SaveToConfig(name: string): (boolean, string?)
 	const valid, reason = validate_name(name)
 	if not valid then return false, reason end
 
-	if not isfile(`atlas/{name}.json`) then
+	const checked, exists = pcall(isfile, `atlas/{name}.json`)
+	if not checked or not exists then
 		return false, "Config file not found"
 	end
 

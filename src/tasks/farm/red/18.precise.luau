@@ -3,6 +3,7 @@ const State = require("@s/state")
 
 const StateConfig = require("@s/core/config").State
 const FarmParticle = require("@s/movement").FarmParticle
+const FindField = require("@s/movement/field").Find
 const Hit = require("@s/utils/hit")
 
 const Items = require("@s/listeners/state").Items
@@ -30,7 +31,7 @@ Manager.Add("precise", function(context)
 		return true
 	end
 
-	local convert = StateConfig.convert_precise_stand
+	local convert = StateConfig.convert_precise_stand and Capacity.Value > 0
 		and Pollen.Value / Capacity.Value * 100 >= StateConfig.convert_precise_stand_at
 
 	local id = data.ID
@@ -62,7 +63,7 @@ Manager.Add("precise", function(context)
 				end
 			end
 
-			convert = StateConfig.convert_precise_stand
+			convert = StateConfig.convert_precise_stand and Capacity.Value > 0
 				and Pollen.Value / Capacity.Value * 100 >= StateConfig.convert_precise_stand_at
 
 			Collected[id] = true
@@ -90,7 +91,7 @@ Manager.Add("precise", function(context)
 		local best_dist_sq = math.huge
 		for mark_id in PreciseMarks do
 			const mark = Marks[mark_id]
-			if mark and mark.Position then
+			if mark and mark.Position and State.FieldName and FindField(mark.Position) == State.FieldName then
 				const mpos = mark.Position
 				if context.Avoid and Hit(context.Avoid, rpos, mpos) then
 					continue
@@ -104,17 +105,19 @@ Manager.Add("precise", function(context)
 				end
 			end
 		end
-		if nearest_mark_pos and FarmParticle(nearest_mark_pos, 4, Marks, nearest_mark_id, nil, true) then
+		if nearest_mark_pos and FarmParticle(nearest_mark_pos, 4, Marks, nearest_mark_id) then
 			context.Priority = Manager.Priorities.preciseavoid
 			WaitWhile(function()
 				return not context.Cancelled
 					and not context.Cancelled2
-					and next(PreciseMarks) ~= nil
+					and PreciseMarks[nearest_mark_id] ~= nil
 					and not GetBuffInfo("Scorching Star Aura")
 			end, 3)
 			return true
 		end
-	elseif convert then
+	end
+
+	if convert then
 		-- stylua: ignore start
 		const field = State.FieldName
 		if not field then return false end
@@ -122,7 +125,8 @@ Manager.Add("precise", function(context)
 
 		const root = State.Root
 		const speed = State.Humanoid.WalkSpeed
-		const speed_sq = speed * speed
+		const group = Items.PreciseGroup[id]
+		if speed <= 0 then return false end
 		const end_time = os.clock() + 4
 
 		while nearest and os.clock() < end_time and Heartbeat:Wait() do
@@ -138,11 +142,11 @@ Manager.Add("precise", function(context)
 			local id2, nearest2, nearestd2
 
 			for i, instance in Bucket do
+				if instance.Field ~= field or instance.End <= now or Items.PreciseGroup[i] ~= group then continue end
 				amount += 1
 
 				if
 					not instance.Touched
-					and instance.Field == field
 					and not Collected[i]
 					and not (avoid and Hit(avoid, rpos, instance.Position))
 				then
@@ -151,7 +155,7 @@ Manager.Add("precise", function(context)
 					const dz = ipos.Z - rz
 					const distance = dx * dx + dz * dz
 
-					if instance.End - now - 0.5 < distance / speed_sq then
+					if instance.End - now - 0.5 < math.sqrt(distance) / speed then
 						continue
 					end
 
@@ -164,7 +168,7 @@ Manager.Add("precise", function(context)
 				end
 			end
 
-			if amount > 2 and valid == 0 then
+			if group ~= nil and amount >= 3 and valid == 0 then
 				context.Priority = Manager.Priorities.preciseavoid
 
 				WaitWhile(function()

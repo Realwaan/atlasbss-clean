@@ -33,7 +33,7 @@ end
 if _G.dev == nil then _G.dev = false end
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.17.5"
+return "Atlas Clean v1.18.0"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -364,6 +364,24 @@ local function SaveSecrets()
 	return ok, if ok then nil else tostring(err)
 end
 
+local function notify_widgets(id, value)
+	local events_map = Events[id]
+
+	if events_map then
+		-- stylua: ignore start
+		local update = events_map.Update
+		if update then update(value) end
+		-- stylua: ignore end
+
+		-- A listener can remove itself or open a replacement widget during an update.
+		if #events_map.Listeners > 0 then
+			for _, listener in table.clone(events_map.Listeners) do
+				listener(value)
+			end
+		end
+	end
+end
+
 local function LoadSecrets()
 	local ok, decoded = pcall(function()
 		if not isfile(SECRETS_PATH) then return {} end
@@ -385,10 +403,9 @@ local function LoadSecrets()
 		local default = Defaults[id]
 		if default ~= nil then
 			local value = if not secrets_load_failed and decoded[id] ~= nil then decoded[id] else default
-			StateConfig[id] = value
-			local events_map = Events[id]
-			if events_map and events_map.Update then
-				events_map.Update(value)
+			if not values_equal(StateConfig[id], value) then
+				StateConfig[id] = value
+				notify_widgets(id, value)
 			end
 		end
 	end
@@ -512,21 +529,7 @@ local function Set(id, value, silent)
 	end
 
 	StateConfig[id] = value
-	local events_map = Events[id]
-
-	if events_map then
-		-- stylua: ignore start
-		local update = events_map.Update
-		if update then update(value) end
-		-- stylua: ignore end
-
-		-- A listener can remove itself or open a replacement widget during an update.
-		if #events_map.Listeners > 0 then
-			for _, listener in table.clone(events_map.Listeners) do
-				listener(value)
-			end
-		end
-	end
+	notify_widgets(id, value)
 
 	if not silent then
 		RunAction(id, value, old)
@@ -2736,6 +2739,10 @@ for i, material in List do
 	end
 end
 
+-- BuffDefs.Overrides. Consider stronger buffs first so a single pass cannot spend both.
+local POTION_OVERRIDES = { ["Red Extract"] = true, ["Blue Extract"] = true, Glue = true }
+local SMOOTHIE_ONLY = { Enzymes = true, Oil = true, ["Purple Potion"] = true, ["Tropical Drink"] = true }
+
 local function has_item_buff(name)
 	if name == "Cloud Vial" then
 		return GetBuffInfo("Cloud Boost") ~= nil or GetBuffInfo("Cloud Boost+") ~= nil
@@ -2775,12 +2782,18 @@ local function Run(
 	local now = workspace:GetServerTimeNow()
 	local pop, scorch, gummy
 
-	for _, material in active_list do
+	local smoothie = GetBuffInfo("Super Smoothie") ~= nil
+	local potion = GetBuffInfo("Purple Potion") ~= nil
+	for i = #active_list, 1, -1 do
+		local material = active_list[i]
 		if (eggs[material.EggType] or 0) <= 0 then
 			continue
 		end
 
 		local name = material.Name
+		if (POTION_OVERRIDES[name] and (potion or smoothie)) or (SMOOTHIE_ONLY[name] and smoothie) then
+			continue
+		end
 		local last = if times then times[name] else nil
 
 		local elapsed = if last then now - last else math.huge
@@ -2838,8 +2851,10 @@ local function Run(
 			end
 
 			local ok_use = pcall(Remotes.Event.PlayerActivesCommand, { Name = name })
-			if ok_use and times then
-				times[name] = now
+			if ok_use then
+				if name == "Super Smoothie" then smoothie = true end
+				if name == "Purple Potion" then potion = true end
+				if times then times[name] = now end
 			end
 		end
 	end
@@ -3597,7 +3612,7 @@ local function get_quest_type(task_info)
 		if task_info.Item == "RoyalJelly" then
 			return if StateConfig.quest_rj then "RJ" else nil
 		else
-			return if (StateConfig.quest_items or StateConfig.quest_feed_bees) then "Items" else nil
+			return if StateConfig.quest_items or StateConfig.quest_feed_bees then "Items" else nil
 		end
 	elseif task_info.Type == "Have Bees" then
 		return if StateConfig.quest_level_bees and task_info.Level then "Level" else nil
@@ -3739,8 +3754,6 @@ local function Refresh(cache, prefetched_progress)
 						else
 							continue
 						end
-					elseif quest_type == "Items" and not StateConfig.quest_feed_bees then
-						continue
 					end
 
 					local description = task_info.Description
@@ -3751,7 +3764,8 @@ local function Refresh(cache, prefetched_progress)
 						continue
 					end
 
-					if quest_type == "Items" and not string.find(description, "Feed", 1, true) then
+					local feed = quest_type == "Items" and string.find(description, "Feed", 1, true) ~= nil
+					if quest_type == "Items" and not (if feed then StateConfig.quest_feed_bees else StateConfig.quest_items) then
 						continue
 					end
 
@@ -3815,7 +3829,7 @@ local function Refresh(cache, prefetched_progress)
 							table.insert(list, quest)
 						end
 					elseif quest_type == "Items" then
-						quest.Type = "Feed"
+						quest.Type = if feed then "Feed" else "ItemReminder"
 						quest.Item = task_info.Item
 						quest.Progress = task_prog
 						table.insert(priority, quest)
@@ -4796,26 +4810,25 @@ local function normalize_egg_key(raw)
 	return (raw:gsub("[%s%-]", ""))
 end
 
-local function TryDonate(cache)
-	if StateConfig["windshrine"] ~= true then
-		return false
-	end
-	if get_shrine_cooldown_remaining(cache) > 0 then
-		return false
-	end
+local function donatable(item_key)
+	local ok, def = pcall(function()
+		return require(Services.ReplicatedStorage.EggTypes).Get(item_key)
+	end)
+	return ok and type(def) == "table" and def.DonatableToWindShrine == true
+end
 
-	local raw_item = StateConfig["windshrine_item"]
-	local raw_amt = StateConfig["windshrine_amount"]
-	if type(raw_item) ~= "string" or raw_item == "" then
+local function donate(cache, raw_item, amount, partial)
+	if raw_item == "" or not (amount >= 1 and amount < math.huge) or get_shrine_cooldown_remaining(cache) > 0 then
 		return false
 	end
-	local amount = if type(raw_amt) == "number" then math.max(1, math.floor(raw_amt)) else 1
 	local eggs = if type(cache) == "table" and type(cache.Eggs) == "table" then cache.Eggs else nil
 	if not eggs then
 		return false
 	end
 	local item_key = if eggs[raw_item] ~= nil then raw_item else normalize_egg_key(raw_item)
 	local have = eggs[item_key] or 0
+	if type(have) ~= "number" or have < 1 or not donatable(item_key) then return false end
+	if partial then amount = math.min(amount, have) end
 	if have < amount then
 		return false
 	end
@@ -4835,10 +4848,18 @@ local function TryDonate(cache)
 	end
 
 	task.wait(0.25)
-	pcall(Remotes.Event.WindShrineDonation, item_key, amount)
+	if State.Context.Cancelled or (eggs[item_key] or 0) < amount then return false end
+	if not pcall(Remotes.Event.WindShrineDonation, item_key, amount) then return false end
 	pcall(Remotes.Event.WindShrineTrigger)
 	task.wait(0.8)
 	return true
+end
+
+local function TryDonate(cache)
+	local item = StateConfig["windshrine_item"]
+	local amt = StateConfig["windshrine_amount"]
+	if StateConfig["windshrine"] ~= true or type(item) ~= "string" then return false end
+	return donate(cache, item, if type(amt) == "number" then math.floor(amt) else 1)
 end
 
 local function FindBestWindsField()
@@ -4883,6 +4904,7 @@ end
 return {
 	GetShrineCooldownRemaining = get_shrine_cooldown_remaining,
 	TryDonate = TryDonate,
+	Donate = donate,
 	FindBestWindsField = FindBestWindsField,
 }
 end
@@ -11784,7 +11806,6 @@ local FAST_IGNORED = {
 	SnowballThrow = true,
 	SnowflakeBreeze = true,
 	SpotlightBeam = true,
-	StarSaw = true,
 	StarShowerGuide = true,
 	StickerTokenBeam = true,
 	SweepArch = true,
@@ -11798,7 +11819,7 @@ local function is_hidden(name)
 end
 
 local function on_event(name, t)
-	if FAST_IGNORED[name] then
+	if FAST_IGNORED[name] or (name == "StarSaw" and is_hidden("Star Saw")) then
 		return
 	end
 
@@ -11900,6 +11921,8 @@ local function on_event(name, t)
 		if State.Status == "farm" and t1 and t1.Name == "rbc" then
 			Context.Cancelled2 = true
 		end
+		-- Keep the avoidance data even when the visual is hidden.
+		if is_hidden("Cog Saw Projectiles") then return end
 	elseif name == "FallingCoconut" then
 		local data = t
 		local radius = data.Radius
@@ -13637,7 +13660,7 @@ local TWEEN_TOKEN_ARRIVE_XZ_SQ = 4.0 -- 2.0 studs XZ
 local TWEEN_TOKEN_ARRIVE_3D_SQ = 16.0 -- < 4.0 studs 3D (strictly inside BSS < 5.0 stud sphere)
 local WALK_TOKEN_ARRIVE_XZ_SQ = 9.0 -- 3.0 studs XZ (core chord >=8 studs through BSS 5.0-stud sphere)
 local WALK_TOKEN_ARRIVE_3D_SQ = 17.64 -- 4.2 studs 3D (strictly inside BSS < 5.0 stud sphere)
-local WALK_HOLD_RECENTER_XZ_SQ = 9.0 -- recenter if momentum exits 3.0-stud core pickup ring
+local WALK_HOLD_RECENTER_XZ_SQ = 2.25 -- aim inside 1.5 studs while dwelling
 
 local function get_token_hold_sec()
 	local raw = StateConfig["token_hold_ms"]
@@ -13660,10 +13683,10 @@ local function walk_move_scaled(humanoid, dx, dz, dist_sq, ws)
 		return 0
 	end
 	local dist = math.sqrt(dist_sq)
-	-- Full 100% WalkSpeed outside 4.5 studs; above 65 WS trim only in the final 3.0..4.5 studs (floor 55 studs/s)
+	-- Preserve full approach speed, then trim sooner at high WalkSpeed.
 	local scale = 1.0
 	if ws > 65 then
-		local brake_d = math.clamp((ws - 55) * 0.08, 3.0, 4.5)
+		local brake_d = math.clamp(ws * 0.048, 3.0, 7.5)
 		if dist < brake_d then
 			local min_scale = math.clamp(55 / ws, 0.35, 1.0)
 			local t = math.clamp((dist - 2.0) / math.max(brake_d - 2.0, 1.0), 0, 1)
@@ -13680,14 +13703,29 @@ local function resolve_tween_y(ty, player_y, has_bucket, is_cloud)
 	if field_pos then
 		local stand_y = field_pos.Y + 3.0
 		if math.abs(stand_y - player_y) <= 12 and (is_cloud or not has_bucket or ty == 0 or math.abs(ty - stand_y) <= 10) then
-			-- Keep a flat glide across the field plane; only dip if a token sits >3.5 studs below it
-			if ty > 0 and has_bucket and not is_cloud and (stand_y - ty) > 3.5 then
-				return ty + 3.0
+			if has_bucket and not is_cloud and ty ~= 0 then
+				if ty > stand_y + 2 then return ty + 1 end
+				if ty < stand_y - 2 then
+					-- Avoid sinking through the field for small dips, follow deeper slopes.
+					return math.min(ty + 3, math.max(stand_y - 1, ty + 1.5))
+				end
 			end
 			return stand_y
 		end
 	end
 	return player_y
+end
+
+local function token_height(ty, player_y)
+	local y = resolve_tween_y(ty, player_y, true, false)
+	return if math.abs(y - ty) > 3 then ty + 1.5 else y
+end
+
+local function brake_horizontal(root)
+	local v = root.AssemblyLinearVelocity
+	if v and (v.X ~= 0 or v.Z ~= 0) then
+		root.AssemblyLinearVelocity = Vector3.new(0, v.Y, 0)
+	end
 end
 
 local function FarmParticle(
@@ -13703,6 +13741,7 @@ local function FarmParticle(
 	local root = State.Root
 	local humanoid = State.Humanoid
 
+	if not root or not humanoid then return false end
 	local range_sq = range * range
 	local start = os.clock()
 	local static_pos = if moving then nil else target
@@ -13718,11 +13757,21 @@ local function FarmParticle(
 	local glide_hops = 0
 	local last_move_scale = 1.0
 	local attempt_logged = false
+	local function timeout(mode)
+		if Context.Cancelled or Context.Cancelled2 or State.Root ~= root or State.Humanoid ~= humanoid
+			or humanoid.Health <= 0 or not bucket or not id or not bucket[id] or not tokens_id_map or not (tokens_id_map)[id] then
+			return
+		end
+		if Telemetry.RecordTimeout(id, mode, TOKEN_RETRY_BACKOFF) >= 2 then
+			bucket[id] = nil
+		end
+	end
 	local player_pos = root.Position
 	local prev_pos = player_pos
 
 	while true do
-		if Context.Cancelled or Context.Cancelled2 or bucket and id and not bucket[id] then
+		if Context.Cancelled or Context.Cancelled2 or State.Root ~= root or State.Humanoid ~= humanoid
+			or humanoid.Health <= 0 or bucket and id and not bucket[id] then
 			return false
 		end
 		if bucket and id and tokens_id_map then
@@ -13772,7 +13821,7 @@ local function FarmParticle(
 		end
 
 		if use_tween and is_tracked_token then
-			local target_y = resolve_tween_y(ty, player_pos.Y, true, cloud)
+			local target_y = token_height(ty, player_pos.Y)
 			local dy_tok = ty - player_pos.Y
 			local dy_goal = math.abs(target_y - player_pos.Y)
 
@@ -13790,22 +13839,17 @@ local function FarmParticle(
 				end
 
 				if HoldAt then
-					HoldAt(hold_pos, get_token_hold_sec(), is_collected, true)
+					local function contact_target()
+						return if moving then (target).Position else target
+					end
+					HoldAt(hold_pos, get_token_hold_sec(), is_collected, true, nil, contact_target)
 				else
 					Heartbeat:Wait()
 				end
 
 				local end_pos = root.Position
 				Telemetry.RecordSweep(id, Vector3.new(tx, ty, tz), prev_pos.X, prev_pos.Y, prev_pos.Z, end_pos.X, end_pos.Y, end_pos.Z, "Tween")
-				if (tokens_id_map)[id] ~= nil and not Context.Cancelled and not Context.Cancelled2 then
-					local fails = Telemetry.RecordTimeout(id, "Tween", TOKEN_RETRY_BACKOFF)
-					if fails >= 2 then
-						local b_any = bucket
-						if b_any[id] ~= nil then
-							b_any[id] = nil
-						end
-					end
-				end
+				if StateConfig["tween_enabled"] and StateConfig["tween_farm"] then timeout("Tween") end
 				-- Return false just like walking when BSS server collects a token so run_fallback()
 				-- immediately chains to the next token instead of detouring to 34.flower
 				return false
@@ -13813,47 +13857,46 @@ local function FarmParticle(
 		elseif not use_tween and is_tracked_token then
 			local dy_tok = ty - player_pos.Y
 			local inside_3d = (distance + dy_tok * dy_tok) < WALK_TOKEN_ARRIVE_3D_SQ
-				or (distance <= 4.0 and math.abs(dy_tok) > 4.0)
 			if distance <= WALK_TOKEN_ARRIVE_XZ_SQ and inside_3d then
-				local hold_end = os.clock() + get_token_hold_sec()
+				local dwell = get_token_hold_sec()
+				local deadline = os.clock() + dwell + 0.5
+				local contact = 0
 				local cur_p = player_pos
-				local hold_prev = prev_pos
-				while os.clock() < hold_end do
-					if
-						Context.Cancelled
-						or Context.Cancelled2
-						or (bucket)[id] == nil
-						or (tokens_id_map)[id] == nil
+				while contact < dwell and os.clock() < deadline do
+					if Context.Cancelled or Context.Cancelled2 or State.Root ~= root or State.Humanoid ~= humanoid
+						or humanoid.Health <= 0 or not (bucket)[id] or not (tokens_id_map)[id]
 					then
-						break
+						return false
 					end
-					local cx, cz = static_x, static_z
-					if moving then
-						local mp = (target).Position
-						cx, cz = mp.X, mp.Z
+					local pos = if moving then (target).Position else target
+					local cx, cy, cz = pos.X - cur_p.X, pos.Y - cur_p.Y, pos.Z - cur_p.Z
+					local cd_sq = cx * cx + cz * cz
+					-- Stop horizontal slide without fighting jumps or gravity. Steer gently back to center.
+					local velocity = root.AssemblyLinearVelocity
+					if cd_sq <= WALK_HOLD_RECENTER_XZ_SQ or (velocity and velocity.X ^ 2 + velocity.Z ^ 2 > 144) then
+						brake_horizontal(root)
 					end
-					local cdx, cdz = cx - cur_p.X, cz - cur_p.Z
-					local cd_sq = cdx * cdx + cdz * cdz
 					if cd_sq > WALK_HOLD_RECENTER_XZ_SQ then
-						local ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
-						walk_move_scaled(humanoid, cdx, cdz, cd_sq, ws)
+						local ws = math.max(1, Kinematics.ClampSpeed(humanoid.WalkSpeed))
+						local scale = math.min(1 / math.sqrt(cd_sq), 12 / ws)
+						humanoid:Move(Vector3.new(cx * scale, 0, cz * scale), false)
 					else
 						humanoid:Move(Vector3.zero, false)
 					end
-					PreRender:Wait()
-					cur_p = root.Position
-					Telemetry.RecordSweep(id, Vector3.new(tx, ty, tz), hold_prev.X, hold_prev.Y, hold_prev.Z, cur_p.X, cur_p.Y, cur_p.Z, "WalkSpeed")
-					hold_prev = cur_p
-				end
-				if (tokens_id_map)[id] ~= nil and not Context.Cancelled and not Context.Cancelled2 then
-					local fails = Telemetry.RecordTimeout(id, "WalkSpeed", TOKEN_RETRY_BACKOFF)
-					if fails >= 2 then
-						local b_any = bucket
-						if b_any[id] ~= nil then
-							b_any[id] = nil
-						end
+					local dt = PreRender:Wait()
+					local next_p = root.Position
+					Telemetry.RecordSweep(id, pos, cur_p.X, cur_p.Y, cur_p.Z, next_p.X, next_p.Y, next_p.Z, "WalkSpeed")
+					local nx, ny, nz = next_p.X - pos.X, next_p.Y - pos.Y, next_p.Z - pos.Z
+					if cd_sq <= WALK_TOKEN_ARRIVE_XZ_SQ and cd_sq + cy * cy < WALK_TOKEN_ARRIVE_3D_SQ
+						and nx * nx + nz * nz <= WALK_TOKEN_ARRIVE_XZ_SQ
+						and nx * nx + ny * ny + nz * nz < WALK_TOKEN_ARRIVE_3D_SQ then
+						contact += math.clamp(dt, 0, 0.1)
+					else
+						contact = 0
 					end
+					cur_p = next_p
 				end
+				timeout("WalkSpeed")
 				return false
 			end
 		elseif distance < range_sq then
@@ -13894,14 +13937,16 @@ local function FarmParticle(
 		if use_tween then
 			glide_hops += 1
 			if glide_hops > max_glide_hops then
-				if remove and bucket and id then
+				if is_tracked_token then
+					timeout("Tween")
+				elseif remove and bucket and id then
 					local b_any = bucket
 					b_any[id] = nil
 				end
 				return false
 			end
 
-			local target_y = resolve_tween_y(ty, player_pos.Y, bucket ~= nil, cloud)
+			local target_y = if is_tracked_token then token_height(ty, player_pos.Y) else resolve_tween_y(ty, player_pos.Y, bucket ~= nil, cloud)
 			local should_abort = if bucket ~= nil and id ~= nil
 				then function()
 					if not (bucket)[id] then
@@ -13915,19 +13960,21 @@ local function FarmParticle(
 				else nil
 			local dyn_target = if moving
 				then function()
-					return (target).Position
+					local p = (target).Position
+					return if is_tracked_token then Vector3.new(p.X, token_height(p.Y, root.Position.Y), p.Z) else p
 				end
 				else nil
 
 			local goal = Vector3.new(tx, target_y, tz)
 			local ok = if GlideTo
-				then GlideTo(goal, StateConfig["tween_speed"], should_abort, dyn_target, true)
+				then GlideTo(goal, StateConfig["tween_speed"], should_abort, dyn_target, not is_tracked_token)
 				else TweenTo(goal, StateConfig["tween_speed"], false, true, should_abort)
 			if is_tracked_token then
 				local end_pos = root.Position
 				Telemetry.RecordSweep(id, Vector3.new(tx, ty, tz), prev_pos.X, prev_pos.Y, prev_pos.Z, end_pos.X, end_pos.Y, end_pos.Z, "Tween")
 			end
 			if not ok then
+				if is_tracked_token and StateConfig["tween_enabled"] and StateConfig["tween_farm"] then timeout("Tween") end
 				return false
 			end
 			walking = true
@@ -13980,6 +14027,7 @@ local function FarmParticle(
 					local ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
 					local expected = math.max(1.0, ws * math.max(last_move_scale, 0.2) * 0.12) * win_dt
 					if (win_start_dist - cur_dist) < expected then
+						if is_tracked_token then timeout("WalkSpeed") end
 						return false
 					end
 					win_start_dist = cur_dist
@@ -17243,6 +17291,9 @@ local function GlideTo(
 		if StateConfig["camera_comfort"] then State.TweenCameraFrame = true end
 		local dt = wait_visual_step()
 
+		if State.Root ~= root or Stopped(humanoid) or Context.Cancelled2 then
+			return false
+		end
 		local cur_pos = root.Position
 		local cur_goal_y = resolve_glide_y(cur_target, cur_pos.Y, lock_field_y)
 		local cdx = cur_target.X - cur_pos.X
@@ -17296,7 +17347,8 @@ local function GlideTo(
 	local final_pos = root.Position
 	local fdx = cur_target.X - final_pos.X
 	local fdz = cur_target.Z - final_pos.Z
-	return (fdx * fdx + fdz * fdz) <= (FIELD_ARRIVAL_RADIUS * FIELD_ARRIVAL_RADIUS)
+	local fdy = resolve_glide_y(cur_target, final_pos.Y, lock_field_y) - final_pos.Y
+	return math.abs(fdy) <= 0.5 and (fdx * fdx + fdz * fdz) <= (FIELD_ARRIVAL_RADIUS * FIELD_ARRIVAL_RADIUS)
 end
 
 local function TweenTo(
@@ -17377,7 +17429,9 @@ local function TweenTo(
 			Stopped(humanoid)
 			or not State.Active
 			or (not force and StateConfig["tween_enabled"] ~= true)
-			or (in_field and (Context.Cancelled2 or StateConfig["tween_farm"] ~= true))
+			or State.Root ~= root
+			or State.Humanoid ~= humanoid
+			or (in_field and (Context.Cancelled2 or StateConfig["tween_enabled"] ~= true or StateConfig["tween_farm"] ~= true))
 			or (should_abort ~= nil and should_abort())
 		then
 			aborted = true
@@ -17426,7 +17480,8 @@ local function HoldAt(
 	max_duration,
 	is_done,
 	in_field,
-	exact_fallback
+	exact_fallback,
+	contact_target
 )
 	local humanoid = State.Humanoid
 	local root = State.Root
@@ -17459,7 +17514,9 @@ local function HoldAt(
 		if
 			Stopped(humanoid)
 			or not State.Active
-			or (in_field and (Context.Cancelled2 or StateConfig["tween_farm"] ~= true))
+			or State.Root ~= root
+			or State.Humanoid ~= humanoid
+			or (in_field and (Context.Cancelled2 or StateConfig["tween_enabled"] ~= true or StateConfig["tween_farm"] ~= true))
 		then
 			return false
 		end
@@ -17481,7 +17538,21 @@ local function HoldAt(
 			end
 		end)
 		zero_velocity(root)
-		wait_visual_step()
+		if contact_target then
+			-- Sample after physics. A render-frame CFrame write alone does not demonstrate contact.
+			Heartbeat:Wait()
+			if is_done() then return true end
+			local p, t = root.Position, contact_target()
+			if t.X ~= target.X or t.Z ~= target.Z then
+				goal_cf = make_yaw_cf(Vector3.new(t.X, t.Y + 1, t.Z), hold_yaw)
+			end
+			local dx, dy, dz = p.X - t.X, p.Y - t.Y, p.Z - t.Z
+			if dx * dx + dy * dy + dz * dz >= 16 then
+				deadline = math.min(start + max_duration + 0.5, os.clock() + max_duration)
+			end
+		else
+			wait_visual_step()
+		end
 	end
 
 	return is_done()
@@ -18319,10 +18390,12 @@ local function Run()
 	local summary = Telemetry.FormatSummary(if cache_ok then cache else nil)
 	local ws_bad = snap.WalkSpeed.Attempted >= 20
 		and ((snap.WalkSpeed.AttemptedConfirmed / snap.WalkSpeed.Attempted) < 0.99
-			or (snap.WalkSpeed.Unconfirmed / snap.WalkSpeed.Attempted) >= 0.01)
+			or (snap.WalkSpeed.Unconfirmed / snap.WalkSpeed.Attempted) >= 0.01
+			or (snap.WalkSpeed.SweptTouched >= 20 and snap.WalkSpeed.GhostTouches / snap.WalkSpeed.SweptTouched >= 0.01))
 	local tw_bad = snap.Tween.Attempted >= 20
 		and ((snap.Tween.AttemptedConfirmed / snap.Tween.Attempted) < 0.99
-			or (snap.Tween.Unconfirmed / snap.Tween.Attempted) >= 0.01)
+			or (snap.Tween.Unconfirmed / snap.Tween.Attempted) >= 0.01
+			or (snap.Tween.SweptTouched >= 20 and snap.Tween.GhostTouches / snap.Tween.SweptTouched >= 0.01))
 	if ws_bad or tw_bad then
 		add("Token Pickup Telemetry", "WARN", summary)
 	else
@@ -19034,17 +19107,45 @@ local function has_active_balloon(cache)
 	return type(hb.Pollen) ~= "number" or hb.Pollen > 0
 end
 
+-- HiveReach resolves Honeycomb.Platform.Value to the model used by Hives.ButtonEffect.
+-- Only its nested Platform part supplies coordinates. SpawnPos can be outside nearHive.
 local function hive_target_pos(platform)
-	if platform then
-		local pad = if typeof(platform) == "Instance" and type(platform.FindFirstChild) == "function"
-			then platform:FindFirstChild("Platform")
-			elseif type(platform) == "table" and type(platform.FindFirstChild) == "function" then platform:FindFirstChild("Platform")
-			else nil
-		if pad and (pad.Position ~= nil) then
-			return pad.Position + UP_3
-		end
+	if not platform then return nil end
+	local pad = platform:FindFirstChild("Platform")
+	if not pad or not pad:IsA("BasePart") then return nil end
+	local owner = platform:FindFirstChild("PlayerRef")
+	if not owner or owner.Value ~= Player then return nil end
+	return pad.Position + UP_3
+end
+
+local function near_hive(goal, radius)
+	local primary = State.Character and State.Character.PrimaryPart or State.Root
+	if not primary then return false end
+	local pos = primary.Position
+	local dx, dz = pos.X - goal.X, pos.Z - goal.Z
+	local height = pos.Y - (goal.Y - 3)
+	return height >= 0 and height < 40 and dx * dx + dz * dz <= radius * radius
+end
+
+local function interrupted()
+	return Context.Cancelled == true or Context.Cancelled2 == true or Context.IgnoreConvert == true
+end
+
+local function active_buff(name, now)
+	local tile = Remotes.GetBuffTile(name)
+	if tile and type(tile.TimerStart) == "number" and type(tile.TimerDur) == "number" then
+		return tile.TimerStart + tile.TimerDur > now
 	end
-	return Player.SpawnPos.Value.Position
+	return Remotes.GetBuffInfo(name) ~= nil
+end
+
+local function blessing_seconds(now)
+	local tile = Remotes.GetBuffTile("Balloon Blessing")
+	local start = if tile and type(tile.TimerStart) == "number" then tile.TimerStart else Remotes.GetBuffInfo("Balloon Blessing")
+	if type(start) ~= "number" then return 0 end
+	local dur = if tile and tile.TimerStart == start and type(tile.TimerDur) == "number" and tile.TimerDur > 0
+		then tile.TimerDur else 3600
+	return math.max(0, start + dur - math.floor(now))
 end
 
 local function should_convert_balloon_with_bag()
@@ -19061,13 +19162,9 @@ local function should_convert_balloon_with_bag()
 	end
 	-- Primary check: real BSS BuffDefs MaxDur = 9000 (2.5h), works even with Hide BSS UI
 	if type(tile.TimerStart) == "number" and type(tile.TimerDur) == "number" then
-		local now = if workspace and type(workspace.GetServerTimeNow) == "function"
-			then workspace:GetServerTimeNow()
-			else os.time()
+		local now = workspace:GetServerTimeNow()
 		local rem = tile.TimerDur - (now - tile.TimerStart)
-		if rem >= 9000 * 0.8 then
-			return true
-		end
+		return rem >= 9000 * 0.8
 	end
 	local bg = if tile.Obj then tile.Obj:FindFirstChild("BG") else nil
 	local bar = if bg then bg:FindFirstChild("Bar") else nil
@@ -19082,7 +19179,7 @@ local function try_field_converter(
 )
 	if
 		not (StateConfig.convert_honey and bag_percentage >= StateConfig.convert_honey_at)
-		or Remotes.GetBuffInfo("Festive Blessing")
+		or active_buff("Festive Blessing", now)
 	then
 		return false
 	end
@@ -19129,17 +19226,12 @@ local function prepare_balloon(
 		return "restart"
 	end
 
-	local root = State.Root
-	local near_hive = false
-	if root and hive_pos then
-		local dx, dz = root.Position.X - hive_pos.X, root.Position.Z - hive_pos.Z
-		near_hive = (dx * dx + dz * dz) <= 144
-	end
-	if not near_hive then
+	if interrupted() then return "restart" end
+	if not hive_pos or not near_hive(hive_pos, 10) then
 		if StateConfig.convert_reset then
 			reset()
-		elseif instant and StateConfig.convert_instant and StateConfig.convert_allowed_instants.Whirligig then
-			whirligig(times or Cache().PlayerActiveTimes)
+		elseif instant and StateConfig.convert_instant and StateConfig.convert_allowed_instants and StateConfig.convert_allowed_instants.Whirligig then
+			whirligig(times or {})
 		end
 	end
 
@@ -19175,8 +19267,10 @@ local function try_instant_convert(times, now, character, cache)
 				local swapped = StateConfig.convert_honey_mask_wreath == true
 					and not character:FindFirstChild("Honey Mask")
 					and Equip("Honey Mask")
+				if interrupted() then return true end
 				if Move(platform.Position + UP_3, "Honey Wreath") then
 					task.wait(0.2)
+					if interrupted() then return true end
 					pcall(Remotes.Button, "Toys", false, Player, wreath)
 					task.wait(0.6)
 				end
@@ -19189,6 +19283,7 @@ local function try_instant_convert(times, now, character, cache)
 	end
 
 	-- 2. Micro-Converter
+	if interrupted() then return true end
 	if allowed["Micro Converter"] == true then
 		local c = cache or Cache()
 		local count = if c and type(c.Eggs) == "table" then (c.Eggs["Micro-Converter"] or 0) else 0
@@ -19204,6 +19299,7 @@ local function try_instant_convert(times, now, character, cache)
 		local toys = get_toys()
 		if toys then
 			for _, cname in TICKET_CONVERTERS do
+				if interrupted() then return true end
 				local conv = toys:FindFirstChild(cname)
 				local platform = if conv then conv:FindFirstChild("Platform") else nil
 				if conv and platform and platform:IsA("BasePart") then
@@ -19216,6 +19312,7 @@ local function try_instant_convert(times, now, character, cache)
 					then
 						if Move(platform.Position + UP_3, cname) then
 							task.wait(0.2)
+							if interrupted() then return true end
 							pcall(Remotes.Button, "Toys", false, Player, conv)
 							task.wait(0.5)
 							return true
@@ -19235,29 +19332,40 @@ local function should_convert(
 	balloon_session,
 	hive_pos
 )
-	if Context.Cancelled or Context.Cancelled2 then
-		return nil
-	end
+	if interrupted() or not State.Root or not State.Character then return nil end
 
 	local bag_percentage = get_bag_percentage()
 	local honey_at = StateConfig.convert_honey_at
+	if not converting and bag_percentage < honey_at and not StateConfig.convert_balloon then return nil end
 
-	local cache = nil
-	if not converting and bag_percentage < honey_at then
-		if not StateConfig.convert_balloon then
-			return nil
-		end
-		cache = Cache()
-		if not has_active_balloon(cache) then
-			return nil
-		end
-	end
-
-	if instant and not cache then
-		cache = Cache()
-	end
+	local cache = Cache()
 	local times = if instant and cache then cache.PlayerActiveTimes else nil
 	local now = workspace:GetServerTimeNow()
+	local balloon = StateConfig.convert_balloon and has_active_balloon(cache)
+	local character = State.Character
+	local root = State.Root
+
+	-- An expiring blessing takes precedence over bag cooldowns, auras and instant items.
+	if balloon and (balloon_session or blessing_seconds(now) <= StateConfig.convert_balloon_at * 60) then
+		if converting then return "balloon" end
+		return prepare_balloon(instant, character, times, hive_pos)
+	end
+	if converting then
+		return if bag_percentage > 0 then "honey" else nil
+	end
+	if bag_percentage < honey_at then return nil end
+
+	local waited = not StateConfig.convert_wait or (lastfull ~= nil and os.clock() - lastfull >= StateConfig.convert_wait_time)
+	local can_travel = waited and (not StateConfig.convert_field or (State.FieldName ~= nil and FindField(root.Position) == State.FieldName))
+	if waited and not can_travel then
+		local rp, mp = root.Position, Shops.MasterRoomShop
+		local dx, dy, dz = rp.X - mp.X, rp.Y - mp.Y, rp.Z - mp.Z
+		can_travel = dx * dx + dy * dy + dz * dz < 400
+	end
+	if balloon and can_travel and should_convert_balloon_with_bag() then
+		return prepare_balloon(instant, character, times, hive_pos)
+	end
+	if not StateConfig.convert_honey then return nil end
 
 	if times then
 		local micro = times["Micro-Converter"]
@@ -19268,9 +19376,6 @@ local function should_convert(
 		end
 	end
 
-	local character = State.Character
-	local root = State.Root
-
 	if times and try_field_converter(times, bag_percentage, now, root) then
 		return nil
 	end
@@ -19278,10 +19383,10 @@ local function should_convert(
 	if
 		instant
 		and (
-			StateConfig.pop_star and (Remotes.GetBuffInfo("Pop Star Aura") or Remotes.GetBuffInfo("Tidal Surge"))
-			or StateConfig.scorching and Remotes.GetBuffInfo("Scorching Star Aura")
-			or StateConfig.gummy_star and Remotes.GetBuffInfo("Gummy Star Aura")
-			or Remotes.GetBuffInfo("Festive Blessing")
+			StateConfig.pop_star and (active_buff("Pop Star Aura", now) or active_buff("Tidal Surge", now))
+			or StateConfig.scorching and active_buff("Scorching Star Aura", now)
+			or StateConfig.gummy_star and active_buff("Gummy Star Aura", now)
+			or active_buff("Festive Blessing", now)
 		)
 	then
 		return nil
@@ -19298,83 +19403,27 @@ local function should_convert(
 		return nil
 	end
 
-	if converting and bag_percentage > 0 then
-		return "honey"
-	end
-
-	local balloon = nil
-	if StateConfig.convert_balloon then
-		if not cache then
-			cache = Cache()
-		end
-		if has_active_balloon(cache) then
-			balloon = cache.HiveBalloon
-		end
-	end
-
-	if converting and balloon and (balloon_session or should_convert_balloon_with_bag()) then
-		return "balloon"
-	end
-
-	if balloon then
-		local tile = Remotes.GetBuffTile("Balloon Blessing")
-		local start = (if tile then tile.TimerStart else nil) or Remotes.GetBuffInfo("Balloon Blessing")
-		local dur = if tile and tile.TimerStart == start and type(tile.TimerDur) == "number" and tile.TimerDur > 0
-			then tile.TimerDur
-			else 3600
-		if not start or dur - (now - start) <= StateConfig.convert_balloon_at * 60 then
-			return prepare_balloon(instant, character, times, hive_pos)
-		end
-	end
-
-	if StateConfig.convert_wait and (not lastfull or os.clock() - lastfull < StateConfig.convert_wait_time) then
-		return nil
-	end
-
-	if (balloon or StateConfig.convert_honey) and bag_percentage >= honey_at then
-		local can_convert = not StateConfig.convert_field
-			or lastfull == 0
-			or (State.FieldName ~= nil and FindField(root.Position) == State.FieldName)
-		if not can_convert then
-			local rp = root.Position
-			local mp = Shops.MasterRoomShop
-			local dx, dy, dz = rp.X - mp.X, rp.Y - mp.Y, rp.Z - mp.Z
-			can_convert = (dx * dx + dy * dy + dz * dz) < 400
-		end
-		if can_convert then
-			if balloon and should_convert_balloon_with_bag() then
-				return prepare_balloon(instant, character, times, hive_pos)
-			end
-
-			if StateConfig.convert_honey and not Remotes.GetBuffInfo("Festive Blessing") then
-				if StateConfig.convert_reset then
-					reset()
-				end
-
-				return "honey"
-			end
-		end
-	end
-
-	return nil
+	if not can_travel or interrupted() then return nil end
+	if StateConfig.convert_reset then reset() end
+	return "honey"
 end
 
-local hive
-
 Manager.Add("convert", function(context, rbc)
-	if not hive then
-		hive = Player.Honeycomb.Value
-	end
-
-	if not hive or (not rbc and not StateConfig.convert_honey and not StateConfig.convert_balloon) then
+	local hive = Player.Honeycomb.Value
+	if not hive or interrupted() or (not rbc and not StateConfig.convert_honey and not StateConfig.convert_balloon) then
 		return true
 	end
 
 	local phase = hive.Phase
 	local platform = hive.Platform.Value
 	local hive_pos = hive_target_pos(platform)
+	if not hive_pos then return true end
+	local function stopped()
+		return interrupted() or Player.Honeycomb.Value ~= hive or hive.Platform.Value ~= platform
+			or not State.Root or not State.Humanoid or State.Humanoid.Health <= 0
+	end
 	local item = should_convert(true, phase.Value ~= "Idle", false, hive_pos)
-
+	if stopped() then return false end
 	if not item and not rbc then
 		return true
 	elseif item == "restart" then
@@ -19383,55 +19432,65 @@ Manager.Add("convert", function(context, rbc)
 
 	local console = assert(State.Console)
 	console.Status(true, "Converting", if rbc then "honey for rbc" else item)
+	if StateConfig.convert_balloon and console.Log and has_active_balloon(Cache()) then
+		local seconds = math.floor(blessing_seconds(workspace:GetServerTimeNow()))
+		local remaining = string.format("%d:%02d", math.floor(seconds / 60), seconds % 60)
+		console.Log(`Hive trip: {tostring(item)}, blessing remaining={remaining}, threshold={StateConfig.convert_balloon_at}m, with bag={tostring(StateConfig.convert_balloon_bag)}`)
+	end
 	local balloon_session = item == "balloon"
-
-	while should_convert(nil, true, balloon_session, hive_pos) and Heartbeat:Wait() do
-		if not Move(hive_pos, "Hive") then
-			return false
+	local started_here = false
+	while not stopped() and Heartbeat:Wait() do
+		local reason = should_convert(nil, true, balloon_session, hive_pos)
+		if stopped() then return false end
+		if not reason then
+			-- End our own bag-only trip promptly before it drains a not-yet-due balloon.
+			if started_here and not rbc and not balloon_session and phase.Value ~= "Idle"
+				and near_hive(hive_pos, 10) and hive_target_pos(platform) and has_active_balloon(Cache()) and not stopped() then
+				Remotes.Button("Hives", nil, Player, platform)
+			end
+			break
 		end
-		-- Ensure XZ <= 8 studs from platform (BSS nearHive checks dot <= 100 / 10 studs)
-		if State.Root then
-			local dx, dz = State.Root.Position.X - hive_pos.X, State.Root.Position.Z - hive_pos.Z
-			if (dx * dx + dz * dz) > 64 then
-				local glided = false
-				if ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true then
-					glided = GlideTo(hive_pos, ConfigValues["tween_speed"], nil, nil, false)
-				end
-				local rdx = State.Root.Position.X - hive_pos.X
-				local rdz = State.Root.Position.Z - hive_pos.Z
-				if not glided or (rdx * rdx + rdz * rdz) > 64 then
-					WalkTo(State.Humanoid, State.Root, hive_pos, 4)
-				end
+		if reason == "balloon" then balloon_session = true end
+		if not Move(hive_pos, "Hive") or stopped() then return false end
+		if not near_hive(hive_pos, 8) then
+			if ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true then
+				GlideTo(hive_pos, ConfigValues["tween_speed"], stopped, nil, false)
+			end
+			if not stopped() and not near_hive(hive_pos, 8) then
+				WalkTo(State.Humanoid, State.Root, hive_pos, 4)
 			end
 		end
+		if stopped() then return false end
+		if not near_hive(hive_pos, 10) then
+			console.Error(`Outside hive range (player Y={State.Root.Position.Y}, platform Y={hive_pos.Y - 3})`)
+			return false
+		end
 
-		--[[ if webhook.hourstart and webhook.laststatus ~= 2 and (atlas.webhook.graph or atlas.webhook.dashboard) then
-			webhook.graph.status_changes[tostring(os.time() - webhook.hourstart)] = 2
-			webhook.laststatus = 2
-		end ]]
-
-		if StateConfig.convert_balloon and StateConfig.convert_enzymes and has_active_balloon(Cache()) then
+		if balloon_session and StateConfig.convert_enzymes and has_active_balloon(Cache()) then
 			Materials(context, { Skip = true, Enzymes = true })
 		end
 
-		if StateConfig.convert_cool_breeze and not Remotes.GetBuffInfo("Cool Breeze") then
+		if not stopped() and StateConfig.convert_cool_breeze and not Remotes.GetBuffInfo("Cool Breeze") then
 			local times = Cache().PlayerActiveTimes
 			local now = workspace:GetServerTimeNow()
-
-			if not times["Snowflake"] or now - times["Snowflake"] > 3 then
-				Remotes.Event.PlayerActivesCommand({
-					Name = "Snowflake",
-				})
+			if times and (not times["Snowflake"] or now - times["Snowflake"] > 3) then
+				Remotes.Event.PlayerActivesCommand({ Name = "Snowflake" })
 			end
 		end
 
-		if platform and phase.Value == "Idle" then
+		if stopped() or not near_hive(hive_pos, 10) or not hive_target_pos(platform) then return false end
+		if phase.Value == "Idle" then
+			local pending = should_convert(nil, true, balloon_session, hive_pos)
+			if not pending or stopped() then break end
+			if pending == "balloon" then balloon_session = true end
+			started_here = true
 			Remotes.Button("Hives", nil, Player, platform)
 
 			WaitWhile(function()
-				return phase.Value == "Idle"
+				return not stopped() and phase.Value == "Idle"
 			end, 2)
 
+			if stopped() then return false end
 			if phase.Value == "Idle" then
 				local rpos = if State.Root then State.Root.Position else nil
 				local dist_xz = if rpos
@@ -19440,10 +19499,11 @@ Manager.Add("convert", function(context, rbc)
 				local hb = Cache().HiveBalloon
 				local hb_info = if type(hb) == "table" then tostring(hb.Pollen) else tostring(hb)
 				console.Error(`Failed to press convert button (dist={dist_xz}, phase={tostring(phase.Value)}, hb={hb_info})`)
+				return false
 			end
 		end
 
-		if StateConfig.convert_festive_gift then
+		if StateConfig.convert_festive_gift and (balloon_session or Player.CoreStats.Pollen.Value > 0) then
 			local collectibles = if workspace then workspace:FindFirstChild("Collectibles") else nil
 			local root = State.Root
 			if collectibles and root then
@@ -19468,7 +19528,7 @@ Manager.Add("convert", function(context, rbc)
 								if not blocked then
 									if ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true then
 										local gift_done = function()
-											return Context.Cancelled == true or tok.Parent == nil or tok.Transparency >= 0.9
+											return stopped() or tok.Parent == nil or tok.Transparency >= 0.9
 										end
 										if GlideTo(tok_pos, ConfigValues["tween_speed"], gift_done, nil, false) then
 											HoldAt(tok_pos, 0.28, gift_done, true)
@@ -19487,15 +19547,11 @@ Manager.Add("convert", function(context, rbc)
 		end
 
 		WaitWhile(function()
-			return not Context.Cancelled
+			return not stopped() and (balloon_session or Player.CoreStats.Pollen.Value > 0)
 		end, 1)
 	end
 
-	WaitWhile(function()
-		return not Context.Cancelled and not Context.Cancelled2
-	end, 5)
-
-	return not Context.Cancelled and not Context.Cancelled2
+	return not stopped()
 end, true, { "ComboField", "IgnoreField", "IgnoreConvert" })
 
 Manager.EnabledTasks.convert = true
@@ -20241,10 +20297,11 @@ Manager.Add("avoidsnail", function(context)
 		})
 	end
 
+	local prior_ignore_convert = context.IgnoreConvert
 	local avoid = AvoidContext(context)
 	-- Stump Snail AttackRadius=15: 22 standoff + allow convert during long 30M-HP sessions
 	avoid[snail_body] = 22
-	context.IgnoreConvert = nil
+	context.IgnoreConvert = prior_ignore_convert
 
 	context.Range = nil
 	return true
@@ -20362,6 +20419,7 @@ Manager.Add("avoidmobs", function(context)
 	local prx = if player_pos then player_pos.X else 0
 	local pry = if player_pos then player_pos.Y else 0
 	local prz = if player_pos then player_pos.Z else 0
+	local prior_ignore_convert = context.IgnoreConvert
 	local found = false
 	local nearest_mob_pos = nil
 	local nearest_mob_part = nil
@@ -20412,7 +20470,7 @@ Manager.Add("avoidmobs", function(context)
 		any_ctx.AvoidMobSpec = nearest_mob_spec
 		-- Keep convert unblocked if the nearest targeting mob is well outside immediate danger
 		if nearest_d_sq > 900 then
-			context.IgnoreConvert = nil
+			context.IgnoreConvert = prior_ignore_convert
 		end
 	else
 		Manager.EnabledTasks.avoidmobs = nil
@@ -21201,9 +21259,20 @@ Manager.Add("combo", function(context, background)
 	local now = os.clock()
 	local nearest = nil
 	local best_end = math.huge
+	local alt = nil
+	local alt_end = math.huge
 
 	for pos, data in Bucket do
-		if GetField(pos, data, Bucket, pos) ~= field then
+		local zone = GetField(pos, data, Bucket, pos)
+		if zone ~= field then
+			if StateConfig.combo_field and zone and not background and not context.Avoid and not context.IgnoreField
+				and not context.Range and not (context).FarmClaimed and speed > 0 and data.End < alt_end then
+				local dx, dz = pos.X - start_pos.X, pos.Z - start_pos.Z
+				local dist = math.sqrt(dx * dx + dz * dz)
+				if dist <= 24 and math.abs(pos.Y - start_pos.Y) <= 5 and now + dist / speed + 0.1 < data.End then
+					alt, alt_end = pos, data.End
+				end
+			end
 			continue
 		end
 
@@ -21233,6 +21302,7 @@ Manager.Add("combo", function(context, background)
 		end
 	end
 
+	nearest = nearest or alt
 	if not nearest then
 		return true
 	end
@@ -22477,6 +22547,7 @@ local Group = Items.PreciseGroup
 local Bucket = Items.Precise
 
 local CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
+local FindField = __ATLAS_REQUIRE("@s/movement/field").Find
 local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
 local Services = __ATLAS_REQUIRE("@s/services")
@@ -22497,7 +22568,8 @@ Manager.Add("preciseavoid", function(context)
 	if not field then return false end
 	-- stylua: ignore end
 
-	local convert = StateConfig.convert_precise_stand
+	context.Precise = nil
+	local convert = StateConfig.convert_precise_stand and Capacity.Value > 0
 		and Pollen.Value / Capacity.Value * 100 >= StateConfig.convert_precise_stand_at
 
 	if not StateConfig.precise and not convert then
@@ -22512,8 +22584,9 @@ Manager.Add("preciseavoid", function(context)
 	-- Collect mark if <3 during scorching
 	if scorching_collect_all then
 		local count = 0
-		for _ in Items.PreciseMark do
-			count += 1
+		for mark_id in Items.PreciseMark do
+			local mark = Items.Mark[mark_id]
+			if mark and FindField(mark.Position) == field then count += 1 end
 		end
 
 		if count < 3 then
@@ -22537,47 +22610,44 @@ Manager.Add("preciseavoid", function(context)
 	local id, nearest_action
 	local nearest, nearestd
 
+	-- Classify every group before evaluating paths. A later red disk can block an earlier purple target.
+	local groups = {}
+	local now = os.clock()
+	if collectmark then
+		for i, target in Bucket do
+			local key = Group[i]
+			if key == nil or target.Field ~= field or target.End <= now then continue end
+			local group = groups[key] or { Count = 0, Touched = false }
+			groups[key] = group
+			group.Count += 1
+			if not target.Mark and target.Touched then group.Touched = true end
+		end
+	end
+
+	local candidates = {}
 	for i, instance in Bucket do
-		if instance.Touched or instance.Field ~= field or Collected[i] then
-			continue
+		if instance.Touched or instance.Field ~= field or Collected[i] or instance.End <= now then continue end
+		local group = groups[Group[i]]
+		if not collectmark or (group and group.Touched) then
+			candidates[i] = "Collect"
+		elseif group and group.Count == 3 and instance.Mark then
+			candidates[i] = "Purple"
+		else
+			local avoid = context.Avoid or {}
+			context.Avoid = avoid
+			avoid[instance.Position] = 8
 		end
+	end
 
-		local action = "Collect"
-		if collectmark then
-			action = nil
-			local group_amount = 0
-			local group = Group[i]
-
-			for instance2, group2 in Group do
-				if group == group2 then
-					group_amount += 1
-					local target = Bucket[instance2]
-
-					if target and not target.Mark and target.Touched then
-						action = "Collect"
-					end
-				end
-			end
-
-			if not action then
-				if group_amount == 3 and instance.Mark then
-					action = "Purple"
-				else
-					local avoid = context.Avoid or {}
-					context.Avoid = avoid
-
-					avoid[instance.Position] = 8
-				end
-			end
-		end
-
-		if action then
+	for i, action in candidates do
+		local instance = Bucket[i]
+		if instance then
 			local pos = instance.Position
 			local dx = pos.X - start_pos.X
 			local dz = pos.Z - start_pos.Z
 			local distance = dx * dx + dz * dz
 
-			if instance.End - os.clock() - 0.5 < distance / (speed * speed) then
+			if speed <= 0 or instance.End - now - 0.5 < math.sqrt(distance) / speed then
 				continue
 			end
 
@@ -22645,6 +22715,7 @@ local State = __ATLAS_REQUIRE("@s/state")
 
 local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
+local FindField = __ATLAS_REQUIRE("@s/movement/field").Find
 local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
 local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
@@ -22672,7 +22743,7 @@ Manager.Add("precise", function(context)
 		return true
 	end
 
-	local convert = StateConfig.convert_precise_stand
+	local convert = StateConfig.convert_precise_stand and Capacity.Value > 0
 		and Pollen.Value / Capacity.Value * 100 >= StateConfig.convert_precise_stand_at
 
 	local id = data.ID
@@ -22704,7 +22775,7 @@ Manager.Add("precise", function(context)
 				end
 			end
 
-			convert = StateConfig.convert_precise_stand
+			convert = StateConfig.convert_precise_stand and Capacity.Value > 0
 				and Pollen.Value / Capacity.Value * 100 >= StateConfig.convert_precise_stand_at
 
 			Collected[id] = true
@@ -22732,7 +22803,7 @@ Manager.Add("precise", function(context)
 		local best_dist_sq = math.huge
 		for mark_id in PreciseMarks do
 			local mark = Marks[mark_id]
-			if mark and mark.Position then
+			if mark and mark.Position and State.FieldName and FindField(mark.Position) == State.FieldName then
 				local mpos = mark.Position
 				if context.Avoid and Hit(context.Avoid, rpos, mpos) then
 					continue
@@ -22746,17 +22817,19 @@ Manager.Add("precise", function(context)
 				end
 			end
 		end
-		if nearest_mark_pos and FarmParticle(nearest_mark_pos, 4, Marks, nearest_mark_id, nil, true) then
+		if nearest_mark_pos and FarmParticle(nearest_mark_pos, 4, Marks, nearest_mark_id) then
 			context.Priority = Manager.Priorities.preciseavoid
 			WaitWhile(function()
 				return not context.Cancelled
 					and not context.Cancelled2
-					and next(PreciseMarks) ~= nil
+					and PreciseMarks[nearest_mark_id] ~= nil
 					and not GetBuffInfo("Scorching Star Aura")
 			end, 3)
 			return true
 		end
-	elseif convert then
+	end
+
+	if convert then
 		-- stylua: ignore start
 		local field = State.FieldName
 		if not field then return false end
@@ -22764,7 +22837,8 @@ Manager.Add("precise", function(context)
 
 		local root = State.Root
 		local speed = State.Humanoid.WalkSpeed
-		local speed_sq = speed * speed
+		local group = Items.PreciseGroup[id]
+		if speed <= 0 then return false end
 		local end_time = os.clock() + 4
 
 		while nearest and os.clock() < end_time and Heartbeat:Wait() do
@@ -22780,11 +22854,11 @@ Manager.Add("precise", function(context)
 			local id2, nearest2, nearestd2
 
 			for i, instance in Bucket do
+				if instance.Field ~= field or instance.End <= now or Items.PreciseGroup[i] ~= group then continue end
 				amount += 1
 
 				if
 					not instance.Touched
-					and instance.Field == field
 					and not Collected[i]
 					and not (avoid and Hit(avoid, rpos, instance.Position))
 				then
@@ -22793,7 +22867,7 @@ Manager.Add("precise", function(context)
 					local dz = ipos.Z - rz
 					local distance = dx * dx + dz * dz
 
-					if instance.End - now - 0.5 < distance / speed_sq then
+					if instance.End - now - 0.5 < math.sqrt(distance) / speed then
 						continue
 					end
 
@@ -22806,7 +22880,7 @@ Manager.Add("precise", function(context)
 				end
 			end
 
-			if amount > 2 and valid == 0 then
+			if group ~= nil and amount >= 3 and valid == 0 then
 				context.Priority = Manager.Priorities.preciseavoid
 
 				WaitWhile(function()
@@ -22947,6 +23021,9 @@ Manager.Add("flames", function(context)
 			end
 
 			if count > 0 and (count > best_count or (count == best_count and dist < best_dist)) then
+				if context.Avoid and Hit(context.Avoid, State.Root.Position, Vector3.new(x, field_pos.Y + 3, z)) then
+					continue
+				end
 				best_dist = dist
 				best_count = count
 				best_x = x
@@ -26103,6 +26180,7 @@ return {
 end
 
 __ATLAS_MODS["@s/tasks/main/19.windy"] = function()
+local WindShrine = __ATLAS_REQUIRE("@s/features/wind_shrine")
 local Manager = __ATLAS_REQUIRE("@s/core/manager")
 local State = __ATLAS_REQUIRE("@s/state")
 local Context = State.Context
@@ -26195,33 +26273,7 @@ local function maybe_donate_cloud_vials()
 		return false
 	end
 
-	local last = if type(Remotes.StatTools) == "table" and type(Remotes.StatTools.GetLastCooldownTime) == "function"
-		then Remotes.StatTools.GetLastCooldownTime(cache, "WindShrine")
-		else nil
-	local now = if workspace and type(workspace.GetServerTimeNow) == "function"
-		then workspace:GetServerTimeNow()
-		else os.time()
-	if type(last) == "number" and (now - last) < 3600 then
-		return false
-	end
-
-	local npcs = if workspace then workspace:FindFirstChild("NPCs") else nil
-	local shrine = if npcs then npcs:FindFirstChild("Wind Shrine") else nil
-	local platform = if shrine then shrine:FindFirstChild("Platform") else nil
-	if not platform or not platform:IsA("BasePart") then
-		return false
-	end
-
-	if State.Console then
-		State.Console.Status(true, `Donating {vials} Cloud Vial(s) to Wind Shrine`)
-	end
-	if not Move(platform.Position + Vector3.new(0, 3, 0), "Wind Shrine") then
-		return false
-	end
-	pcall(Remotes.Event.WindShrineDonation, "CloudVial", math.min(vials, 10))
-	pcall(Remotes.Event.WindShrineTrigger)
-	task.wait(0.8)
-	return true
+	return WindShrine.Donate(cache, "CloudVial", math.min(vials, 10))
 end
 
 local function find_hidden_windy_cloud()
@@ -26509,6 +26561,7 @@ return {
 end
 
 __ATLAS_MODS["@s/tasks/main/20.quests"] = function()
+local WindShrine = __ATLAS_REQUIRE("@s/features/wind_shrine")
 local Manager = __ATLAS_REQUIRE("@s/core/manager")
 local State = __ATLAS_REQUIRE("@s/state")
 local Context = State.Context
@@ -26624,6 +26677,23 @@ local PRIORITY_SCAN_INTERVAL = 2
 local last_refresh = 0
 local last_claim_check = -math.huge
 local last_gumdrop_use = 0
+local last_item_summary = ""
+local function report_item_quests()
+	local lines = {}
+	if StateConfig.quest_items then
+		for _, q in StateQuests.Priority do
+			if q.Type == "ItemReminder" then
+				table.insert(lines, `{q.Title} - {q.Description} ({math.floor((q.ProgressRatio or 0) * 100)}%)`)
+			end
+		end
+	end
+	local summary = table.concat(lines, "\n")
+	if summary ~= last_item_summary and summary ~= "" and State.Console then
+		State.Console.Log("Quest items to use manually", summary)
+	end
+	last_item_summary = summary
+end
+
 local last_priority_step = 0
 local last_priority_scan = -math.huge
 local active_quest_field = nil
@@ -27019,7 +27089,7 @@ local function try_priority_quests(cache_override)
 					return true
 				end
 			end
-		elseif q.Type == "Tool" and type(q.Tool) == "string" and StateConfig.quest_tools == true then
+		elseif q.Type == "Tool" and type(q.Tool) == "string" and StateConfig.quest_tools == true and cache.EquippedCollector ~= q.Tool then
 			last_priority_step = now
 			pcall(Equip, q.Tool)
 		elseif q.Type == "Share" and StateConfig.quest_share_beans == true then
@@ -27116,28 +27186,14 @@ local function try_priority_quests(cache_override)
 				end
 			end
 		elseif q.Type == "Donate" and StateConfig.quest_windshrine == true then
-			local last = if type(Remotes.StatTools) == "table" and type(Remotes.StatTools.GetLastCooldownTime) == "function"
-				then Remotes.StatTools.GetLastCooldownTime(cache, "WindShrine")
-				else nil
-			local now_srv = if workspace and type(workspace.GetServerTimeNow) == "function"
-				then workspace:GetServerTimeNow()
-				else os.time()
-			if type(last) ~= "number" or (now_srv - last) >= 3600 then
-				local eggs = if type(cache.Eggs) == "table" then cache.Eggs else EMPTY_TABLE
-				local item_key = if type(q.Item) == "string" and (eggs[q.Item] or 0) > 0
-					then q.Item
-					elseif (eggs.Treat or 0) > 0 then "Treat"
-					else nil
-				local npcs = if workspace then workspace:FindFirstChild("NPCs") else nil
-				local shrine = if npcs then npcs:FindFirstChild("Wind Shrine") else nil
-				local platform = if shrine then shrine:FindFirstChild("Platform") else nil
-				if item_key and platform and platform:IsA("BasePart") and Move(platform.Position + Vector3.new(0, 3, 0), "Wind Shrine (Quest)") then
-					last_priority_step = now
-					pcall(Remotes.Event.WindShrineDonation, item_key, 1)
-					pcall(Remotes.Event.WindShrineTrigger)
-					task.wait(0.8)
-					return true
-				end
+			local progress = q.Progress
+			local remaining = if type(progress) == "table" and type(progress[3]) == "number" and type(progress[2]) == "number"
+				then math.ceil(progress[3] - progress[2]) else 1
+			-- Treat is only a fallback for quests with no specified item.
+			local item = if q.Item == nil then "Treat" else q.Item
+			if type(item) == "string" and WindShrine.Donate(cache, item, remaining, true) then
+				last_priority_step = now
+				return true
 			end
 		end
 	end
@@ -27327,7 +27383,7 @@ Manager.Add("quests", function()
 		last_priority_scan = -math.huge
 		local cache = get_tick_cache()
 		if cache then
-			pcall(Quests.Refresh, cache, tick_progress)
+			if pcall(Quests.Refresh, cache, tick_progress) then report_item_quests() end
 		end
 	end
 
@@ -27690,7 +27746,7 @@ local function is_field_degraded(cache, field_name)
 	if type(log) ~= "table" then
 		return false
 	end
-	local cutoff = os.time() - DEGRADATION_WINDOW_SEC
+	local cutoff = workspace:GetServerTimeNow() - DEGRADATION_WINDOW_SEC
 	local recent = 0
 	for _, ts in log do
 		if ts >= cutoff then
@@ -27702,7 +27758,7 @@ end
 
 local function record_harvest_telemetry(planter)
 	local field_name = if planter.Pos then FindField(planter.Pos) else nil
-	local now = os.time()
+	local now = workspace:GetServerTimeNow()
 	if field_name then
 		local log = field_harvest_times[field_name] or {}
 		local cutoff = now - DEGRADATION_WINDOW_SEC
@@ -27746,38 +27802,43 @@ local function has_planter_in_inventory(cache, planter_key)
 	return type(count) == "number" and count > 0
 end
 
-local function pick_monthly_reward_plan(cache, deployed, occupied_fields)
-	if StateConfig["planters_rewards_enabled"] ~= true then
-		return nil, nil
-	end
-	load_reward_timestamps()
-	local now = os.time()
+local function reward_selected(spec)
 	local targets = StateConfig["planters_rewards_targets"]
 	local do_swirled = StateConfig["planters_rewards_swirled"] == true
 	local do_caustic = StateConfig["planters_rewards_caustic"] == true
 	local swirled_p = StateConfig["planters_rewards_swirled_p"]
 	local caustic_p = StateConfig["planters_rewards_caustic_p"]
 
-	for _, spec in MONTHLY_REWARDS do
-		if type(targets) == "table" and next(targets) and targets[spec.Id] ~= true then
-			continue
+	if type(targets) == "table" and next(targets) and targets[spec.Id] ~= true then
+		return false
+	end
+	if spec.Wax == "Swirled" then
+		if not do_swirled then
+			return false
 		end
-		if spec.Wax == "Swirled" then
-			if not do_swirled then
-				continue
-			end
-			if type(swirled_p) == "table" and next(swirled_p) and swirled_p[spec.Planter] ~= true then
-				continue
-			end
-		else
-			if not do_caustic then
-				continue
-			end
-			if type(caustic_p) == "table" and next(caustic_p) and caustic_p[spec.Planter] ~= true then
-				continue
-			end
+		if type(swirled_p) == "table" and next(swirled_p) and swirled_p[spec.Planter] ~= true then
+			return false
 		end
+	else
+		if not do_caustic then
+			return false
+		end
+		if type(caustic_p) == "table" and next(caustic_p) and caustic_p[spec.Planter] ~= true then
+			return false
+		end
+	end
 
+	return true
+end
+
+local function pick_monthly_reward_plan(cache, deployed, occupied_fields)
+	if StateConfig["planters_rewards_enabled"] ~= true then
+		return nil, nil
+	end
+	load_reward_timestamps()
+	local now = workspace:GetServerTimeNow()
+	for _, spec in MONTHLY_REWARDS do
+		if not reward_selected(spec) then continue end
 		local last = reward_timestamps[spec.Id]
 		if type(last) == "number" and (now - last) < REWARD_COOLDOWN_SEC then
 			continue
@@ -27867,7 +27928,7 @@ local function get_active_planters()
 	if not ok or type(list) ~= "table" then
 		return nil
 	end
-	local now = os.time()
+	local now = workspace:GetServerTimeNow()
 	for _, p in list do
 		if type(p) == "table" and p.Type and p.Active ~= false and not p.Collected then
 			if type(p.ActorID) == "number" and not planted_seen_at[p.ActorID] then
@@ -27954,9 +28015,35 @@ local function select_cycle(start)
 	return false
 end
 
+-- A quest can finish before its planter matures. Remember the exact type and field
+-- we planted, and recognize still-selected objectives after a restart.
+local special_fields = {}
+local function matches_objective(planter)
+	local field = if planter.Pos then FindField(planter.Pos) else nil
+	local display = KEY_TO_DISPLAY[planter.Type]
+	if not field or not display then return false end
+	if special_fields[planter.Type] == field then return true end
+	if StateConfig["planters_rewards_enabled"] then
+		for _, spec in MONTHLY_REWARDS do
+			if spec.Field == field and spec.Planter == display and reward_selected(spec) then return true end
+		end
+	end
+	if StateConfig["quest_enabled"] and StateConfig["quest_planters"] then
+		local allowed = StateConfig["quest_allowed_planters"]
+		for _, q in Quests.State.Planters or {} do
+			if q.Planter and q.Planter ~= display then continue end
+			if not q.Planter and type(allowed) == "table" and next(allowed) and not allowed[display] then continue end
+			if q.Field == field then return true end
+			local fields = if type(q.NectarType) == "string" then NECTAR_FIELDS[q.NectarType:lower()] else nil
+			if fields and table.find(fields, field) then return true end
+		end
+	end
+	return false
+end
+
 local function should_harvest(planter, method)
 	local growth = if type(planter.GrowthPercent) == "number" then planter.GrowthPercent * 100 else 0
-	local now = os.time()
+	local now = workspace:GetServerTimeNow()
 	local seen = if type(planter.ActorID) == "number" then planted_seen_at[planter.ActorID] or now else now
 	local elapsed_hours = (now - seen) / 3600
 
@@ -27968,7 +28055,7 @@ local function should_harvest(planter, method)
 
 	if method == "Manual" then
 		local slot_idx = manual_slot(planter)
-		if not slot_idx then return false end
+		if not slot_idx then return growth >= 100 and matches_objective(planter) end
 		local prefix = `planters_manual_planter{slot_idx}_`
 		if StateConfig[prefix .. "harvest"] ~= true then
 			return false
@@ -27985,7 +28072,7 @@ local function should_harvest(planter, method)
 		use_time = StateConfig["planters_nectar_harvest_after_time"] == true
 		target_hours = if type(StateConfig["planters_nectar_time_to_harvest"]) == "number" then StateConfig["planters_nectar_time_to_harvest"] else 2
 	elseif method == "Cycles" then
-		if not cycle_matches(planter, active_cycle_idx) then return false end
+		if not cycle_matches(planter, active_cycle_idx) then return growth >= 100 and matches_objective(planter) end
 		local prefix = `planters_cycles_cycle{active_cycle_idx}_`
 		ignore_smoking = StateConfig[prefix .. "ignore_smoking"] == true
 		use_pct = StateConfig[prefix .. "harvest_at_percentage"] == true
@@ -28026,6 +28113,7 @@ local function harvest_planter(planter)
 	if ok then
 		record_harvest_telemetry(planter)
 		planted_seen_at[planter.ActorID] = nil
+		special_fields[planter.Type] = nil
 		task.wait(0.8)
 	end
 	return ok
@@ -28131,9 +28219,7 @@ local function pick_nectar_plan(cache, deployed, occupied_fields)
 		return nil, nil
 	end
 
-	local now = if workspace and type(workspace.GetServerTimeNow) == "function"
-		then workspace:GetServerTimeNow()
-		else os.time()
+	local now = workspace:GetServerTimeNow()
 
 	local candidates = {}
 	for _, key in NECTAR_KEYS do
@@ -28229,8 +28315,8 @@ Manager.Add("planters", function(_context)
 	if not active then return true end
 	if method ~= "Cycles" then
 		finishing_cycle = false
-	elseif not finishing_cycle and not select_cycle(active_cycle_idx) then
-		return true
+	elseif not finishing_cycle then
+		select_cycle(active_cycle_idx)
 	end
 
 	-- 1. Harvest any planter meeting threshold
@@ -28243,7 +28329,7 @@ Manager.Add("planters", function(_context)
 		if should_harvest(planter, method) then
 			if harvest_planter(planter) then
 				harvested_any = true
-				finishing_cycle = method == "Cycles"
+				if method == "Cycles" and cycle_matches(planter, active_cycle_idx) then finishing_cycle = true end
 				last_planter_poll = -math.huge
 			end
 		end
@@ -28270,7 +28356,8 @@ Manager.Add("planters", function(_context)
 		if not disp or not fname then
 			disp, fname = pick_monthly_reward_plan(cache, deployed, occupied_fields)
 		end
-		if not disp or not fname then
+		local special = disp ~= nil and fname ~= nil
+		if not special then
 			if method == "Manual" then
 				disp, fname = pick_manual_plan(cache, deployed, occupied_fields)
 			elseif method == "Nectar" then
@@ -28282,6 +28369,8 @@ Manager.Add("planters", function(_context)
 
 		if disp and fname then
 			if plant_in_field(disp, fname) then
+				local key = PLANTER_DISPLAY_TO_KEY[disp]
+				if key then special_fields[key] = if special then fname else nil end
 				last_planter_poll = -math.huge
 			end
 		else
@@ -28323,7 +28412,7 @@ end
 
 local function GetMonthlyRewardSummary()
 	load_reward_timestamps()
-	local now = os.time()
+	local now = workspace:GetServerTimeNow()
 	if
 		cached_summary_str ~= nil
 		and cached_summary_ver == reward_timestamps_version
@@ -31448,17 +31537,21 @@ local TITLE_MAP = {
 }
 
 local modal_instance
+local modal_mode
 
 return function(library, kind)
 	if modal_instance then
+		local same = modal_mode == kind
 		modal_instance:Destroy()
 		modal_instance = nil
-		return
+		modal_mode = nil
+		if same then return end
 	end
 
 	local title = TITLE_MAP[kind] or "Amulet Filter"
 	local modal = CreateModal(library.Screen, library.Main, title)
 	modal_instance = modal.Instance
+	modal_mode = kind
 
 	local box = modal.Box
 	local search = box.TextBox
@@ -31534,7 +31627,10 @@ return function(library, kind)
 	end)
 
 	modal.Instance.Destroying:Once(function()
-		modal_instance = nil
+		if modal_instance == modal.Instance then
+			modal_instance = nil
+			modal_mode = nil
+		end
 		for _, unsub in unsubscribes do
 			unsub()
 		end
@@ -31601,12 +31697,15 @@ local CreateSlider = __ATLAS_REQUIRE("@s/library/elements/slider")
 local BeequipSchema = __ATLAS_REQUIRE("@s/ui_modals/schema/beequips")
 
 local modal_instance
+local modal_mode
 
 return function(library, mode)
 	if modal_instance then
+		local same = modal_mode == mode
 		modal_instance:Destroy()
 		modal_instance = nil
-		return
+		modal_mode = nil
+		if same then return end
 	end
 
 	local is_buy = mode == "buy"
@@ -31614,6 +31713,7 @@ return function(library, mode)
 	local title = if is_buy then "Dapper Shop — Beequips To Buy" else "Auto Delete Beequips"
 	local modal = CreateModal(library.Screen, library.Main, title)
 	modal_instance = modal.Instance
+	modal_mode = mode
 
 	local box = modal.Box
 	local search = box.TextBox
@@ -31661,7 +31761,10 @@ return function(library, mode)
 	end)
 
 	modal.Instance.Destroying:Once(function()
-		modal_instance = nil
+		if modal_instance == modal.Instance then
+			modal_instance = nil
+			modal_mode = nil
+		end
 		unsub()
 	end)
 end
@@ -32378,17 +32481,21 @@ local MODE_META = {
 }
 
 local modal_instance
+local modal_mode
 
 return function(library, mode)
 	if modal_instance then
+		local same = modal_mode == mode
 		modal_instance:Destroy()
 		modal_instance = nil
-		return
+		modal_mode = nil
+		if same then return end
 	end
 
 	local meta = MODE_META[mode] or MODE_META.bees
 	local modal = CreateModal(library.Screen, library.Main, meta.Title)
 	modal_instance = modal.Instance
+	modal_mode = mode
 
 	local box = modal.Box
 	local search = box.TextBox
@@ -32429,7 +32536,10 @@ return function(library, mode)
 	end)
 
 	modal.Instance.Destroying:Once(function()
-		modal_instance = nil
+		if modal_instance == modal.Instance then
+			modal_instance = nil
+			modal_mode = nil
+		end
 		unsub()
 	end)
 end
@@ -32593,6 +32703,16 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.18.0 (Atlas Clean — Balloon Timing and Token Contact)",
+		Changes = {
+			"Due hive balloons take priority over instant items and farm buffs. Hive trips recheck ownership, height, distance and cancellation.",
+			"WalkSpeed brakes during token contact and recenters after drift. Tween follows token height on slopes. The default hold remains 500 ms.",
+			"Protected profile renames and private setting updates. Added particle controls, nearby combo detours and Auto Toys dependency hints.",
+			"Checked shrine eligibility and quest quantities, material overrides, mature quest and reward planters, precise groups and flame paths.",
+			"Switch directly between amulet, beequip and RBC filter modes. Item quest reminders show progress in Console. Homepage is marked inactive.",
+		},
+	},
 	{
 		Version = "v1.17.5 (Atlas Clean — Extended Token Hold Dwell)",
 		Changes = {
@@ -33896,7 +34016,9 @@ return UI.Tab("Farming", "rbxassetid://10723407389", {
 
 		UI.Folder("Coconuts & Showers", {
 			UI.Switch("Farm Combo Coconuts", "combo", true),
-			UI.Switch("Change Field (Alt)", "combo_field", false, { Indent = true }),
+			UI.Switch("Catch Nearby Combos Across Fields", "combo_field", false, {
+				Indent = true, Tooltip = "Take short detours for reachable combos without changing your selected field.",
+			}),
 			UI.Slider("Maximum Combo Amount", "combo_amount", 1, 100, 100),
 			UI.Label("Set this to 100 to always farm"),
 
@@ -33954,10 +34076,10 @@ return UI.Tab("Farming", "rbxassetid://10723407389", {
 
 		UI.Folder("Balloon Settings", {
 			UI.Switch("Convert Hive Balloon", "convert_balloon", false),
-			UI.Slider("Convert Balloon At (blessing minutes)", "convert_balloon_at", 5, 55, 30),
+			UI.Slider("Convert Balloon At (blessing minutes)", "convert_balloon_at", 5, 55, 30, { Tooltip = "Convert at or below this many minutes remaining, or when the blessing is absent." }),
 			UI.Switch("Use Enzymes For Converting Balloon", "convert_enzymes", false),
 
-			UI.Switch("Convert Balloon When Bag Full", "convert_balloon_bag", false),
+			UI.Switch("Convert Balloon When Bag Full", "convert_balloon_bag", false, { Tooltip = "Also convert above the blessing threshold when Convert Honey At is reached." }),
 			UI.Switch("Require Max Bubble Bloat", "convert_balloon_bloat", false, {
 				Indent = true,
 				ShowIf = { Id = "convert_balloon_bag" },
@@ -34268,7 +34390,9 @@ return UI.Tab("Quests", "rbxassetid://10709781824", {
 		UI.Switch("Do Memory Match", "quest_memory_match", true),
 		UI.Switch("Share Jelly Beans", "quest_share_beans", false),
 		UI.Switch("Craft Items", "quest_craft", false),
-		UI.Switch("Use Items", "quest_items", false),
+		UI.Switch("Show Item Quest Reminders", "quest_items", false, {
+			Tooltip = "Show item-use objectives and progress in Console. Feed Bees and Royal Jelly have separate controls.",
+		}),
 		UI.Switch("Use Toys", "quest_toys", false),
 		UI.Switch("Use Tools", "quest_tools", false),
 
@@ -34559,14 +34683,14 @@ return UI.Tab("Toys", "rbxassetid://10747361919", {
 	}, { Enabled = true }),
 
 	UI.Folder("Miscellaneous", {
-		UI.Switch("Auto Honeystorm", "honeystorm", false),
-		UI.Switch("Auto Wealth Clock", "wealth_clock", false),
-		UI.Switch("Auto Sprout Summoner", "sprout_summoner", false),
-		UI.Switch("Auto Meteor Shower", "meteor", false, { Cannon = true }),
+		UI.Switch("Auto Honeystorm", "honeystorm", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Wealth Clock", "wealth_clock", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Sprout Summoner", "sprout_summoner", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Meteor Shower", "meteor", false, { Tooltip = "Requires Auto Toys.", Cannon = true }),
 	}, { Right = true, Enabled_D = true }),
 
 	UI.Folder("Boosters", {
-		UI.Switch("Auto Boosters", "boosters_enabled", false),
+		UI.Switch("Auto Boosters", "boosters_enabled", false, { Tooltip = "Requires Auto Toys." }),
 		UI.Switch(
 			"Require Field Booster",
 			"boosters_required",
@@ -34596,18 +34720,18 @@ return UI.Tab("Toys", "rbxassetid://10747361919", {
 	}),
 
 	UI.Folder("Beesmas", {
-		UI.Switch("Auto Beesmas Feast", "beesmas_feast", false, { ShowIf = { Id = IsBeesmas } }),
-		UI.Switch("Auto Candles", "candles", false),
-		UI.Switch("Auto Gingerbread House", "gingerbread_house", false),
-		UI.Switch("Auto Onett's Lid Art", "onett_lid_art", false),
-		UI.Switch("Auto Samovar", "samovar", false),
-		UI.Switch("Auto Stockings", "stockings", false),
-		UI.Switch("Auto Snow Machine", "snow_machine", false),
+		UI.Switch("Auto Beesmas Feast", "beesmas_feast", false, { Tooltip = "Requires Auto Toys.", ShowIf = { Id = IsBeesmas } }),
+		UI.Switch("Auto Candles", "candles", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Gingerbread House", "gingerbread_house", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Onett's Lid Art", "onett_lid_art", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Samovar", "samovar", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Stockings", "stockings", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Snow Machine", "snow_machine", false, { Tooltip = "Requires Auto Toys." }),
 		UI.Button("Check Gingerbread House", "check_gingerbread_house"),
 	}, { Right = true }),
 
 	UI.Folder("Gummy Beacon", {
-		UI.Switch("Auto Gummy Beacon", "gummy_beacon", false),
+		UI.Switch("Auto Gummy Beacon", "gummy_beacon", false, { Tooltip = "Requires Auto Toys." }),
 		UI.Switch("Auto Activate", "gummy_beacon_activate", false),
 		UI.Dropdown(
 			"Allowed Fields",
@@ -34619,29 +34743,29 @@ return UI.Tab("Toys", "rbxassetid://10747361919", {
 	}, { Right = true }),
 
 	UI.Folder("Dispensers", {
-		UI.Switch("Auto Blueberry Dispenser", "dispenser_blueberry", false, { Group = true }),
-		UI.Switch("Auto Honey Dispenser", "dispenser_honey", false, { Group = true }),
-		UI.Switch("Auto Strawberry Dispenser", "dispenser_strawberry", false, { Group = true }),
-		UI.Switch("Auto Treat Dispenser", "dispenser_treat", false, { Group = true }),
-		UI.Switch("Auto Coconut Dispenser", "dispenser_coconut", false),
-		UI.Switch("Auto Ant Pass Dispenser", "dispenser_antpass", false),
-		UI.Switch("Auto Robo Pass Dispenser", "dispenser_robopass", false),
-		UI.Switch("Auto Royal Jelly Dispenser", "dispenser_royaljelly", false, { Cannon = true }),
-		UI.Switch("Auto Glue Dispenser", "dispenser_glue", false),
+		UI.Switch("Auto Blueberry Dispenser", "dispenser_blueberry", false, { Tooltip = "Requires Auto Toys.", Group = true }),
+		UI.Switch("Auto Honey Dispenser", "dispenser_honey", false, { Tooltip = "Requires Auto Toys.", Group = true }),
+		UI.Switch("Auto Strawberry Dispenser", "dispenser_strawberry", false, { Tooltip = "Requires Auto Toys.", Group = true }),
+		UI.Switch("Auto Treat Dispenser", "dispenser_treat", false, { Tooltip = "Requires Auto Toys.", Group = true }),
+		UI.Switch("Auto Coconut Dispenser", "dispenser_coconut", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Ant Pass Dispenser", "dispenser_antpass", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Robo Pass Dispenser", "dispenser_robopass", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Royal Jelly Dispenser", "dispenser_royaljelly", false, { Tooltip = "Requires Auto Toys.", Cannon = true }),
+		UI.Switch("Auto Glue Dispenser", "dispenser_glue", false, { Tooltip = "Requires Auto Toys." }),
 	}),
 
 	UI.Folder("Memory Match", {
-		UI.Switch("Auto Memory Match", "memorymatch_basic", false),
-		UI.Switch("Auto Mega Memory Match", "memorymatch_mega", false),
-		UI.Switch("Auto Night Memory Match", "memorymatch_night", false),
-		UI.Switch("Auto Extreme Memory Match", "memorymatch_extreme", false),
-		UI.Switch("Auto Winter Memory Match", "memorymatch_winter", false, { ShowIf = { Id = IsBeesmas } }),
+		UI.Switch("Auto Memory Match", "memorymatch_basic", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Mega Memory Match", "memorymatch_mega", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Night Memory Match", "memorymatch_night", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Extreme Memory Match", "memorymatch_extreme", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Auto Winter Memory Match", "memorymatch_winter", false, { Tooltip = "Requires Auto Toys.", ShowIf = { Id = IsBeesmas } }),
 		UI.Button("Configure Item Blacklist", "memorymatch_bl_open"),
 	}),
 
 	UI.Folder("Wind Shrine", {
-		UI.Switch("Auto Wind Shrine", "windshrine", false),
-		UI.Switch("Farm Winds", "winds_farm", false),
+		UI.Switch("Auto Wind Shrine", "windshrine", false, { Tooltip = "Requires Auto Toys." }),
+		UI.Switch("Farm Winds", "winds_farm", false, { Tooltip = "Requires Auto Toys." }),
 		UI.Dropdown(
 			"Allowed Fields",
 			"winds_fields_bl",
@@ -34660,16 +34784,16 @@ return UI.Tab("Toys", "rbxassetid://10747361919", {
 	}),
 
 	UI.Folder("Stickers", {
-		UI.Switch("Auto Sticker Stacker", "stacker", false),
+		UI.Switch("Auto Sticker Stacker", "stacker", false, { Tooltip = "Requires Auto Toys." }),
 		UI.Switch("Use Tickets If No Sticker", "stacker_tickets", true),
 		UI.Button("Configure Stickers", "sticker_stacker_open"),
 
-		UI.Switch("Auto Discard Stickers", "stacker_discard", false, {
+		UI.Switch("Auto Discard Stickers", "stacker_discard", false, { Tooltip = "Requires Auto Toys.",
 			Confirm = "Permanently discard unplaced stickers selected in Configure Stickers (Discard)?",
 		}),
 		UI.Button("Configure Stickers", "sticker_discard_open"),
 
-		UI.Switch("Auto Sticker Printer", "printer", false, {
+		UI.Switch("Auto Sticker Printer", "printer", false, { Tooltip = "Requires Auto Toys.",
 			Confirm = "Spend selected Eggs in the Sticker Printer?",
 		}),
 		UI.Dropdown("Egg Types", "printer_eggs", {
@@ -34701,11 +34825,11 @@ return UI.Tab("Toys", "rbxassetid://10747361919", {
 	}),
 
 	UI.Folder("Dapper Bear Shop", {
-		UI.Switch("Auto Buy Beequips", "dapper", false),
+		UI.Switch("Auto Buy Beequips", "dapper", false, { Tooltip = "Requires Auto Toys." }),
 		UI.Slider("Allowed Slots", "dapper_slots", 1, 5, 5),
 		UI.Button("Beequips To Buy", "bqs_buy_open"),
 
-		UI.Switch("Auto Delete Beequips", "bq_del", false, {
+		UI.Switch("Auto Delete Beequips", "bq_del", false, { Tooltip = "Requires Auto Toys.",
 			Confirm = "Permanently delete unequipped beequips matching Configure Delete?",
 		}),
 		UI.Button("Configure Delete", "bqs_del_open"),
@@ -34715,7 +34839,7 @@ return UI.Tab("Toys", "rbxassetid://10747361919", {
 	}, { Right = true }),
 
 	UI.Folder("Nectar Condenser", {
-		UI.Switch("Auto Nectar Condenser", "condenser", false),
+		UI.Switch("Auto Nectar Condenser", "condenser", false, { Tooltip = "Requires Auto Toys." }),
 		UI.Dropdown("Nectars", "condenser_nectars", {
 			"Comforting",
 			"Motivating",
@@ -34880,8 +35004,10 @@ return UI.Tab("RBC", "rbxassetid://113324128574355", {
 			{ Field = true, Start = "None", Width = 250, Values = Field.ListWhite }
 		),
 		UI.Dropdown("Goo Method", "rbc_goo_method", { "Passive", "Gumdrops" }, "Gumdrops"),
-		UI.Switch("Auto Homepage", "rbc_homepage", false),
-		UI.Slider("Minimum Level (Homepage)", "rbc_homepage_min", 1, 10, 1),
+		UI.Switch("Auto Homepage (Inactive)", "rbc_homepage", false, {
+			Tooltip = "Saved for compatibility. Homepage field selection is not implemented.",
+		}),
+		UI.Slider("Minimum Round (Homepage)", "rbc_homepage_min", 1, 10, 1, { Indent = true, ShowIf = { Id = "rbc_homepage" } }),
 		UI.Switch("Choose Highest Cog Quest", "rbc_highest_cog", false),
 		UI.Switch("Allow Convert Quests", "rbc_cog_convert", false, { Indent = true }),
 		UI.Slider("Maximum Round For Cog Quest", "rbc_cog_max_round", 1, 15, 9),
@@ -35094,6 +35220,9 @@ return UI.Tab("Settings", Utils.SettingsIcon, {
 			"Bubbles",
 			"Showers",
 			"Star Saw",
+			"Cog Saw Projectiles",
+			"Petals",
+			"Flames",
 		}, nil, { Multiple = true, Blacklist = true, Width = 250 }),
 
 		UI.Switch("Hide Duped Tokens", "hide_duped_tokens", false),
@@ -35107,7 +35236,7 @@ return UI.Tab("Settings", Utils.SettingsIcon, {
 		UI.Switch("Disable 3D Rendering", "hide_3d_rendering", false),
 		UI.Switch("Hide Other Players", "hide_other_players", false),
 		UI.Switch("Hide BSS UI", "hide_bssui", false),
-		UI.Switch("Anti Lag", "hide_main", false),
+		UI.Switch("Hide Monster Damage Effects", "hide_main", false),
 	}, { Right = true, Enabled_D = true }),
 })
 end
@@ -35309,12 +35438,16 @@ end
 
 local autoload_map = {}
 
-if isfile(AUTOLOAD_PATH) then
+local can_read, exists = pcall(isfile, AUTOLOAD_PATH)
+local writable = can_read
+if can_read and exists then
+	writable = false
 	local ok, raw = pcall(readfile, AUTOLOAD_PATH)
 
 	if ok then
 		local ok2, map = pcall(HttpService.JSONDecode, HttpService, raw)
 		if ok2 and type(map) == "table" then
+			writable = true
 			for key, entry in map do
 				if type(key) == "string" and key ~= "" and type(entry) == "table" then
 					local config, username = entry[1], entry[2]
@@ -35328,9 +35461,16 @@ if isfile(AUTOLOAD_PATH) then
 end
 
 local own_entry = autoload_map[OWN_ID]
-local alias = autoload_map[Player.Name]
+local alias = nil
+for key, entry in autoload_map do
+	if key ~= OWN_ID and key:lower() == Player.Name:lower() then
+		alias = entry
+		autoload_map[key] = nil
+	end
+end
 
 local function save_autoload_file(map)
+	if not writable then return false, "Cannot overwrite unreadable autoload map" end
 	local ok, err = pcall(function()
 		writefile(AUTOLOAD_PATH, HttpService:JSONEncode(map))
 	end)
@@ -35346,9 +35486,6 @@ if not own_entry or own_entry[2] ~= Player.Name or alias then
 		Player.Name,
 	}
 
-	if alias then
-		autoload_map[Player.Name] = nil
-	end
 
 	-- stylua: ignore start
 	local ok, err = save_autoload_file(autoload_map)
@@ -35380,13 +35517,13 @@ end
 local function Add(username)
 	if username == "" then
 		return false, "Username cannot be empty"
-	elseif username == Player.Name then
+	elseif username:lower() == Player.Name:lower() then
 		return false, "Cannot add your own username"
 	elseif autoload_map[username] then
 		return false, "Username already added"
 	else
 		for _, data in autoload_map do
-			if data[2] == username then
+			if data[2]:lower() == username:lower() then
 				return false, "Username already added"
 			end
 		end
@@ -35432,10 +35569,10 @@ end
 
 local function Select(username)
 	for user_id, data in autoload_map do
-		if data[2] == username then
+		if data[2]:lower() == username:lower() then
 			State.SelectedProfile = {
 				UserId = user_id,
-				Username = username,
+				Username = data[2],
 				Autoload = data[1],
 			}
 			return true, nil
@@ -35486,13 +35623,13 @@ end
 
 local function Redirect(name, replacement)
 	if not Config.ValidateName(name) or not Config.ValidateName(replacement) or name:lower() == replacement:lower() then
-		return false, "Invalid config redirect"
+		return false, "Invalid config redirect", false
 	end
 	local old_map = autoload_map
 	local updated
 
 	for index, entry in old_map do
-		if entry and entry[1] == name then
+		if entry and entry[1]:lower() == name:lower() then
 			local map = updated or table.clone(old_map)
 			map[index] = { replacement, entry[2] }
 			updated = map
@@ -35500,13 +35637,14 @@ local function Redirect(name, replacement)
 	end
 
 	if updated then
-		if not isfile(`atlas/{replacement}.json`) then
-			return false, "Cannot redirect to a missing config"
+		local ok_file, found = pcall(isfile, `atlas/{replacement}.json`)
+		if not ok_file or not found then
+			return false, "Cannot redirect to a missing config", false
 		end
 
 		-- stylua: ignore start
 		local ok, err = save_autoload(updated)
-		if not ok then return false, err end
+		if not ok then return false, err, false end
 	end
 
 	local selected = State.SelectedProfile
@@ -35515,17 +35653,18 @@ local function Redirect(name, replacement)
 	if not ok and updated then
 		local ok2, err2 = save_autoload(old_map)
 		if not ok2 then
-			if selected.Autoload == name then
+			if selected.Autoload:lower() == name:lower() then
 				selected.Autoload = replacement
 			end
 
-			return false, `{err}\n{err2}`
+			-- The new map still references the copy. Never remove it on a failed rollback.
+			return false, `{err}\n{err2}`, true
 		end
-	elseif ok and updated and selected.Autoload == name then
+	elseif ok and updated and selected.Autoload:lower() == name:lower() then
 		selected.Autoload = replacement
 	end
 
-	return ok, if ok then nil else `Failed to delete config file: {err}`
+	return ok, if ok then nil else `Failed to delete config file: {err}`, false
 end
 
 return {
@@ -35558,7 +35697,8 @@ local validate_name = Config.ValidateName
 local DEFAULT = "default"
 
 local function ListConfigs()
-	if not isfolder("atlas") then
+	local ok_dir, found = pcall(isfolder, "atlas")
+	if not ok_dir or not found then
 		return { DEFAULT }
 	end
 
@@ -35569,6 +35709,7 @@ local function ListConfigs()
 
 	local names = {}
 	for _, path in files do
+		if type(path) ~= "string" then continue end
 		local name = path:match("([^/\\]+)%.json$")
 		if name and validate_name(name) then
 			table.insert(names, name)
@@ -35587,7 +35728,9 @@ local function CreateConfig(name)
 	local ok, err = validate_name(name)
 	if not ok then return false, err end
 
-	if isfile(`atlas/{name}.json`) then
+	local checked, exists = pcall(isfile, `atlas/{name}.json`)
+	if not checked then return false, "Cannot check config file" end
+	if exists then
 		return false, "Config already exists"
 	end
 
@@ -35608,7 +35751,8 @@ local function DeleteConfig(name)
 
 	-- stylua: ignore start
 	local path = `atlas/{name}.json`
-	if not isfile(path) then return false, "Config file not found" end
+	local checked, exists = pcall(isfile, path)
+	if not checked or not exists then return false, "Config file not found" end
 
 	local ok, err = Autoload.Redirect(name, State.ActiveConfig)
 	if not ok then return false, err end
@@ -35623,7 +35767,8 @@ local function read_config(name, save)
 
 	-- stylua: ignore start
 	local path = `atlas/{name}.json`
-	if not isfile(path) then return nil, "Config file not found" end
+	local checked, exists = pcall(isfile, path)
+	if not checked or not exists then return nil, "Config file not found" end
 	-- stylua: ignore end
 
 	if save then
@@ -35641,7 +35786,7 @@ local function read_config(name, save)
 end
 
 local function copy_config(name, new_name)
-	local raw, err = read_config(name, name == State.ActiveConfig)
+	local raw, err = read_config(name, name:lower() == State.ActiveConfig:lower())
 
 	if raw == nil then
 		return false, err
@@ -35659,7 +35804,9 @@ local function DuplicateConfig(name)
 	while true do
 		local allowed, err = validate_name(new_name)
 		if not allowed then return false, err end
-		if not isfile(`atlas/{new_name}.json`) then break end
+		local checked, exists = pcall(isfile, `atlas/{new_name}.json`)
+		if not checked then return false, "Cannot check config file" end
+		if not exists then break end
 		index += 1
 		new_name = `{name}_copy{index}`
 	end
@@ -35680,17 +35827,25 @@ local function RenameConfig(old_name, new_name)
 	local ok, err = validate_name(new_name)
 	if not ok then return false, err end
 
-	if isfile(`atlas/{new_name}.json`) then
+	local path = `atlas/{new_name}.json`
+	local checked, exists = pcall(isfile, path)
+	if not checked then return false, "Cannot check config file" end
+	if exists or old_name:lower() == new_name:lower() then
 		return false, "Config already exists"
 	end
 
 	local ok2, err2 = copy_config(old_name, new_name)
 	if not ok2 then return false, err2 end
 
-	local ok3, err3 = Autoload.Redirect(old_name, new_name)
-	if not ok3 then return false, err3 end
+	local ok3, err3, keep_copy = Autoload.Redirect(old_name, new_name)
+	if not ok3 then
+		if not keep_copy and not pcall(delfile, path) then
+			return false, `{err3} (could not remove {new_name} copy)`
+		end
+		return false, err3
+	end
 
-	if State.ActiveConfig == old_name then
+	if State.ActiveConfig:lower() == old_name:lower() then
 		State.ActiveConfig = new_name
 	end
 
@@ -35702,7 +35857,8 @@ local function SaveToConfig(name)
 	local valid, reason = validate_name(name)
 	if not valid then return false, reason end
 
-	if not isfile(`atlas/{name}.json`) then
+	local checked, exists = pcall(isfile, `atlas/{name}.json`)
+	if not checked or not exists then
 		return false, "Config file not found"
 	end
 
@@ -37134,7 +37290,7 @@ end
 local function FormatSummary(cache)
 	local delta = if cache then GetTotalsDelta(cache) else nil
 	local tail = if delta ~= nil then ` | Totals.Collectibles d=+{delta}` else ""
-	return `{format_mode("WS", stats.WalkSpeed)} | {format_mode("TW", stats.Tween)} | false=0%{tail}`
+	return `{format_mode("WS", stats.WalkSpeed)} | {format_mode("TW", stats.Tween)}{tail}`
 end
 
 local function Reset(cache)

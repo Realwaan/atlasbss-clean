@@ -313,6 +313,9 @@ const function GlideTo(
 		if StateConfig["camera_comfort"] then State.TweenCameraFrame = true end
 		const dt = wait_visual_step()
 
+		if State.Root ~= root or Stopped(humanoid) or Context.Cancelled2 then
+			return false
+		end
 		const cur_pos = root.Position
 		const cur_goal_y = resolve_glide_y(cur_target, cur_pos.Y, lock_field_y)
 		const cdx = cur_target.X - cur_pos.X
@@ -366,7 +369,8 @@ const function GlideTo(
 	const final_pos = root.Position
 	const fdx = cur_target.X - final_pos.X
 	const fdz = cur_target.Z - final_pos.Z
-	return (fdx * fdx + fdz * fdz) <= (FIELD_ARRIVAL_RADIUS * FIELD_ARRIVAL_RADIUS)
+	const fdy = resolve_glide_y(cur_target, final_pos.Y, lock_field_y) - final_pos.Y
+	return math.abs(fdy) <= 0.5 and (fdx * fdx + fdz * fdz) <= (FIELD_ARRIVAL_RADIUS * FIELD_ARRIVAL_RADIUS)
 end
 
 const function TweenTo(
@@ -447,7 +451,9 @@ const function TweenTo(
 			Stopped(humanoid)
 			or not State.Active
 			or (not force and StateConfig["tween_enabled"] ~= true)
-			or (in_field and (Context.Cancelled2 or StateConfig["tween_farm"] ~= true))
+			or State.Root ~= root
+			or State.Humanoid ~= humanoid
+			or (in_field and (Context.Cancelled2 or StateConfig["tween_enabled"] ~= true or StateConfig["tween_farm"] ~= true))
 			or (should_abort ~= nil and should_abort())
 		then
 			aborted = true
@@ -496,7 +502,8 @@ const function HoldAt(
 	max_duration: number,
 	is_done: () -> boolean,
 	in_field: boolean?,
-	exact_fallback: Vector3?
+	exact_fallback: Vector3?,
+	contact_target: (() -> Vector3)?
 ): boolean
 	const humanoid = State.Humanoid
 	const root = State.Root
@@ -512,7 +519,7 @@ const function HoldAt(
 	local shifted = false
 	const start = os.clock()
 	const mid = start + max_duration * 0.5
-	const deadline = start + max_duration
+	local deadline = start + max_duration
 
 	if in_field then
 		ensure_glide_noclip(State.Character, root)
@@ -529,7 +536,9 @@ const function HoldAt(
 		if
 			Stopped(humanoid)
 			or not State.Active
-			or (in_field and (Context.Cancelled2 or StateConfig["tween_farm"] ~= true))
+			or State.Root ~= root
+			or State.Humanoid ~= humanoid
+			or (in_field and (Context.Cancelled2 or StateConfig["tween_enabled"] ~= true or StateConfig["tween_farm"] ~= true))
 		then
 			return false
 		end
@@ -551,7 +560,21 @@ const function HoldAt(
 			end
 		end)
 		zero_velocity(root)
-		wait_visual_step()
+		if contact_target then
+			-- Sample after physics. A render-frame CFrame write alone does not demonstrate contact.
+			Heartbeat:Wait()
+			if is_done() then return true end
+			const p, t = root.Position, contact_target()
+			if t.X ~= target.X or t.Z ~= target.Z then
+				goal_cf = make_yaw_cf(Vector3.new(t.X, t.Y + 1, t.Z), hold_yaw)
+			end
+			const dx, dy, dz = p.X - t.X, p.Y - t.Y, p.Z - t.Z
+			if dx * dx + dy * dy + dz * dz >= 16 then
+				deadline = math.min(start + max_duration + 0.5, os.clock() + max_duration)
+			end
+		else
+			wait_visual_step()
+		end
 	end
 
 	return is_done()

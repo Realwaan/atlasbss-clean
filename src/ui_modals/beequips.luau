@@ -6,12 +6,15 @@ const CreateSlider = require("@s/library/elements/slider")
 const BeequipSchema = require("@s/ui_modals/schema/beequips")
 
 local modal_instance: Frame?
+local modal_mode: string?
 
 return function(library: Types.UI, mode: "buy" | "delete")
 	if modal_instance then
+		const same = modal_mode == mode
 		modal_instance:Destroy()
 		modal_instance = nil
-		return
+		modal_mode = nil
+		if same then return end
 	end
 
 	const is_buy = mode == "buy"
@@ -19,6 +22,7 @@ return function(library: Types.UI, mode: "buy" | "delete")
 	const title = if is_buy then "Dapper Shop — Beequips To Buy" else "Auto Delete Beequips"
 	const modal = CreateModal(library.Screen, library.Main, title)
 	modal_instance = modal.Instance
+	modal_mode = mode
 
 	const box = modal.Box
 	const search = box.TextBox
@@ -66,7 +70,10 @@ return function(library: Types.UI, mode: "buy" | "delete")
 	end)
 
 	modal.Instance.Destroying:Once(function()
-		modal_instance = nil
+		if modal_instance == modal.Instance then
+			modal_instance = nil
+			modal_mode = nil
+		end
 		unsub()
 	end)
 end

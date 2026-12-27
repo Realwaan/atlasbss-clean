@@ -147,7 +147,7 @@ const function is_field_degraded(cache: any, field_name: string): boolean
 	if type(log) ~= "table" then
 		return false
 	end
-	const cutoff = os.time() - DEGRADATION_WINDOW_SEC
+	const cutoff = workspace:GetServerTimeNow() - DEGRADATION_WINDOW_SEC
 	local recent = 0
 	for _, ts in log do
 		if ts >= cutoff then
@@ -159,7 +159,7 @@ end
 
 const function record_harvest_telemetry(planter: any)
 	const field_name = if planter.Pos then FindField(planter.Pos) else nil
-	const now = os.time()
+	const now = workspace:GetServerTimeNow()
 	if field_name then
 		const log = field_harvest_times[field_name] or {}
 		const cutoff = now - DEGRADATION_WINDOW_SEC
@@ -203,38 +203,43 @@ const function has_planter_in_inventory(cache: any, planter_key: string): boolea
 	return type(count) == "number" and count > 0
 end
 
-const function pick_monthly_reward_plan(cache: any, deployed: { [string]: boolean }, occupied_fields: { [string]: boolean }): (string?, string?)
-	if StateConfig["planters_rewards_enabled"] ~= true then
-		return nil, nil
-	end
-	load_reward_timestamps()
-	const now = os.time()
+const function reward_selected(spec: any): boolean
 	const targets = StateConfig["planters_rewards_targets"]
 	const do_swirled = StateConfig["planters_rewards_swirled"] == true
 	const do_caustic = StateConfig["planters_rewards_caustic"] == true
 	const swirled_p = StateConfig["planters_rewards_swirled_p"]
 	const caustic_p = StateConfig["planters_rewards_caustic_p"]
 
-	for _, spec in MONTHLY_REWARDS do
-		if type(targets) == "table" and next(targets) and targets[spec.Id] ~= true then
-			continue
+	if type(targets) == "table" and next(targets) and targets[spec.Id] ~= true then
+		return false
+	end
+	if spec.Wax == "Swirled" then
+		if not do_swirled then
+			return false
 		end
-		if spec.Wax == "Swirled" then
-			if not do_swirled then
-				continue
-			end
-			if type(swirled_p) == "table" and next(swirled_p) and swirled_p[spec.Planter] ~= true then
-				continue
-			end
-		else
-			if not do_caustic then
-				continue
-			end
-			if type(caustic_p) == "table" and next(caustic_p) and caustic_p[spec.Planter] ~= true then
-				continue
-			end
+		if type(swirled_p) == "table" and next(swirled_p) and swirled_p[spec.Planter] ~= true then
+			return false
 		end
+	else
+		if not do_caustic then
+			return false
+		end
+		if type(caustic_p) == "table" and next(caustic_p) and caustic_p[spec.Planter] ~= true then
+			return false
+		end
+	end
 
+	return true
+end
+
+const function pick_monthly_reward_plan(cache: any, deployed: { [string]: boolean }, occupied_fields: { [string]: boolean }): (string?, string?)
+	if StateConfig["planters_rewards_enabled"] ~= true then
+		return nil, nil
+	end
+	load_reward_timestamps()
+	const now = workspace:GetServerTimeNow()
+	for _, spec in MONTHLY_REWARDS do
+		if not reward_selected(spec) then continue end
 		const last = reward_timestamps[spec.Id]
 		if type(last) == "number" and (now - last) < REWARD_COOLDOWN_SEC then
 			continue
@@ -324,7 +329,7 @@ const function get_active_planters(): { any }?
 	if not ok or type(list) ~= "table" then
 		return nil
 	end
-	const now = os.time()
+	const now = workspace:GetServerTimeNow()
 	for _, p in list do
 		if type(p) == "table" and p.Type and p.Active ~= false and not p.Collected then
 			if type(p.ActorID) == "number" and not planted_seen_at[p.ActorID] then
@@ -411,9 +416,35 @@ const function select_cycle(start: number): boolean
 	return false
 end
 
+-- A quest can finish before its planter matures. Remember the exact type and field
+-- we planted, and recognize still-selected objectives after a restart.
+const special_fields: { [string]: string } = {}
+const function matches_objective(planter: any): boolean
+	const field = if planter.Pos then FindField(planter.Pos) else nil
+	const display = KEY_TO_DISPLAY[planter.Type]
+	if not field or not display then return false end
+	if special_fields[planter.Type] == field then return true end
+	if StateConfig["planters_rewards_enabled"] then
+		for _, spec in MONTHLY_REWARDS do
+			if spec.Field == field and spec.Planter == display and reward_selected(spec) then return true end
+		end
+	end
+	if StateConfig["quest_enabled"] and StateConfig["quest_planters"] then
+		const allowed = StateConfig["quest_allowed_planters"]
+		for _, q in Quests.State.Planters or {} do
+			if q.Planter and q.Planter ~= display then continue end
+			if not q.Planter and type(allowed) == "table" and next(allowed) and not allowed[display] then continue end
+			if q.Field == field then return true end
+			const fields = if type(q.NectarType) == "string" then NECTAR_FIELDS[q.NectarType:lower()] else nil
+			if fields and table.find(fields, field) then return true end
+		end
+	end
+	return false
+end
+
 const function should_harvest(planter: any, method: string): boolean
 	const growth = if type(planter.GrowthPercent) == "number" then planter.GrowthPercent * 100 else 0
-	const now = os.time()
+	const now = workspace:GetServerTimeNow()
 	const seen = if type(planter.ActorID) == "number" then planted_seen_at[planter.ActorID] or now else now
 	const elapsed_hours = (now - seen) / 3600
 
@@ -425,7 +456,7 @@ const function should_harvest(planter: any, method: string): boolean
 
 	if method == "Manual" then
 		const slot_idx = manual_slot(planter)
-		if not slot_idx then return false end
+		if not slot_idx then return growth >= 100 and matches_objective(planter) end
 		const prefix = `planters_manual_planter{slot_idx}_`
 		if StateConfig[prefix .. "harvest"] ~= true then
 			return false
@@ -442,7 +473,7 @@ const function should_harvest(planter: any, method: string): boolean
 		use_time = StateConfig["planters_nectar_harvest_after_time"] == true
 		target_hours = if type(StateConfig["planters_nectar_time_to_harvest"]) == "number" then StateConfig["planters_nectar_time_to_harvest"] else 2
 	elseif method == "Cycles" then
-		if not cycle_matches(planter, active_cycle_idx) then return false end
+		if not cycle_matches(planter, active_cycle_idx) then return growth >= 100 and matches_objective(planter) end
 		const prefix = `planters_cycles_cycle{active_cycle_idx}_`
 		ignore_smoking = StateConfig[prefix .. "ignore_smoking"] == true
 		use_pct = StateConfig[prefix .. "harvest_at_percentage"] == true
@@ -483,6 +514,7 @@ const function harvest_planter(planter: any): boolean
 	if ok then
 		record_harvest_telemetry(planter)
 		planted_seen_at[planter.ActorID] = nil
+		special_fields[planter.Type] = nil
 		task.wait(0.8)
 	end
 	return ok
@@ -588,9 +620,7 @@ const function pick_nectar_plan(cache: any, deployed: { [string]: boolean }, occ
 		return nil, nil
 	end
 
-	const now = if workspace and type(workspace.GetServerTimeNow) == "function"
-		then workspace:GetServerTimeNow()
-		else os.time()
+	const now = workspace:GetServerTimeNow()
 
 	const candidates = {}
 	for _, key in NECTAR_KEYS do
@@ -686,8 +716,8 @@ Manager.Add("planters", function(_context)
 	if not active then return true end
 	if method ~= "Cycles" then
 		finishing_cycle = false
-	elseif not finishing_cycle and not select_cycle(active_cycle_idx) then
-		return true
+	elseif not finishing_cycle then
+		select_cycle(active_cycle_idx)
 	end
 
 	-- 1. Harvest any planter meeting threshold
@@ -700,7 +730,7 @@ Manager.Add("planters", function(_context)
 		if should_harvest(planter, method) then
 			if harvest_planter(planter) then
 				harvested_any = true
-				finishing_cycle = method == "Cycles"
+				if method == "Cycles" and cycle_matches(planter, active_cycle_idx) then finishing_cycle = true end
 				last_planter_poll = -math.huge
 			end
 		end
@@ -727,7 +757,8 @@ Manager.Add("planters", function(_context)
 		if not disp or not fname then
 			disp, fname = pick_monthly_reward_plan(cache, deployed, occupied_fields)
 		end
-		if not disp or not fname then
+		const special = disp ~= nil and fname ~= nil
+		if not special then
 			if method == "Manual" then
 				disp, fname = pick_manual_plan(cache, deployed, occupied_fields)
 			elseif method == "Nectar" then
@@ -739,6 +770,8 @@ Manager.Add("planters", function(_context)
 
 		if disp and fname then
 			if plant_in_field(disp, fname) then
+				const key = PLANTER_DISPLAY_TO_KEY[disp]
+				if key then special_fields[key] = if special then fname else nil end
 				last_planter_poll = -math.huge
 			end
 		else
@@ -780,7 +813,7 @@ end
 
 const function GetMonthlyRewardSummary(): string
 	load_reward_timestamps()
-	const now = os.time()
+	const now = workspace:GetServerTimeNow()
 	if
 		cached_summary_str ~= nil
 		and cached_summary_ver == reward_timestamps_version

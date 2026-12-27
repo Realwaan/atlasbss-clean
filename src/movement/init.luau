@@ -329,7 +329,7 @@ const TWEEN_TOKEN_ARRIVE_XZ_SQ = 4.0 -- 2.0 studs XZ
 const TWEEN_TOKEN_ARRIVE_3D_SQ = 16.0 -- < 4.0 studs 3D (strictly inside BSS < 5.0 stud sphere)
 const WALK_TOKEN_ARRIVE_XZ_SQ = 9.0 -- 3.0 studs XZ (core chord >=8 studs through BSS 5.0-stud sphere)
 const WALK_TOKEN_ARRIVE_3D_SQ = 17.64 -- 4.2 studs 3D (strictly inside BSS < 5.0 stud sphere)
-const WALK_HOLD_RECENTER_XZ_SQ = 9.0 -- recenter if momentum exits 3.0-stud core pickup ring
+const WALK_HOLD_RECENTER_XZ_SQ = 2.25 -- aim inside 1.5 studs while dwelling
 
 const function get_token_hold_sec(): number
 	const raw = StateConfig["token_hold_ms"]
@@ -352,10 +352,10 @@ const function walk_move_scaled(humanoid: Humanoid, dx: number, dz: number, dist
 		return 0
 	end
 	const dist = math.sqrt(dist_sq)
-	-- Full 100% WalkSpeed outside 4.5 studs; above 65 WS trim only in the final 3.0..4.5 studs (floor 55 studs/s)
+	-- Preserve full approach speed, then trim sooner at high WalkSpeed.
 	local scale = 1.0
 	if ws > 65 then
-		const brake_d = math.clamp((ws - 55) * 0.08, 3.0, 4.5)
+		const brake_d = math.clamp(ws * 0.048, 3.0, 7.5)
 		if dist < brake_d then
 			const min_scale = math.clamp(55 / ws, 0.35, 1.0)
 			const t = math.clamp((dist - 2.0) / math.max(brake_d - 2.0, 1.0), 0, 1)
@@ -372,14 +372,29 @@ const function resolve_tween_y(ty: number, player_y: number, has_bucket: boolean
 	if field_pos then
 		const stand_y = field_pos.Y + 3.0
 		if math.abs(stand_y - player_y) <= 12 and (is_cloud or not has_bucket or ty == 0 or math.abs(ty - stand_y) <= 10) then
-			-- Keep a flat glide across the field plane; only dip if a token sits >3.5 studs below it
-			if ty > 0 and has_bucket and not is_cloud and (stand_y - ty) > 3.5 then
-				return ty + 3.0
+			if has_bucket and not is_cloud and ty ~= 0 then
+				if ty > stand_y + 2 then return ty + 1 end
+				if ty < stand_y - 2 then
+					-- Avoid sinking through the field for small dips, follow deeper slopes.
+					return math.min(ty + 3, math.max(stand_y - 1, ty + 1.5))
+				end
 			end
 			return stand_y
 		end
 	end
 	return player_y
+end
+
+const function token_height(ty: number, player_y: number): number
+	const y = resolve_tween_y(ty, player_y, true, false)
+	return if math.abs(y - ty) > 3 then ty + 1.5 else y
+end
+
+const function brake_horizontal(root: BasePart)
+	const v = root.AssemblyLinearVelocity
+	if v and (v.X ~= 0 or v.Z ~= 0) then
+		root.AssemblyLinearVelocity = Vector3.new(0, v.Y, 0)
+	end
 end
 
 const function FarmParticle<K, V>(
@@ -395,6 +410,7 @@ const function FarmParticle<K, V>(
 	const root = State.Root
 	const humanoid = State.Humanoid
 
+	if not root or not humanoid then return false end
 	const range_sq = range * range
 	const start = os.clock()
 	const static_pos = if moving then nil else target :: any
@@ -410,11 +426,21 @@ const function FarmParticle<K, V>(
 	local glide_hops = 0
 	local last_move_scale = 1.0
 	local attempt_logged = false
+	const function timeout(mode: Telemetry.MoveMode)
+		if Context.Cancelled or Context.Cancelled2 or State.Root ~= root or State.Humanoid ~= humanoid
+			or humanoid.Health <= 0 or not bucket or not id or not bucket[id] or not tokens_id_map or not (tokens_id_map :: any)[id] then
+			return
+		end
+		if Telemetry.RecordTimeout(id, mode, TOKEN_RETRY_BACKOFF) >= 2 then
+			bucket[id] = nil
+		end
+	end
 	local player_pos = root.Position
 	local prev_pos = player_pos
 
 	while true do
-		if Context.Cancelled or Context.Cancelled2 or bucket and id and not bucket[id] then
+		if Context.Cancelled or Context.Cancelled2 or State.Root ~= root or State.Humanoid ~= humanoid
+			or humanoid.Health <= 0 or bucket and id and not bucket[id] then
 			return false
 		end
 		if bucket and id and tokens_id_map then
@@ -464,7 +490,7 @@ const function FarmParticle<K, V>(
 		end
 
 		if use_tween and is_tracked_token then
-			const target_y = resolve_tween_y(ty, player_pos.Y, true, cloud)
+			const target_y = token_height(ty, player_pos.Y)
 			const dy_tok = ty - player_pos.Y
 			const dy_goal = math.abs(target_y - player_pos.Y)
 
@@ -482,22 +508,17 @@ const function FarmParticle<K, V>(
 				end
 
 				if HoldAt then
-					HoldAt(hold_pos, get_token_hold_sec(), is_collected, true)
+					const function contact_target(): Vector3
+						return if moving then (target :: any).Position else target :: Vector3
+					end
+					HoldAt(hold_pos, get_token_hold_sec(), is_collected, true, nil, contact_target)
 				else
 					Heartbeat:Wait()
 				end
 
 				const end_pos = root.Position
 				Telemetry.RecordSweep(id, Vector3.new(tx, ty, tz), prev_pos.X, prev_pos.Y, prev_pos.Z, end_pos.X, end_pos.Y, end_pos.Z, "Tween")
-				if (tokens_id_map :: any)[id] ~= nil and not Context.Cancelled and not Context.Cancelled2 then
-					const fails = Telemetry.RecordTimeout(id, "Tween", TOKEN_RETRY_BACKOFF)
-					if fails >= 2 then
-						const b_any: any = bucket
-						if b_any[id] ~= nil then
-							b_any[id] = nil
-						end
-					end
-				end
+				if StateConfig["tween_enabled"] and StateConfig["tween_farm"] then timeout("Tween") end
 				-- Return false just like walking when BSS server collects a token so run_fallback()
 				-- immediately chains to the next token instead of detouring to 34.flower
 				return false
@@ -505,47 +526,46 @@ const function FarmParticle<K, V>(
 		elseif not use_tween and is_tracked_token then
 			const dy_tok = ty - player_pos.Y
 			const inside_3d = (distance + dy_tok * dy_tok) < WALK_TOKEN_ARRIVE_3D_SQ
-				or (distance <= 4.0 and math.abs(dy_tok) > 4.0)
 			if distance <= WALK_TOKEN_ARRIVE_XZ_SQ and inside_3d then
-				const hold_end = os.clock() + get_token_hold_sec()
+				const dwell = get_token_hold_sec()
+				const deadline = os.clock() + dwell + 0.5
+				local contact = 0
 				local cur_p = player_pos
-				local hold_prev = prev_pos
-				while os.clock() < hold_end do
-					if
-						Context.Cancelled
-						or Context.Cancelled2
-						or (bucket :: any)[id] == nil
-						or (tokens_id_map :: any)[id] == nil
+				while contact < dwell and os.clock() < deadline do
+					if Context.Cancelled or Context.Cancelled2 or State.Root ~= root or State.Humanoid ~= humanoid
+						or humanoid.Health <= 0 or not (bucket :: any)[id] or not (tokens_id_map :: any)[id]
 					then
-						break
+						return false
 					end
-					local cx, cz = static_x, static_z
-					if moving then
-						const mp = (target :: any).Position
-						cx, cz = mp.X, mp.Z
+					const pos = if moving then (target :: any).Position else target :: Vector3
+					const cx, cy, cz = pos.X - cur_p.X, pos.Y - cur_p.Y, pos.Z - cur_p.Z
+					const cd_sq = cx * cx + cz * cz
+					-- Stop horizontal slide without fighting jumps or gravity. Steer gently back to center.
+					const velocity = root.AssemblyLinearVelocity
+					if cd_sq <= WALK_HOLD_RECENTER_XZ_SQ or (velocity and velocity.X ^ 2 + velocity.Z ^ 2 > 144) then
+						brake_horizontal(root)
 					end
-					const cdx, cdz = cx - cur_p.X, cz - cur_p.Z
-					const cd_sq = cdx * cdx + cdz * cdz
 					if cd_sq > WALK_HOLD_RECENTER_XZ_SQ then
-						const ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
-						walk_move_scaled(humanoid, cdx, cdz, cd_sq, ws)
+						const ws = math.max(1, Kinematics.ClampSpeed(humanoid.WalkSpeed))
+						const scale = math.min(1 / math.sqrt(cd_sq), 12 / ws)
+						humanoid:Move(Vector3.new(cx * scale, 0, cz * scale), false)
 					else
 						humanoid:Move(Vector3.zero, false)
 					end
-					PreRender:Wait()
-					cur_p = root.Position
-					Telemetry.RecordSweep(id, Vector3.new(tx, ty, tz), hold_prev.X, hold_prev.Y, hold_prev.Z, cur_p.X, cur_p.Y, cur_p.Z, "WalkSpeed")
-					hold_prev = cur_p
-				end
-				if (tokens_id_map :: any)[id] ~= nil and not Context.Cancelled and not Context.Cancelled2 then
-					const fails = Telemetry.RecordTimeout(id, "WalkSpeed", TOKEN_RETRY_BACKOFF)
-					if fails >= 2 then
-						const b_any: any = bucket
-						if b_any[id] ~= nil then
-							b_any[id] = nil
-						end
+					const dt = PreRender:Wait()
+					const next_p = root.Position
+					Telemetry.RecordSweep(id, pos, cur_p.X, cur_p.Y, cur_p.Z, next_p.X, next_p.Y, next_p.Z, "WalkSpeed")
+					const nx, ny, nz = next_p.X - pos.X, next_p.Y - pos.Y, next_p.Z - pos.Z
+					if cd_sq <= WALK_TOKEN_ARRIVE_XZ_SQ and cd_sq + cy * cy < WALK_TOKEN_ARRIVE_3D_SQ
+						and nx * nx + nz * nz <= WALK_TOKEN_ARRIVE_XZ_SQ
+						and nx * nx + ny * ny + nz * nz < WALK_TOKEN_ARRIVE_3D_SQ then
+						contact += math.clamp(dt, 0, 0.1)
+					else
+						contact = 0
 					end
+					cur_p = next_p
 				end
+				timeout("WalkSpeed")
 				return false
 			end
 		elseif distance < range_sq then
@@ -586,14 +606,16 @@ const function FarmParticle<K, V>(
 		if use_tween then
 			glide_hops += 1
 			if glide_hops > max_glide_hops then
-				if remove and bucket and id then
+				if is_tracked_token then
+					timeout("Tween")
+				elseif remove and bucket and id then
 					const b_any: any = bucket
 					b_any[id] = nil
 				end
 				return false
 			end
 
-			const target_y = resolve_tween_y(ty, player_pos.Y, bucket ~= nil, cloud)
+			const target_y = if is_tracked_token then token_height(ty, player_pos.Y) else resolve_tween_y(ty, player_pos.Y, bucket ~= nil, cloud)
 			const should_abort = if bucket ~= nil and id ~= nil
 				then function(): boolean
 					if not (bucket :: any)[id] then
@@ -607,19 +629,21 @@ const function FarmParticle<K, V>(
 				else nil
 			const dyn_target = if moving
 				then function(): Vector3?
-					return (target :: any).Position
+					const p = (target :: any).Position
+					return if is_tracked_token then Vector3.new(p.X, token_height(p.Y, root.Position.Y), p.Z) else p
 				end
 				else nil
 
 			const goal = Vector3.new(tx, target_y, tz)
 			const ok = if GlideTo
-				then GlideTo(goal, StateConfig["tween_speed"], should_abort, dyn_target, true)
+				then GlideTo(goal, StateConfig["tween_speed"], should_abort, dyn_target, not is_tracked_token)
 				else TweenTo(goal, StateConfig["tween_speed"], false, true, should_abort)
 			if is_tracked_token then
 				const end_pos = root.Position
 				Telemetry.RecordSweep(id, Vector3.new(tx, ty, tz), prev_pos.X, prev_pos.Y, prev_pos.Z, end_pos.X, end_pos.Y, end_pos.Z, "Tween")
 			end
 			if not ok then
+				if is_tracked_token and StateConfig["tween_enabled"] and StateConfig["tween_farm"] then timeout("Tween") end
 				return false
 			end
 			walking = true
@@ -672,6 +696,7 @@ const function FarmParticle<K, V>(
 					const ws = Kinematics.ClampSpeed(humanoid.WalkSpeed)
 					const expected = math.max(1.0, ws * math.max(last_move_scale, 0.2) * 0.12) * win_dt
 					if (win_start_dist - cur_dist) < expected then
+						if is_tracked_token then timeout("WalkSpeed") end
 						return false
 					end
 					win_start_dist = cur_dist

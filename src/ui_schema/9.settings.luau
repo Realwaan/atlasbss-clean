@@ -93,6 +93,9 @@ return UI.Tab("Settings", Utils.SettingsIcon, {
 			"Bubbles",
 			"Showers",
 			"Star Saw",
+			"Cog Saw Projectiles",
+			"Petals",
+			"Flames",
 		}, nil, { Multiple = true, Blacklist = true, Width = 250 }),
 
 		UI.Switch("Hide Duped Tokens", "hide_duped_tokens", false),
@@ -106,6 +109,6 @@ return UI.Tab("Settings", Utils.SettingsIcon, {
 		UI.Switch("Disable 3D Rendering", "hide_3d_rendering", false),
 		UI.Switch("Hide Other Players", "hide_other_players", false),
 		UI.Switch("Hide BSS UI", "hide_bssui", false),
-		UI.Switch("Anti Lag", "hide_main", false),
+		UI.Switch("Hide Monster Damage Effects", "hide_main", false),
 	}, { Right = true, Enabled_D = true }),
 })

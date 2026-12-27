@@ -49,10 +49,11 @@ Manager.Add("avoidsnail", function(context)
 		})
 	end
 
+	const prior_ignore_convert = context.IgnoreConvert
 	const avoid = AvoidContext(context)
 	-- Stump Snail AttackRadius=15: 22 standoff + allow convert during long 30M-HP sessions
 	avoid[snail_body] = 22
-	context.IgnoreConvert = nil
+	context.IgnoreConvert = prior_ignore_convert
 
 	context.Range = nil
 	return true

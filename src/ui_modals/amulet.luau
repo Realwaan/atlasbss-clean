@@ -17,17 +17,21 @@ const TITLE_MAP: { [string]: string } = {
 }
 
 local modal_instance: Frame?
+local modal_mode: string?
 
 return function(library: Types.UI, kind: string)
 	if modal_instance then
+		const same = modal_mode == kind
 		modal_instance:Destroy()
 		modal_instance = nil
-		return
+		modal_mode = nil
+		if same then return end
 	end
 
 	const title = TITLE_MAP[kind] or "Amulet Filter"
 	const modal = CreateModal(library.Screen, library.Main, title)
 	modal_instance = modal.Instance
+	modal_mode = kind
 
 	const box = modal.Box
 	const search = box.TextBox
@@ -103,7 +107,10 @@ return function(library: Types.UI, kind: string)
 	end)
 
 	modal.Instance.Destroying:Once(function()
-		modal_instance = nil
+		if modal_instance == modal.Instance then
+			modal_instance = nil
+			modal_mode = nil
+		end
 		for _, unsub in unsubscribes do
 			unsub()
 		end

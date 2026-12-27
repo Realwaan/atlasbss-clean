@@ -1,3 +1,4 @@
+const WindShrine = require("@s/features/wind_shrine")
 const Manager = require("@s/core/manager")
 const State = require("@s/state")
 const Context = State.Context
@@ -113,6 +114,23 @@ const PRIORITY_SCAN_INTERVAL = 2
 local last_refresh = 0
 local last_claim_check = -math.huge
 local last_gumdrop_use = 0
+local last_item_summary = ""
+const function report_item_quests()
+	local lines = {}
+	if StateConfig.quest_items then
+		for _, q in StateQuests.Priority do
+			if q.Type == "ItemReminder" then
+				table.insert(lines, `{q.Title} - {q.Description} ({math.floor((q.ProgressRatio or 0) * 100)}%)`)
+			end
+		end
+	end
+	const summary = table.concat(lines, "\n")
+	if summary ~= last_item_summary and summary ~= "" and State.Console then
+		State.Console.Log("Quest items to use manually", summary)
+	end
+	last_item_summary = summary
+end
+
 local last_priority_step = 0
 local last_priority_scan = -math.huge
 local active_quest_field: string? = nil
@@ -508,7 +526,7 @@ const function try_priority_quests(cache_override: any?): boolean
 					return true
 				end
 			end
-		elseif q.Type == "Tool" and type(q.Tool) == "string" and StateConfig.quest_tools == true then
+		elseif q.Type == "Tool" and type(q.Tool) == "string" and StateConfig.quest_tools == true and cache.EquippedCollector ~= q.Tool then
 			last_priority_step = now
 			pcall(Equip, q.Tool)
 		elseif q.Type == "Share" and StateConfig.quest_share_beans == true then
@@ -605,28 +623,14 @@ const function try_priority_quests(cache_override: any?): boolean
 				end
 			end
 		elseif q.Type == "Donate" and StateConfig.quest_windshrine == true then
-			const last = if type(Remotes.StatTools) == "table" and type(Remotes.StatTools.GetLastCooldownTime) == "function"
-				then Remotes.StatTools.GetLastCooldownTime(cache, "WindShrine")
-				else nil
-			const now_srv = if workspace and type(workspace.GetServerTimeNow) == "function"
-				then workspace:GetServerTimeNow()
-				else os.time()
-			if type(last) ~= "number" or (now_srv - last) >= 3600 then
-				const eggs = if type(cache.Eggs) == "table" then cache.Eggs else EMPTY_TABLE
-				const item_key = if type(q.Item) == "string" and (eggs[q.Item] or 0) > 0
-					then q.Item
-					elseif (eggs.Treat or 0) > 0 then "Treat"
-					else nil
-				const npcs = if workspace then workspace:FindFirstChild("NPCs") else nil
-				const shrine = if npcs then npcs:FindFirstChild("Wind Shrine") else nil
-				const platform = if shrine then shrine:FindFirstChild("Platform") else nil
-				if item_key and platform and platform:IsA("BasePart") and Move(platform.Position + Vector3.new(0, 3, 0), "Wind Shrine (Quest)") then
-					last_priority_step = now
-					pcall(Remotes.Event.WindShrineDonation, item_key, 1)
-					pcall(Remotes.Event.WindShrineTrigger)
-					task.wait(0.8)
-					return true
-				end
+			const progress = q.Progress
+			const remaining = if type(progress) == "table" and type(progress[3]) == "number" and type(progress[2]) == "number"
+				then math.ceil(progress[3] - progress[2]) else 1
+			-- Treat is only a fallback for quests with no specified item.
+			const item = if q.Item == nil then "Treat" else q.Item
+			if type(item) == "string" and WindShrine.Donate(cache, item, remaining, true) then
+				last_priority_step = now
+				return true
 			end
 		end
 	end
@@ -816,7 +820,7 @@ Manager.Add("quests", function()
 		last_priority_scan = -math.huge
 		const cache = get_tick_cache()
 		if cache then
-			pcall(Quests.Refresh, cache, tick_progress)
+			if pcall(Quests.Refresh, cache, tick_progress) then report_item_quests() end
 		end
 	end
 

@@ -1,3 +1,4 @@
+const WindShrine = require("@s/features/wind_shrine")
 const Manager = require("@s/core/manager")
 const State = require("@s/state")
 const Context = State.Context
@@ -90,33 +91,7 @@ const function maybe_donate_cloud_vials(): boolean
 		return false
 	end
 
-	const last = if type(Remotes.StatTools) == "table" and type(Remotes.StatTools.GetLastCooldownTime) == "function"
-		then Remotes.StatTools.GetLastCooldownTime(cache, "WindShrine")
-		else nil
-	const now = if workspace and type(workspace.GetServerTimeNow) == "function"
-		then workspace:GetServerTimeNow()
-		else os.time()
-	if type(last) == "number" and (now - last) < 3600 then
-		return false
-	end
-
-	const npcs = if workspace then workspace:FindFirstChild("NPCs") else nil
-	const shrine = if npcs then npcs:FindFirstChild("Wind Shrine") else nil
-	const platform = if shrine then shrine:FindFirstChild("Platform") else nil
-	if not platform or not platform:IsA("BasePart") then
-		return false
-	end
-
-	if State.Console then
-		State.Console.Status(true, `Donating {vials} Cloud Vial(s) to Wind Shrine`)
-	end
-	if not Move(platform.Position + Vector3.new(0, 3, 0), "Wind Shrine") then
-		return false
-	end
-	pcall(Remotes.Event.WindShrineDonation, "CloudVial", math.min(vials, 10))
-	pcall(Remotes.Event.WindShrineTrigger)
-	task.wait(0.8)
-	return true
+	return WindShrine.Donate(cache, "CloudVial", math.min(vials, 10))
 end
 
 const function find_hidden_windy_cloud(): (Vector3?, string?)

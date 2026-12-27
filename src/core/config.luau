@@ -155,6 +155,24 @@ const function SaveSecrets(): (boolean, string?)
 	return ok, if ok then nil else tostring(err)
 end
 
+const function notify_widgets(id: string, value: ConfigValue)
+	const events_map = Events[id]
+
+	if events_map then
+		-- stylua: ignore start
+		const update = events_map.Update
+		if update then update(value) end
+		-- stylua: ignore end
+
+		-- A listener can remove itself or open a replacement widget during an update.
+		if #events_map.Listeners > 0 then
+			for _, listener in table.clone(events_map.Listeners) do
+				listener(value)
+			end
+		end
+	end
+end
+
 const function LoadSecrets(): (boolean, string?)
 	const ok, decoded = pcall(function()
 		if not isfile(SECRETS_PATH) then return {} end
@@ -176,10 +194,9 @@ const function LoadSecrets(): (boolean, string?)
 		const default = Defaults[id]
 		if default ~= nil then
 			const value = if not secrets_load_failed and decoded[id] ~= nil then decoded[id] else default
-			StateConfig[id] = value
-			const events_map = Events[id]
-			if events_map and events_map.Update then
-				events_map.Update(value)
+			if not values_equal(StateConfig[id], value) then
+				StateConfig[id] = value
+				notify_widgets(id, value)
 			end
 		end
 	end
@@ -303,21 +320,7 @@ const function Set(id: string, value: ConfigValue, silent: boolean?): boolean
 	end
 
 	StateConfig[id] = value
-	const events_map = Events[id]
-
-	if events_map then
-		-- stylua: ignore start
-		const update = events_map.Update
-		if update then update(value) end
-		-- stylua: ignore end
-
-		-- A listener can remove itself or open a replacement widget during an update.
-		if #events_map.Listeners > 0 then
-			for _, listener in table.clone(events_map.Listeners) do
-				listener(value)
-			end
-		end
-	end
+	notify_widgets(id, value)
 
 	if not silent then
 		RunAction(id, value, old)

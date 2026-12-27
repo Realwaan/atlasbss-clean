@@ -31,26 +31,25 @@ const function normalize_egg_key(raw: string): string
 	return (raw:gsub("[%s%-]", ""))
 end
 
-const function TryDonate(cache: any): boolean
-	if StateConfig["windshrine"] ~= true then
-		return false
-	end
-	if get_shrine_cooldown_remaining(cache) > 0 then
-		return false
-	end
+const function donatable(item_key: string): boolean
+	const ok, def = pcall(function()
+		return require(Services.ReplicatedStorage.EggTypes).Get(item_key)
+	end)
+	return ok and type(def) == "table" and def.DonatableToWindShrine == true
+end
 
-	const raw_item = StateConfig["windshrine_item"]
-	const raw_amt = StateConfig["windshrine_amount"]
-	if type(raw_item) ~= "string" or raw_item == "" then
+const function donate(cache: any, raw_item: string, amount: number, partial: boolean?): boolean
+	if raw_item == "" or not (amount >= 1 and amount < math.huge) or get_shrine_cooldown_remaining(cache) > 0 then
 		return false
 	end
-	const amount = if type(raw_amt) == "number" then math.max(1, math.floor(raw_amt)) else 1
 	const eggs = if type(cache) == "table" and type(cache.Eggs) == "table" then cache.Eggs else nil
 	if not eggs then
 		return false
 	end
 	const item_key = if eggs[raw_item] ~= nil then raw_item else normalize_egg_key(raw_item)
 	const have = eggs[item_key] or 0
+	if type(have) ~= "number" or have < 1 or not donatable(item_key) then return false end
+	if partial then amount = math.min(amount, have) end
 	if have < amount then
 		return false
 	end
@@ -70,10 +69,18 @@ const function TryDonate(cache: any): boolean
 	end
 
 	task.wait(0.25)
-	pcall(Remotes.Event.WindShrineDonation, item_key, amount)
+	if State.Context.Cancelled or (eggs[item_key] or 0) < amount then return false end
+	if not pcall(Remotes.Event.WindShrineDonation, item_key, amount) then return false end
 	pcall(Remotes.Event.WindShrineTrigger)
 	task.wait(0.8)
 	return true
+end
+
+const function TryDonate(cache: any): boolean
+	const item = StateConfig["windshrine_item"]
+	const amt = StateConfig["windshrine_amount"]
+	if StateConfig["windshrine"] ~= true or type(item) ~= "string" then return false end
+	return donate(cache, item, if type(amt) == "number" then math.floor(amt) else 1)
 end
 
 const function FindBestWindsField(): string?
@@ -118,5 +125,6 @@ end
 return {
 	GetShrineCooldownRemaining = get_shrine_cooldown_remaining,
 	TryDonate = TryDonate,
+	Donate = donate,
 	FindBestWindsField = FindBestWindsField,
 }

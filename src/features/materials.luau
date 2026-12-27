@@ -80,6 +80,10 @@ for i, material in List do
 	end
 end
 
+-- BuffDefs.Overrides. Consider stronger buffs first so a single pass cannot spend both.
+const POTION_OVERRIDES = { ["Red Extract"] = true, ["Blue Extract"] = true, Glue = true }
+const SMOOTHIE_ONLY = { Enzymes = true, Oil = true, ["Purple Potion"] = true, ["Tropical Drink"] = true }
+
 const function has_item_buff(name: Material): boolean
 	if name == "Cloud Vial" then
 		return GetBuffInfo("Cloud Boost") ~= nil or GetBuffInfo("Cloud Boost+") ~= nil
@@ -119,12 +123,18 @@ const function Run(
 	const now = workspace:GetServerTimeNow()
 	local pop: boolean?, scorch: boolean?, gummy: boolean?
 
-	for _, material in active_list do
+	local smoothie = GetBuffInfo("Super Smoothie") ~= nil
+	local potion = GetBuffInfo("Purple Potion") ~= nil
+	for i = #active_list, 1, -1 do
+		const material = active_list[i]
 		if (eggs[material.EggType] or 0) <= 0 then
 			continue
 		end
 
 		const name = material.Name
+		if (POTION_OVERRIDES[name] and (potion or smoothie)) or (SMOOTHIE_ONLY[name] and smoothie) then
+			continue
+		end
 		const last = if times then times[name] else nil
 
 		const elapsed = if last then now - last else math.huge
@@ -182,8 +192,10 @@ const function Run(
 			end
 
 			const ok_use = pcall(Remotes.Event.PlayerActivesCommand, { Name = name })
-			if ok_use and times then
-				times[name] = now
+			if ok_use then
+				if name == "Super Smoothie" then smoothie = true end
+				if name == "Purple Potion" then potion = true end
+				if times then times[name] = now end
 			end
 		end
 	end

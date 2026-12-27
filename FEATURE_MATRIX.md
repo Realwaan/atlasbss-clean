@@ -8,7 +8,7 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Tab | Named controls | Code reference | No match | Input or display tested | Limited |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Home | 6 | 6 | 0 | 6 | 0 |
-| Farming | 93 | 92 | 1 | 92 | 1 |
+| Farming | 93 | 93 | 0 | 92 | 1 |
 | Combat | 59 | 59 | 0 | 59 | 0 |
 | Quests | 48 | 48 | 0 | 48 | 0 |
 | Planters | 129 | 129 | 0 | 129 | 0 |
@@ -17,9 +17,9 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Webhook | 22 | 22 | 0 | 22 | 0 |
 | Settings | 40 | 40 | 0 | 40 | 0 |
 | Config | 15 | 15 | 0 | 15 | 0 |
-| **Production** | **563** | **562** | **1** | **562** | **1** |
+| **Production** | **563** | **563** | **0** | **562** | **1** |
 
-**99.8%** of named production controls have matching references. The table excludes 138 modal settings and 2 gear buttons listed separately below.
+**100.0%** of named production controls have matching references. The table excludes 138 modal settings and 2 gear buttons listed separately below.
 
 - **Input** checks the switch, slider, text or color input callback. **Selection** exercises a dropdown option.
 - **Dispatch** runs a test callback for the button. **Update** refreshes a label with a test string.
@@ -54,7 +54,7 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Farm Coconuts | `coconuts` | switch | Input | Found |
 | Farm Combo Coconuts | `combo` | switch | Input | Found |
 | Maximum Combo Amount | `combo_amount` | slider | Input | Found |
-| Change Field (Alt) | `combo_field` | switch | Input | No match |
+| Catch Nearby Combos Across Fields | `combo_field` | switch | Input | Found |
 | Instant Convert Type | `convert_allowed_instants` | dropdown | Selection | Found |
 | Convert Hive Balloon | `convert_balloon` | switch | Input | Found |
 | Convert Balloon At (blessing minutes) | `convert_balloon_at` | slider | Input | Found |
@@ -226,7 +226,7 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Goo Method | `quest_goo_method` | dropdown | Selection | Found |
 | Auto Gummy Bear | `quest_gummybear` | switch | Input | Found |
 | Auto Honey Bee | `quest_honeybee` | switch | Input | Found |
-| Use Items | `quest_items` | switch | Input | Found |
+| Show Item Quest Reminders | `quest_items` | switch | Input | Found |
 | Level Up Bees | `quest_level_bees` | switch | Input | Found |
 | Do Memory Match | `quest_memory_match` | switch | Input | Found |
 | Farm Mobs | `quest_mobs` | switch | Input | Found |
@@ -519,8 +519,8 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Maximum Round (Gold Cog) | `rbc_gold_cog_max` | slider | Input | Found |
 | Goo Method | `rbc_goo_method` | dropdown | Selection | Found |
 | Choose Highest Cog Quest | `rbc_highest_cog` | switch | Input | Found |
-| Auto Homepage | `rbc_homepage` | switch | Input | Found |
-| Minimum Level (Homepage) | `rbc_homepage_min` | slider | Input | Found |
+| Auto Homepage (Inactive) | `rbc_homepage` | switch | Input | Found |
+| Minimum Round (Homepage) | `rbc_homepage_min` | slider | Input | Found |
 | Auto Equip Mask | `rbc_mask` | switch | Input | Found |
 | Minimum Round (Mask) | `rbc_mask_min_round` | slider | Input | Found |
 | Auto Use Materials | `rbc_materials` | switch | Input | Found |
@@ -597,7 +597,7 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Hide Duped Tokens | `hide_duped_tokens` | switch | Input | Found |
 | Hide Flowers | `hide_flowers` | switch | Input | Found |
 | Only Hide Honey Tokens | `hide_honey_tokens` | switch | Input | Found |
-| Anti Lag | `hide_main` | switch | Input | Found |
+| Hide Monster Damage Effects | `hide_main` | switch | Input | Found |
 | Hide Marks | `hide_marks` | switch | Input | Found |
 | Hide Other Players | `hide_other_players` | switch | Input | Found |
 | Hide Particles | `hide_particles` | switch | Input | Found |
