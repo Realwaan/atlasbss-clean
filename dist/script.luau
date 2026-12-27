@@ -33,7 +33,7 @@ end
 if _G.dev == nil then _G.dev = false end
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.17.3"
+return "Atlas Clean v1.17.4"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -19317,8 +19317,12 @@ local function should_convert(
 	end
 
 	if balloon then
-		local start = Remotes.GetBuffInfo("Balloon Blessing")
-		if not start or 3600 - (now - start) <= StateConfig.convert_balloon_at * 60 then
+		local tile = Remotes.GetBuffTile("Balloon Blessing")
+		local start = (if tile then tile.TimerStart else nil) or Remotes.GetBuffInfo("Balloon Blessing")
+		local dur = if tile and tile.TimerStart == start and type(tile.TimerDur) == "number" and tile.TimerDur > 0
+			then tile.TimerDur
+			else 3600
+		if not start or dur - (now - start) <= StateConfig.convert_balloon_at * 60 then
 			return prepare_balloon(instant, character, times, hive_pos)
 		end
 	end
@@ -19389,9 +19393,13 @@ Manager.Add("convert", function(context, rbc)
 		if State.Root then
 			local dx, dz = State.Root.Position.X - hive_pos.X, State.Root.Position.Z - hive_pos.Z
 			if (dx * dx + dz * dz) > 64 then
-				if ConfigValues["tween_enabled"] == true then
-					GlideTo(hive_pos, ConfigValues["tween_speed"], nil, nil, false)
-				else
+				local glided = false
+				if ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true then
+					glided = GlideTo(hive_pos, ConfigValues["tween_speed"], nil, nil, false)
+				end
+				local rdx = State.Root.Position.X - hive_pos.X
+				local rdz = State.Root.Position.Z - hive_pos.Z
+				if not glided or (rdx * rdx + rdz * rdz) > 64 then
 					WalkTo(State.Humanoid, State.Root, hive_pos, 4)
 				end
 			end
@@ -19425,7 +19433,13 @@ Manager.Add("convert", function(context, rbc)
 			end, 2)
 
 			if phase.Value == "Idle" then
-				console.Error("Failed to press convert button")
+				local rpos = if State.Root then State.Root.Position else nil
+				local dist_xz = if rpos
+					then math.floor(math.sqrt((rpos.X - hive_pos.X) ^ 2 + (rpos.Z - hive_pos.Z) ^ 2) * 10) / 10
+					else -1
+				local hb = Cache().HiveBalloon
+				local hb_info = if type(hb) == "table" then tostring(hb.Pollen) else tostring(hb)
+				console.Error(`Failed to press convert button (dist={dist_xz}, phase={tostring(phase.Value)}, hb={hb_info})`)
 			end
 		end
 
@@ -32579,6 +32593,14 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.17.4 (Atlas Clean — Hive Balloon Convert nearHive & TimerDur Fix)",
+		Changes = {
+			"Fixed 1.convert.luau calling GlideTo when tween_enabled=true and tween_farm=false (GlideTo silently returned false, leaving player 10-12 studs from hive outside BSS's 10-stud nearHive radius); now falls back to WalkTo(..., 4) whenever still >8 XZ studs from Platform",
+			"Fixed 1.convert.luau Balloon Blessing check to read real GetBuffTile('Balloon Blessing').TimerDur (fallback 3600) instead of hardcoded 3600",
+			"Added dist/phase/hb context to 'Failed to press convert button' Console error for immediate live diagnosis",
+		},
+	},
 	{
 		Version = "v1.17.3 (Atlas Clean — Configurable Token Hold Dwell)",
 		Changes = {

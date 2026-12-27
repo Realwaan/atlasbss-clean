@@ -391,8 +391,12 @@ const function should_convert(
 	end
 
 	if balloon then
-		const start = Remotes.GetBuffInfo("Balloon Blessing")
-		if not start or 3600 - (now - start) <= StateConfig.convert_balloon_at * 60 then
+		const tile = Remotes.GetBuffTile("Balloon Blessing")
+		const start = (if tile then tile.TimerStart else nil) or Remotes.GetBuffInfo("Balloon Blessing")
+		const dur = if tile and tile.TimerStart == start and type(tile.TimerDur) == "number" and tile.TimerDur > 0
+			then tile.TimerDur
+			else 3600
+		if not start or dur - (now - start) <= StateConfig.convert_balloon_at * 60 then
 			return prepare_balloon(instant, character, times, hive_pos)
 		end
 	end
@@ -463,9 +467,13 @@ Manager.Add("convert", function(context, rbc)
 		if State.Root then
 			const dx, dz = State.Root.Position.X - hive_pos.X, State.Root.Position.Z - hive_pos.Z
 			if (dx * dx + dz * dz) > 64 then
-				if ConfigValues["tween_enabled"] == true then
-					GlideTo(hive_pos, ConfigValues["tween_speed"], nil, nil, false)
-				else
+				local glided = false
+				if ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true then
+					glided = GlideTo(hive_pos, ConfigValues["tween_speed"], nil, nil, false)
+				end
+				const rdx = State.Root.Position.X - hive_pos.X
+				const rdz = State.Root.Position.Z - hive_pos.Z
+				if not glided or (rdx * rdx + rdz * rdz) > 64 then
 					WalkTo(State.Humanoid, State.Root, hive_pos, 4)
 				end
 			end
@@ -499,7 +507,13 @@ Manager.Add("convert", function(context, rbc)
 			end, 2)
 
 			if phase.Value == "Idle" then
-				console.Error("Failed to press convert button")
+				const rpos = if State.Root then State.Root.Position else nil
+				const dist_xz = if rpos
+					then math.floor(math.sqrt((rpos.X - hive_pos.X) ^ 2 + (rpos.Z - hive_pos.Z) ^ 2) * 10) / 10
+					else -1
+				const hb = Cache().HiveBalloon
+				const hb_info = if type(hb) == "table" then tostring(hb.Pollen) else tostring(hb)
+				console.Error(`Failed to press convert button (dist={dist_xz}, phase={tostring(phase.Value)}, hb={hb_info})`)
 			end
 		end
 

@@ -1,5 +1,13 @@
 return {
 	{
+		Version = "v1.17.4 (Atlas Clean — Hive Balloon Convert nearHive & TimerDur Fix)",
+		Changes = {
+			"Fixed 1.convert.luau calling GlideTo when tween_enabled=true and tween_farm=false (GlideTo silently returned false, leaving player 10-12 studs from hive outside BSS's 10-stud nearHive radius); now falls back to WalkTo(..., 4) whenever still >8 XZ studs from Platform",
+			"Fixed 1.convert.luau Balloon Blessing check to read real GetBuffTile('Balloon Blessing').TimerDur (fallback 3600) instead of hardcoded 3600",
+			"Added dist/phase/hb context to 'Failed to press convert button' Console error for immediate live diagnosis",
+		},
+	},
+	{
 		Version = "v1.17.3 (Atlas Clean — Configurable Token Hold Dwell)",
 		Changes = {
 			"Added Settings -> Movement slider 'Token Hold Dwell (ms)' (token_hold_ms, 50-1000 ms, default 300 ms) replacing hardcoded 180 ms Tween / 100-180 ms WalkSpeed / 100 ms duped-token hold timeouts",

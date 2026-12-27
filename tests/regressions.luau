@@ -4249,4 +4249,14 @@ check("v1.17.3: Configurable token_hold_ms dwell (Tween HoldAt, WalkSpeed hold, 
 	Enum = saved_enum
 end)
 
+check("v1.17.4: 1.convert falls back to WalkTo when tween_farm=false & uses Balloon Blessing TimerDur", function()
+	local c_src = FILES["tasks/farm/1.convert"]
+	assert(c_src:find('ConfigValues["tween_enabled"] == true and ConfigValues["tween_farm"] == true', 1, true) ~= nil,
+		"1.convert must gate GlideTo on both tween_enabled and tween_farm")
+	assert(c_src:find('GetBuffTile("Balloon Blessing")', 1, true) ~= nil,
+		"1.convert must read Balloon Blessing TimerDur via GetBuffTile")
+	assert(c_src:find("dist={dist_xz}", 1, true) ~= nil,
+		"1.convert error log must report dist, phase, and hb")
+end)
+
 print("PASS_UNITS: original suite and regression checks passed")
