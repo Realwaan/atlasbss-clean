@@ -75,13 +75,21 @@ const function TryBuyDapperBeequips(): boolean
 		return false
 	end
 
-	local slot_idx = 0
-	for bundle_id, info in offers do
-		slot_idx += 1
-		if slot_idx > max_slot then
-			break
+	for slot_idx = 1, max_slot do
+		const bundle_id = `Dapper Bundle {slot_idx}`
+		const info = offers[bundle_id]
+		if type(info) ~= "table" then
+			continue
 		end
-		const bq_name = if type(info) == "table" then (info.Name or info.Type or bundle_id) else bundle_id
+		if type(info.CycleCount) == "number" and type(info.CycleLimit) == "number" and info.CycleCount >= info.CycleLimit then
+			continue
+		end
+		const pack1 = if type(info.Packs) == "table" then info.Packs[1] else nil
+		const bq_name = (if type(pack1) == "table" then pack1.Type else nil)
+			or info.DisplayName
+			or info.Name
+			or info.Type
+			or bundle_id
 		if type(bq_name) == "string" and buy_map[bq_name] == true then
 			if State.Console then
 				State.Console.Status(true, `Dapper Shop: Buying {bq_name}`)
@@ -212,7 +220,8 @@ const function SyncInspectorOverlays()
 				const box_q = self.GeneralInfoGuiBox:FindFirstChild("BoxQuality")
 				const lbl = if box_q then box_q:FindFirstChild("TextLabel") else nil
 				if lbl and lbl:IsA("TextLabel") then
-					lbl.Text = `{lbl.Text} ({string.format("%.2f", q)})`
+					const base_txt = lbl.Text:gsub("%s*%(%d+%.%d+%)$", "")
+					lbl.Text = `{base_txt} ({string.format("%.2f", q)})`
 				end
 			end
 			if StateConfig["bq_wax_predictor"] == true and State.Console then

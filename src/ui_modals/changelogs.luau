@@ -27,6 +27,9 @@ return function(library: Types.UI)
 
 	const modal = CreateModal(library.Screen, library.Main, "Changelogs")
 	modal_instance = modal.Instance
+	modal.Instance.Destroying:Once(function()
+		modal_instance = nil
+	end)
 
 	const box = modal.Box
 	box.TextBox:Destroy()

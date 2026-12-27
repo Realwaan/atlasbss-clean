@@ -127,7 +127,7 @@ Manager.Add("rbc", function()
 	-- Stop / Quit round boundaries
 	if StateConfig["rbc_quit_at_round"] == true and round >= min_stop then
 		pcall(Remotes.Event.RoboBearRoundEnd, true)
-		pcall(Remotes.Event.RoboBearClaimRewards)
+		live.Phase = "End"
 		return true
 	end
 	if StateConfig["rbc_disable_at_round"] == true and round >= min_stop then

@@ -68,7 +68,11 @@ const function MatchesMutationTarget(cell: any): boolean
 		end
 		-- BSS stores multiplicative mutations as 1.xx (e.g. 1.15 -> 15%) and additive/percentage as 0.08 or integer
 		local pct_val = if type(raw_val) == "number" then raw_val else 0
-		if mut_type:sub(-3) == "Mul" and pct_val >= 1 and pct_val < 5 then
+		const is_mul = mut_type == "Energy"
+			or mut_type == "AbilityRate"
+			or mut_type:sub(-3) == "Mul"
+			or mut_type:sub(-10) == "Multiplier"
+		if is_mul and pct_val >= 1 and pct_val < 5 then
 			pct_val = math.floor((pct_val - 1) * 100 + 0.5)
 		elseif pct_val > 0 and pct_val < 1 then
 			pct_val = math.floor(pct_val * 100 + 0.5)
@@ -92,9 +96,9 @@ const function buy_shop_item(shop_pos: Vector3, item_type: string, amount: numbe
 			Amount = math.max(1, math.floor(amount)),
 		})
 	else
-		const chunk = if item_type == "Basic" then 1 else math.min(amount, 10)
+		const chunk = if item_type == "Basic" then 1 else math.min(amount, 100)
 		local left = math.max(1, math.floor(amount))
-		while left > 0 and State.Active do
+		while left > 0 and State.Active and not State.Context.Cancelled do
 			const n = math.min(chunk, left)
 			pcall(Remotes.Event.ItemPackageEvent, "Purchase", {
 				Category = "Eggs",
@@ -280,9 +284,10 @@ const function StepLevelUpHive(cache: any): boolean
 	if treats <= 0 and StateConfig["hive_buy_treats"] ~= true then
 		return false
 	end
-	const ok_b, bond_needed = pcall(Remotes.Event.GetBondToLevel, best_c, best_r, "Treat")
+	const ok_b, bond_needed, bond_mul = pcall(Remotes.Event.GetBondToLevel, best_c, best_r, "Treat")
+	const b_mult = if type(bond_mul) == "number" and bond_mul > 0 then bond_mul else 1
 	const treats_needed = if ok_b and type(bond_needed) == "number" and bond_needed > 0
-		then math.max(1, math.ceil(bond_needed / 10))
+		then math.max(1, math.ceil(bond_needed / (10 * b_mult)))
 		else 100
 
 	if treats < math.min(treats_needed, 100) then

@@ -310,7 +310,7 @@ Manager.Add("puffshrooms", function()
 	return "farm"
 end)
 
-if StateConfig["puffs_enabled"] == true then
+if StateConfig["puffs_enabled"] == true or (StateConfig["quest_enabled"] == true and StateConfig["quest_puffs"] == true) then
 	Manager.EnabledTasks.puffshrooms = true
 end
 

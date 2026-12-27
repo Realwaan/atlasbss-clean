@@ -26,12 +26,21 @@ type Tile = {
 	Buff: string?,
 }
 
-return function(library: Types.UI, mode: "stacker" | "discard"): Frame
+local modal_instance: Frame?
+
+return function(library: Types.UI, mode: "stacker" | "discard"): Frame?
+	if modal_instance then
+		modal_instance:Destroy()
+		modal_instance = nil
+		return nil
+	end
+
 	const stacker = mode == "stacker"
 	const id = if stacker then "stacker_stickers" else "discard_stickers"
 
 	const screen = library.Screen
 	const modal = CreateModal(screen, library.Main, if stacker then "Stacker Stickers" else "Discard Stickers")
+	modal_instance = modal.Instance
 
 	const box = modal.Box
 	const search = box.TextBox
@@ -141,14 +150,9 @@ return function(library: Types.UI, mode: "stacker" | "discard"): Frame
 		end
 	end, { Width = 150 })
 
-	for name, data in StickerTypes do
-		if
-			data.CosmeticType ~= "Sticker"
-			or data.Test
-			or data.System
-			or data.HiddenFromIndex
-			or string.find(name, "Star Sign", 1, true)
-		then
+	for _, name in names do
+		const data = StickerTypes[name]
+		if not data then
 			continue
 		end
 
@@ -214,6 +218,7 @@ return function(library: Types.UI, mode: "stacker" | "discard"): Frame
 	update()
 
 	modal.Instance.Destroying:Once(function()
+		modal_instance = nil
 		unsubscribe()
 		tooltip:Destroy()
 	end)

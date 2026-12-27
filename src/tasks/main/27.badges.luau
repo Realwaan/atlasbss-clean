@@ -43,7 +43,7 @@ const GLOBAL_BADGES = {
 	"Ability",
 	"Goo",
 	"Playtime",
-	"Ticket",
+	"Hive Combo",
 	"Sticker Stack",
 	"Hive Hub",
 }
@@ -144,14 +144,14 @@ const function pick_badge_field(cache: any): string?
 		if badges_mod and type(badges_mod.GetSetData) == "function" then
 			const ok, set_data = pcall(badges_mod.GetSetData, badge_key, cache)
 			if ok and type(set_data) == "table" then
-				if set_data.Finished == true then
+				if set_data.NextTier == nil and set_data.LastTier ~= nil then
 					continue
 				end
-				if type(set_data.CurrentTier) == "number" then
-					tier = set_data.CurrentTier
+				if type(set_data.LastTier) == "number" then
+					tier = set_data.LastTier
 				end
-				if type(set_data.Goal) == "number" and type(set_data.Value) == "number" then
-					remaining = math.max(0, set_data.Goal - set_data.Value)
+				if type(set_data.GoalAmount) == "number" and type(set_data.CurrentAmount) == "number" then
+					remaining = math.max(0, set_data.GoalAmount - set_data.CurrentAmount)
 				end
 			end
 		end

@@ -243,15 +243,17 @@ const function TryDiscardStickers(cache: any): number
 	if type(cache) == "table" and type(cache.Stickers) == "table" and type(cache.Stickers.Book) == "table" then
 		local sf_mod: any = nil
 		local sf_checked = false
-		for _, entry in cache.Stickers.Book do
+		for _, entry in table.clone(cache.Stickers.Book) do
 			if not sf_checked and type(entry) == "table" and type(entry.GetTypeName) ~= "function" and type(entry[1]) == "number" then
 				sf_checked = true
 				sf_mod = get_sticker_file_module()
 			end
 			const wrapped, name = resolve_sticker_name(entry, sf_mod)
+			const is_placed = wrapped ~= nil and type(wrapped.IsPlaced) == "function" and wrapped:IsPlaced() == true
 			if
 				wrapped
 				and name
+				and not is_placed
 				and discard_map[name] == true
 				and is_safe_discard_sticker(name)
 				and get_cosmetic_type(wrapped) == "Sticker"
@@ -291,17 +293,17 @@ const function TryStickerPrinter(cache: any): boolean
 		return false
 	end
 
-	local chosen_key: string? = nil
+	local chosen_disp: string? = nil
 	for disp, wanted in eggs_allowed do
 		if wanted == true then
 			const key = EGG_DISPLAY_TO_KEY[disp] or disp
 			if (inv[key] or 0) > 0 then
-				chosen_key = key
+				chosen_disp = disp
 				break
 			end
 		end
 	end
-	if not chosen_key then
+	if not chosen_disp then
 		return false
 	end
 
@@ -315,14 +317,14 @@ const function TryStickerPrinter(cache: any): boolean
 	end
 
 	if State.Console then
-		State.Console.Status(true, `Sticker Printer: {chosen_key}`)
+		State.Console.Status(true, `Sticker Printer: {chosen_disp}`)
 	end
-	pcall(Remotes.Event.StickerPrinterActivate, chosen_key)
+	pcall(Remotes.Event.StickerPrinterActivate, chosen_disp)
 	task.wait(0.8)
 	return true
 end
 
-const function TryNectarCondenser(): boolean
+const function TryNectarCondenser(cache: any?): boolean
 	if StateConfig["condenser"] ~= true then
 		return false
 	end
@@ -330,6 +332,7 @@ const function TryNectarCondenser(): boolean
 	if not has_any_true(selected) then
 		return false
 	end
+	const inv = if type(cache) == "table" and type(cache.Eggs) == "table" then cache.Eggs else nil
 
 	const now = if workspace and type(workspace.GetServerTimeNow) == "function"
 		then workspace:GetServerTimeNow()
@@ -337,6 +340,9 @@ const function TryNectarCondenser(): boolean
 
 	for nectar, enabled in selected do
 		if enabled ~= true then
+			continue
+		end
+		if inv and (inv[`{nectar}Vial`] or 0) >= 10 then
 			continue
 		end
 		const buff_name = NECTAR_BUFF_NAMES[nectar] or `{nectar} Nectar`

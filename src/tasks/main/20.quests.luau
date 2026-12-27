@@ -30,7 +30,7 @@ const QUEST_MOB_TARGETS: { [string]: { Spawner: string, Field: string } } = {
 	Scorpion = { Spawner = "RoseBush", Field = "Rose Field" },
 	Werewolf = { Spawner = "WerewolfCave", Field = "Cactus Field" },
 	["King Beetle"] = { Spawner = "King Beetle Cave", Field = "Clover Field" },
-	["Tunnel Bear"] = { Spawner = "TunnelBear", Field = "White HQ" },
+	["Tunnel Bear"] = { Spawner = "TunnelBear", Field = "Tunnel" },
 	["Coconut Crab"] = { Spawner = "CoconutCrab", Field = "Coconut Field" },
 }
 
@@ -190,6 +190,25 @@ const function is_quest_complete(progress: { [number]: { number } }): boolean
 	return true
 end
 
+const function normalize_npc_name(npc: string): string
+	const qmd_root = if ReplicatedStorage and type(ReplicatedStorage.FindFirstChild) == "function"
+		then ReplicatedStorage:FindFirstChild("Gui")
+		else nil
+	const qmenu = if qmd_root and type(qmd_root.FindFirstChild) == "function" then qmd_root:FindFirstChild("QuestMenu") else nil
+	const qmd_mod = if qmenu and type(qmenu.FindFirstChild) == "function" then qmenu:FindFirstChild("QuestMenuData") else nil
+	if qmd_mod then
+		const ok, qmd = pcall(require, qmd_mod)
+		if ok and type(qmd) == "table" and type(qmd.GetNpcKey) == "function" then
+			const ok_k, key = pcall(qmd.GetNpcKey, npc)
+			if ok_k and type(key) == "string" and key ~= "" then
+				return key
+			end
+		end
+	end
+	const stripped = npc:gsub(" Old$", ""):gsub(" %d+$", "")
+	return stripped
+end
+
 const function try_claim_completed_quests(cache_override: any?, progress_out: { [string]: any }?): boolean
 	const claim_map = StateConfig.quest_claim
 	if not has_any_true(claim_map) then
@@ -219,7 +238,11 @@ const function try_claim_completed_quests(cache_override: any?, progress_out: { 
 		end
 
 		const qdata = Remotes.QuestData[active_q.Name]
-		if not qdata or type(qdata.NPC) ~= "string" or claim_map[qdata.NPC] ~= true then
+		if not qdata or type(qdata.NPC) ~= "string" then
+			continue
+		end
+		const norm_npc = normalize_npc_name(qdata.NPC)
+		if claim_map[qdata.NPC] ~= true and claim_map[norm_npc] ~= true then
 			continue
 		end
 
@@ -232,7 +255,7 @@ const function try_claim_completed_quests(cache_override: any?, progress_out: { 
 			continue
 		end
 
-		const npc_obj = npcs_folder:FindFirstChild(qdata.NPC)
+		const npc_obj = npcs_folder:FindFirstChild(qdata.NPC) or npcs_folder:FindFirstChild(norm_npc)
 		const platform = if npc_obj then npc_obj:FindFirstChild("Platform") else nil
 		if not npc_obj or not platform or not platform:IsA("BasePart") then
 			continue
@@ -253,20 +276,38 @@ const function try_claim_completed_quests(cache_override: any?, progress_out: { 
 
 		task.wait(0.25)
 		const interacted, result = pcall(Remotes.Button, "NPCs", false, Player, npc_obj)
-		if not interacted or result == false then return false end
+		if not interacted or result == false then
+			continue
+		end
 		task.wait(0.4)
-		if Context.Cancelled or not State.Active or type(Menus.DoDialog) ~= "function" then return false end
+		if Context.Cancelled or not State.Active then
+			return false
+		end
+		if type(Menus.DoDialog) ~= "function" then
+			continue
+		end
 		const dialog_ok, completed = pcall(Menus.DoDialog)
-		if not dialog_ok or not completed then return false end
+		if not dialog_ok or not completed then
+			continue
+		end
 
 		-- A dialog can close without awarding the quest. Only announce a
 		-- completion after the active quest list confirms it.
 		task.wait(0.4)
 		const refreshed, updated = pcall(Remotes.Cache)
 		if not refreshed or type(updated) ~= "table" or type(updated.Quests) ~= "table"
-			or type(updated.Quests.Active) ~= "table" then return false end
+			or type(updated.Quests.Active) ~= "table" then
+			continue
+		end
+		local still_active = false
 		for _, remaining in updated.Quests.Active do
-			if remaining.Name == active_q.Name then return false end
+			if remaining.Name == active_q.Name then
+				still_active = true
+				break
+			end
+		end
+		if still_active then
+			continue
 		end
 
 		local title = qdata.Name
@@ -446,9 +487,10 @@ const function try_priority_quests(cache_override: any?): boolean
 					end
 				elseif treats > 0 and Move(spawn_pos, "Hive (Quest Level)") then
 					last_priority_step = now
-					const ok_b, need = pcall(Remotes.Event.GetBondToLevel, best_c, best_r, "Treat")
+					const ok_b, need, bmul = pcall(Remotes.Event.GetBondToLevel, best_c, best_r, "Treat")
+					const mult = if type(bmul) == "number" and bmul > 0 then bmul else 1
 					const qty = if ok_b and type(need) == "number" and need > 0
-						then math.min(treats, math.ceil(need / 10))
+						then math.min(treats, math.ceil(need / (10 * mult)))
 						else math.min(treats, 50)
 					pcall(Remotes.Event.ConstructHiveCellFromEgg, best_c, best_r, "Treat", qty)
 					task.wait(0.4)
@@ -487,7 +529,9 @@ const function try_priority_quests(cache_override: any?): boolean
 					else Shops.BadgeBearersGuild
 				if Move(target_pos, "Blender (Quest Craft)") then
 					last_priority_step = now
-					const remaining = if type(q.Progress) == "table" and type(q.Progress[2]) == "number"
+					const remaining = if type(q.Progress) == "table" and type(q.Progress[3]) == "number" and type(q.Progress[2]) == "number"
+						then math.clamp(math.ceil(q.Progress[3] - q.Progress[2]), 1, 25)
+						elseif type(q.Progress) == "table" and type(q.Progress[2]) == "number"
 						then math.clamp(math.ceil(q.Progress[2]), 1, 25)
 						else 1
 					pcall(Remotes.Event.BlenderCommand, "PlaceOrder", {
@@ -501,6 +545,14 @@ const function try_priority_quests(cache_override: any?): boolean
 		elseif q.Type == "Mob" and StateConfig.quest_mobs == true and type(q.MonsterType) == "string" then
 			const mob = QUEST_MOB_TARGETS[q.MonsterType]
 			if mob and Remotes.IsMobReady(mob.Spawner) then
+				if q.MonsterType == "Tunnel Bear" then
+					const ok_c, combat_mod = pcall(require, "@s/tasks/main/18.combat")
+					if ok_c and type(combat_mod) == "table" and type(combat_mod.RunTunnelBear) == "function" then
+						last_priority_step = now
+						combat_mod.RunTunnelBear(true)
+						return true
+					end
+				end
 				const zones = if workspace then workspace:FindFirstChild("FlowerZones") else nil
 				const zone = if zones then zones:FindFirstChild(mob.Field) else nil
 				if zone and zone:IsA("BasePart") and Move(zone.Position + Vector3.new(0, 3, 0), `Quest Mob: {q.MonsterType}`) then

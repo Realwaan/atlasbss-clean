@@ -84,7 +84,7 @@ const function get_quest_type(task_info: Types.QuestTask): string?
 			return if StateConfig.quest_goo then "Goo" else nil
 		end
 	elseif task_info.Type == "Defeat Monsters" then
-		if string.find(task_info.MonsterType, "Ant", 1, true) then
+		if type(task_info.MonsterType) == "string" and string.find(task_info.MonsterType, "Ant", 1, true) then
 			return StateConfig.quest_ants and "Ant" or nil
 		else
 			return if StateConfig.quest_mobs then "Mob" else nil
@@ -94,7 +94,7 @@ const function get_quest_type(task_info: Types.QuestTask): string?
 			return "Duped"
 		elseif StateConfig.quest_rage_tokens and task_info.Tag == "Rage" then
 			return "Rage"
-		elseif StateConfig.quest_planters and string.find(task_info.Tag, "Planter", 1, true) then
+		elseif StateConfig.quest_planters and type(task_info.Tag) == "string" and string.find(task_info.Tag, "Planter", 1, true) then
 			return "Planter Tokens"
 		end
 	elseif task_info.Type == "Use Toy" then
@@ -131,6 +131,29 @@ const function get_quest_type(task_info: Types.QuestTask): string?
 	return nil
 end
 
+const CRAFT_RECIPES = {
+	"Super Smoothie",
+	"Purple Potion",
+	"Tropical Drink",
+	"Blue Extract",
+	"Red Extract",
+	"Enzymes",
+	"Oil",
+	"Glue",
+	"Moon Charm",
+	"Star Jelly",
+	"Soft Wax",
+	"Hard Wax",
+	"Swirled Wax",
+	"Caustic Wax",
+	"Turpentine",
+	"Loaded Dice",
+	"Smooth Dice",
+	"Field Dice",
+	"Gumdrops",
+	"Glitter",
+}
+
 const function Refresh(cache: Types.ClientStatCache?, prefetched_progress: { [string]: any }?)
 	const data = cache or Cache()
 	const list, priority = StateQuests.List, StateQuests.Priority
@@ -140,6 +163,10 @@ const function Refresh(cache: Types.ClientStatCache?, prefetched_progress: { [st
 	table.clear(priority)
 	table.clear(planters)
 	table.clear(puffshrooms)
+
+	if type(data) ~= "table" or type(data.Quests) ~= "table" or type(data.Quests.Active) ~= "table" then
+		return
+	end
 
 	for _, v in data.Quests.Active do
 		const quest_data = Remotes.QuestData[v.Name]
@@ -173,6 +200,9 @@ const function Refresh(cache: Types.ClientStatCache?, prefetched_progress: { [st
 					end
 
 					const task_info = tasks[i]
+					if type(task_info) ~= "table" then
+						continue
+					end
 					const quest_type = get_quest_type(task_info)
 
 					if not quest_type then
@@ -216,6 +246,9 @@ const function Refresh(cache: Types.ClientStatCache?, prefetched_progress: { [st
 							continue
 						end
 					elseif quest_type == "Blooms" then
+						if type(task_info.Tag) ~= "table" then
+							continue
+						end
 						const field = if (task_info.Tag[3] == "InByColor" or task_info.Tag[3] == "In")
 							then task_info.Tag[4]
 							else nil
@@ -232,7 +265,7 @@ const function Refresh(cache: Types.ClientStatCache?, prefetched_progress: { [st
 					end
 
 					local description = task_info.Description
-					if type(description) ~= "string" then
+					if type(description) == "function" then
 						description = SecureCall(description, ReplicatedStorage.Gui.QuestMenu.QuestMenuData, data)
 					end
 					if type(description) ~= "string" then
@@ -313,7 +346,20 @@ const function Refresh(cache: Types.ClientStatCache?, prefetched_progress: { [st
 						or quest_type == "RJ"
 						or quest_type == "Donate"
 					then
-						quest.Item = task_info.Item or (task_info :: any).Recipe
+						local item_name = task_info.Item or (task_info :: any).Recipe
+						if not item_name and quest_type == "Craft" and type(description) == "string" then
+							for _, recipe in CRAFT_RECIPES do
+								if string.find(description, recipe, 1, true) then
+									item_name = recipe
+									break
+								end
+							end
+						end
+						quest.Item = item_name
+						quest.Progress = task_prog
+						table.insert(priority, quest)
+					elseif quest_type == "Level" then
+						(quest :: any).Level = task_info.Level
 						quest.Progress = task_prog
 						table.insert(priority, quest)
 					elseif quest_type == "Puffshrooms" then
@@ -328,6 +374,9 @@ const function Refresh(cache: Types.ClientStatCache?, prefetched_progress: { [st
 						quest.Toy = task_info.Toy
 						table.insert(priority, quest)
 					elseif quest_type == "Planter Tokens" then
+						if type(task_info.Tag) ~= "string" then
+							continue
+						end
 						const field, count = string.gsub(task_info.Tag, "Planter In ", "")
 						if FieldNames[field] then
 							quest.Field = field

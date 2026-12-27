@@ -44,7 +44,6 @@ return function(library: Types.UI)
 	const search = box.TextBox
 
 	const switches: { [GuiObject]: string } = {}
-	const updates: { [string]: (Types.ConfigValue) -> () } = {}
 	const unsubscribes: { () -> () } = {}
 
 	for name: string, data: typeof(GameTypes.Basic) in GameTypes do
@@ -52,6 +51,8 @@ return function(library: Types.UI)
 		if not display_name then
 			continue
 		end
+
+		const updates: { [string]: (Types.ConfigValue) -> () } = {}
 
 		--idk how to format this 😭
 		const folder = CreateFolder(

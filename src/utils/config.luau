@@ -282,13 +282,11 @@ const function LoadConfig(name: string): (boolean, string?)
 		return false, err
 	end
 
-	const ok, err2 = ImportJSON(raw, name)
-	if ok then
-		const ok_s, err_s = Config.LoadSecrets()
-		if not ok_s and err_s then
-			warn(err_s)
-		end
+	const ok_s, err_s = Config.LoadSecrets()
+	if not ok_s and err_s then
+		warn(err_s)
 	end
+	const ok, err2 = ImportJSON(raw, name)
 	return ok, err2
 end
 

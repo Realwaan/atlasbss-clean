@@ -741,8 +741,8 @@ const function diamond_fight(
 	return not Remotes.IsMobReady(spawner), last_boss_pos
 end
 
-const function run_tunnel_bear(): boolean
-	if StateConfig["tunnel_bear"] ~= true or not Remotes.IsMobReady("TunnelBear") then
+const function run_tunnel_bear(force: boolean?): boolean
+	if (not force and StateConfig["tunnel_bear"] ~= true) or not Remotes.IsMobReady("TunnelBear") then
 		return false
 	end
 	if State.Console then

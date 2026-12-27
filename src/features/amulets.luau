@@ -196,7 +196,7 @@ end
 
 const STAT_TYPE_TO_LABEL: { [string]: string } = {
 	BaseProductionRate = "Convert Rate",
-	BaseConversionRate = "Convert Rate",
+	BaseConversionRate = "Convert Amount",
 	BeeAbilityRate = "Bee Ability Rate",
 	CriticalChance = "Critical Chance",
 	CriticalPower = "Critical Power",
@@ -204,6 +204,8 @@ const STAT_TYPE_TO_LABEL: { [string]: string } = {
 	InstantConversion = "Instant Conversion",
 	GooAmount = "Goo",
 	GooConversion = "Goo Conversion",
+	BeeAttack = "Bee Attack",
+	BeeAttackMultiplier = "Bee Attack",
 	AttackPower = "Bee Attack",
 	MovementCollection = "Movement Collection",
 }
@@ -239,8 +241,21 @@ const function ParseBSSMods(amulet_data: any, mods_desc: string?): ({ [string]: 
 						stats[`{params.Color} Pollen`] = val
 					elseif params and params.Tag == "Bee Gather" then
 						stats["Pollen From Bees"] = val
+					elseif params and type(params.Tag) == "string" then
+						stats[`{params.Tag} Pollen`] = val
 					else
 						stats["Pollen"] = val
+					end
+				elseif m.Type == "PollenConversion" then
+					const val = if type(m.Value) == "number" then m.Value else 1
+					if params and type(params.Color) == "string" then
+						stats[`Instant {params.Color} Conversion`] = val
+					elseif params and type(params.Zone) == "string" then
+						stats[`{params.Zone} Instant Conversion`] = val
+					elseif params and type(params.Tag) == "string" then
+						stats[`{params.Tag} Instant Conversion`] = val
+					else
+						stats["Instant Conversion"] = val
 					end
 				else
 					const label = STAT_TYPE_TO_LABEL[m.Type] or m.Type

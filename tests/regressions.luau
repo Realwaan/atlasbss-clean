@@ -3914,4 +3914,192 @@ check("v1.17.0: Wave 1 critical dead features, remotes, Red/Duped, telemetry & r
 	Enum = saved_enum
 end)
 
+check("v1.17.1: Wave 2 BSS remotes, schemas, stickers, RBC, badges, beequips, hive, amulets, quests & modals", function()
+	local saved_v3 = Vector3
+	local saved_ws_find = workspace.FindFirstChild
+	local saved_ws_time = workspace.GetServerTimeNow
+	local saved_svc = MODS["@s/services"]
+	local saved_mov = MODS["@s/movement"]
+	local saved_buff_tile = MOCK_REMOTES.GetBuffTile
+	local saved_buff_info = MOCK_REMOTES.GetBuffInfo
+	local saved_btn = MOCK_REMOTES.Button
+	local saved_ev_printer = MOCK_REMOTES.Event.StickerPrinterActivate
+	local saved_ev_discard = MOCK_REMOTES.Event.StickerDiscard
+	local saved_ev_cond = MOCK_REMOTES.Event.NectarCondenser
+	local saved_ev_pkg = MOCK_REMOTES.Event.ItemPackageEvent
+	local saved_ev_toy = MOCK_REMOTES.Event.ToyEvent
+	local saved_ev_cell = MOCK_REMOTES.Event.ConstructHiveCellFromEgg
+	local saved_ev_bond = MOCK_REMOTES.Event.GetBondToLevel
+	local saved_ev_rbc_end = MOCK_REMOTES.Event.RoboBearRoundEnd
+	local saved_ev_rbc_claim = MOCK_REMOTES.Event.RoboBearClaimRewards
+	local saved_getcb = getcallbackvalue
+	local saved_cache = MOCK_REMOTES.Cache
+	local saved_cfg = {}
+	for _, k in {
+		"printer", "printer_eggs", "stacker_discard", "discard_stickers", "condenser", "condenser_nectars",
+		"rbc_buy_pass", "rbc_buy_drives", "rbc_pass_cooldown", "rbc_reroll_bees", "rbc_reroll_bees_max",
+		"rbc_quit_at_round", "rbc_disable_at_round_min", "rbc_enabled", "hive_mutations_types", "hive_mutations_min_val",
+		"hive_lvl_up", "hive_lvl_up_target", "hive_buy_treats", "hive_lvl_up_buy_all",
+		"dapper", "dapper_slots", "beequips_to_buy", "bq_real_pot", "badges_prio", "badges_bl",
+		"star_amulet", "star_amulet_double",
+	} do
+		saved_cfg[k] = Config.Values[k]
+	end
+	local function mkv3(x, y, z)
+		return setmetatable({ X = x, Y = y, Z = z }, {
+			__add = function(a, b) return mkv3(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end,
+			__sub = function(a, b) return mkv3(a.X - b.X, a.Y - b.Y, a.Z - b.Z) end,
+		})
+	end
+	Vector3 = { new = mkv3, zero = mkv3(0, 0, 0) }
+	MODS["@s/movement"] = { Move = function() return true end }
+	local saved_sp = MockPlayer.SpawnPos
+	MockPlayer.SpawnPos = { Value = { Position = mkv3(0, 0, 0) } }
+
+	-- 1. stickers.luau: Printer sends display name "Basic Egg", Discard skips IsPlaced(), Condenser checks >=10 vial cap
+	local printer_arg, discarded_n, cond_called = nil, 0, false
+	MOCK_REMOTES.Event.StickerPrinterActivate = function(a) printer_arg = a end
+	MOCK_REMOTES.Event.StickerDiscard = function() discarded_n += 1 end
+	MOCK_REMOTES.Event.NectarCondenser = function() cond_called = true end
+	MOCK_REMOTES.GetBuffTile = function() return { TimerStart = 1000, TimerDur = 50000 } end
+	workspace.GetServerTimeNow = function() return 1000 end
+	local stickers = load_mod("features/stickers", "@s/features/stickers")
+	Config.Set("printer", true, true)
+	Config.Set("printer_eggs", { ["Basic Egg"] = true }, true)
+	assert(stickers.TryStickerPrinter({ Eggs = { Basic = 1 }, StatCache = {} }) == true)
+	assert(printer_arg == "Basic Egg", "StickerPrinterActivate must send 'Basic Egg', got " .. tostring(printer_arg))
+
+	Config.Set("stacker_discard", true, true)
+	Config.Set("discard_stickers", { ["Rubber Duck"] = true }, true)
+	local placed_st = { GetTypeName = function() return "Rubber Duck" end, IsPlaced = function() return true end }
+	local free_st = { GetTypeName = function() return "Rubber Duck" end, IsPlaced = function() return false end }
+	assert(stickers.TryDiscardStickers({ Stickers = { Book = { placed_st, free_st } } }) == 1 and discarded_n == 1,
+		"TryDiscardStickers must skip IsPlaced() sticker")
+
+	Config.Set("condenser", true, true)
+	Config.Set("condenser_nectars", { Comforting = true }, true)
+	assert(stickers.TryNectarCondenser({ Eggs = { ComfortingVial = 10 } }) == false and not cond_called,
+		"TryNectarCondenser must skip when >=10 vials owned")
+	assert(stickers.TryNectarCondenser({ Eggs = { ComfortingVial = 3 } }) == true and cond_called,
+		"TryNectarCondenser must condense when <10 vials owned")
+
+	-- 2. rbc.luau: COG_UPGRADES, Bundle drive purchase, Free Robo Pass Dispenser, Cogs check on reroll
+	local pkg_call, toy_call = nil, nil
+	MOCK_REMOTES.Event.ItemPackageEvent = function(op, data) pkg_call = { op = op, data = data } end
+	MOCK_REMOTES.Event.ToyEvent = function(name) toy_call = name end
+	MOCK_REMOTES.Button = function() return "Use Free Robo Pass Dispenser", "Green", false end
+	local disp_obj = { FindFirstChild = function(_, n) return if n == "Platform" then { Position = mkv3(0, 0, 0), IsA = function() return true end } else nil end }
+	workspace.FindFirstChild = function(_, n)
+		if n == "Toys" then return { FindFirstChild = function(_, tn) return if tn == "Free Robo Pass Dispenser" then disp_obj else nil end } end
+		return nil
+	end
+	local rbc = load_mod("features/rbc", "@s/features/rbc")
+	assert(rbc.CogUpgrades.RAM == true and rbc.CogUpgrades.Fission == true and rbc.CogUpgrades["Stack Overflow"] == true and rbc.CogUpgrades.Outsource == nil,
+		"COG_UPGRADES must match verified BSS CogsPerRound upgrades")
+	Config.Set("rbc_buy_pass", true, true)
+	Config.Set("rbc_buy_drives", { Blue = true }, true)
+	assert(rbc.TryBuyDrivesAndPass({ Eggs = { RoboPass = 0, BlueDrive = 0 } }) == true and toy_call == "Free Robo Pass Dispenser",
+		"RoboPass must use Free Robo Pass Dispenser toy")
+	assert(rbc.TryBuyDrivesAndPass({ Eggs = { RoboPass = 1, BlueDrive = 0 } }) == true
+		and pkg_call and pkg_call.data.Category == "Bundle" and pkg_call.data.Type == "Robo Bear Blue Drive",
+		"Drives must purchase Category='Bundle' 'Robo Bear Blue Drive'")
+	Config.Set("rbc_reroll_bees", true, true)
+	Config.Set("rbc_reroll_bees_max", 2, true)
+	local idx_low, reroll_low = rbc.PickBestBeeIndex({ { Type = "Basic" } }, 0, { Eggs = { Cog = 1 } })
+	assert(not reroll_low and idx_low == 1, "PickBestBeeIndex must not reroll when Cogs < reroll cost")
+
+	-- 3. 27.badges.luau: BSS NextTier/LastTier/GoalAmount/CurrentAmount & Hive Combo
+	local badges_mod_tbl = {
+		GetSetData = function(name)
+			if name == "Pine Tree" then return { LastTier = 2, NextTier = 3, CurrentAmount = 900000, GoalAmount = 1000000 } end
+			if name == "Sunflower" then return { LastTier = 5, NextTier = nil, CurrentAmount = 999, GoalAmount = 999 } end
+			return { LastTier = 0, NextTier = 1, CurrentAmount = 0, GoalAmount = 10000 }
+		end,
+	}
+	assert(FILES["tasks/main/27.badges"]:find('"Hive Combo"', 1, true) ~= nil and FILES["tasks/main/27.badges"]:find('"Ticket"', 1, true) == nil,
+		"27.badges must replace bogus Ticket badge with Hive Combo")
+	assert(FILES["tasks/main/27.badges"]:find("GoalAmount", 1, true) ~= nil and FILES["tasks/main/27.badges"]:find("CurrentAmount", 1, true) ~= nil,
+		"27.badges must use BSS GoalAmount/CurrentAmount keys")
+
+	-- 4. hive.luau: Energy/AbilityRate mul mutations & bond_mul
+	local fed_qty = nil
+	MOCK_REMOTES.Event.GetBondToLevel = function() return 200, 2 end -- 200 / (10 * 2) = 10 treats
+	MOCK_REMOTES.Event.ConstructHiveCellFromEgg = function(_, _, _, q) fed_qty = q end
+	local hive = load_mod("features/hive", "@s/features/hive")
+	Config.Set("hive_mutations_types", { Energy = true }, true)
+	Config.Set("hive_mutations_min_val", 15, true)
+	assert(hive.MatchesMutationTarget({ Mutas = { Energy = 1.20 } }) == true, "Energy=1.20 must match >=15% mutation")
+	Config.Set("hive_mutations_types", { AbilityRate = true }, true)
+	Config.Set("hive_mutations_min_val", 4, true)
+	assert(hive.MatchesMutationTarget({ Mutas = { AbilityRate = 1.05 } }) == true, "AbilityRate=1.05 must match >=4% mutation")
+	Config.Set("hive_lvl_up", true, true)
+	Config.Set("hive_lvl_up_target", 10, true)
+	hive.StepLevelUpHive({ Honeycomb = { x1 = { y1 = { Type = "Basic", Lvl = 5 } } }, Eggs = { Treat = 50 } })
+	assert(fed_qty == 10, "StepLevelUpHive must apply GetBondToLevel bond_mul (expected 10, got " .. tostring(fed_qty) .. ")")
+
+	-- 5. amulets.luau: BaseConversionRate="Convert Amount", BeeAttack, PollenConversion Params
+	local amulets = load_mod("features/amulets", "@s/features/amulets")
+	local stats = amulets.ParseBSSMods({
+		Mods = {
+			{ Type = "BaseConversionRate", Value = 150 },
+			{ Type = "BeeAttack", Value = 2 },
+			{ Type = "PollenConversion", Value = 0.12, Params = { Color = "Blue" } },
+		},
+	})
+	assert(stats["Convert Amount"] == 150 and stats["Bee Attack"] == 2 and stats["Instant Blue Conversion"] == 0.12,
+		"amulets ParseBSSMods must map BaseConversionRate/BeeAttack/PollenConversion Params")
+
+	-- 6. beequips.luau: Dapper Bundle 1..max_slot, CycleLimit & quality overlay dedupe
+	local bq_src = FILES["features/beequips"]
+	assert(bq_src:find("Dapper Bundle {slot_idx}", 1, true) ~= nil and bq_src:find("info.CycleLimit", 1, true) ~= nil,
+		"beequips must iterate Dapper Bundle 1..max_slot and respect CycleLimit")
+	assert(bq_src:find('gsub("%s*%(%d+%.%d+%)$", "")', 1, true) ~= nil, "beequips must dedupe trailing quality overlay")
+
+	-- 7. 24.star_amulet.luau uses getcallbackvalue instead of reading write-only OnClientInvoke
+	assert(FILES["tasks/main/24.star_amulet"]:find("getcallbackvalue", 1, true) ~= nil,
+		"24.star_amulet must use getcallbackvalue")
+
+	-- 8. 12.rbc.luau quit sets Phase="End" instead of immediate ClaimRewards
+	assert(FILES["tasks/main/12.rbc"]:find('live.Phase = "End"', 1, true) ~= nil,
+		"12.rbc quit_at_round must wait for Phase='End'")
+
+	-- 9. quests.luau guards nil Tag/MonsterType & 20.quests.luau Craft remaining count
+	local q_src = FILES["features/quests"]
+	assert(q_src:find("CRAFT_RECIPES", 1, true) ~= nil and q_src:find('quest_type == "Level"', 1, true) ~= nil,
+		"quests.luau must include Level task and CRAFT_RECIPES fallback")
+	local q20_src = FILES["tasks/main/20.quests"]
+	assert(q20_src:find("q.Progress[3] - q.Progress[2]", 1, true) ~= nil and q20_src:find("normalize_npc_name", 1, true) ~= nil,
+		"20.quests must compute Craft remaining count and normalize suffixed NPC names")
+
+	-- 10. utils/config.luau LoadSecrets before ImportJSON
+	local cfg_src = FILES["utils/config"]
+	local load_fn_idx = assert(cfg_src:find("const function LoadConfig(", 1, true))
+	local sec_idx = assert(cfg_src:find("Config.LoadSecrets()", load_fn_idx, true))
+	local imp_idx = assert(cfg_src:find("ImportJSON(raw, name)", load_fn_idx, true))
+	assert(sec_idx < imp_idx, "LoadConfig must call LoadSecrets() before ImportJSON()")
+
+	-- Restore
+	workspace.FindFirstChild = saved_ws_find
+	workspace.GetServerTimeNow = saved_ws_time
+	MOCK_REMOTES.GetBuffTile = saved_buff_tile
+	MOCK_REMOTES.GetBuffInfo = saved_buff_info
+	MOCK_REMOTES.Button = saved_btn
+	MOCK_REMOTES.Event.StickerPrinterActivate = saved_ev_printer
+	MOCK_REMOTES.Event.StickerDiscard = saved_ev_discard
+	MOCK_REMOTES.Event.NectarCondenser = saved_ev_cond
+	MOCK_REMOTES.Event.ItemPackageEvent = saved_ev_pkg
+	MOCK_REMOTES.Event.ToyEvent = saved_ev_toy
+	MOCK_REMOTES.Event.ConstructHiveCellFromEgg = saved_ev_cell
+	MOCK_REMOTES.Event.GetBondToLevel = saved_ev_bond
+	MOCK_REMOTES.Event.RoboBearRoundEnd = saved_ev_rbc_end
+	MOCK_REMOTES.Event.RoboBearClaimRewards = saved_ev_rbc_claim
+	MOCK_REMOTES.Cache = saved_cache
+	MODS["@s/services"] = saved_svc
+	MODS["@s/movement"] = saved_mov
+	getcallbackvalue = saved_getcb
+	MockPlayer.SpawnPos = saved_sp
+	for k, v in pairs(saved_cfg) do Config.Set(k, v, true) end
+	Vector3 = saved_v3
+end)
+
 print("PASS_UNITS: original suite and regression checks passed")

@@ -134,7 +134,7 @@ Manager.Add("antchallenge", function()
 	return true
 end)
 
-if StateConfig["ant"] == true then
+if StateConfig["ant"] == true or (StateConfig["quest_enabled"] == true and StateConfig["quest_ants"] == true) then
 	Manager.EnabledTasks.antchallenge = true
 end
 

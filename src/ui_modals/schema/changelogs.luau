@@ -1,5 +1,15 @@
 return {
 	{
+		Version = "v1.17.1 (Atlas Clean — Full-Codebase Audit Wave 2: BSS Remotes, Schemas & Modals)",
+		Changes = {
+			"Fixed stickers.luau: StickerPrinterActivate now sends pool display name ('Basic Egg'); TryDiscardStickers snapshots Book and skips IsPlaced() hive stickers; TryNectarCondenser checks < 10 vial cap",
+			"Fixed rbc.luau & 12.rbc.luau: Drives purchased via Category='Bundle' ('Robo Bear <Color> Drive'); RoboPass routed to Free Robo Pass Dispenser toy with last_pass_buy set after Move(); updated COG_UPGRADES (RAM/Fission/Stack Overflow, removed Outsource); Cogs check before bee reroll; ApplyRoundBoosts checks inventory & Cloud Boost; rbc_quit_at_round transitions to Phase='End' before claiming",
+			"Fixed 24.star_amulet.luau reading write-only OnClientInvoke (now uses guarded getcallbackvalue); fixed 27.badges.luau BSS GetSetData keys (NextTier/LastTier/GoalAmount/CurrentAmount) & replaced Ticket with Hive Combo",
+			"Fixed beequips.luau Dapper Bundle 1..max_slot iteration, Packs[1].Type/DisplayName/CycleLimit, and duplicate quality overlay; fixed hive.luau Energy/AbilityRate mul mutations, Context.Cancelled on buy, GetBondToLevel bond_mul & 100-Treat buy chunk; fixed amulets.luau BeeAttack/BeeAttackMultiplier, BaseConversionRate='Convert Amount' & PollenConversion Params",
+			"Fixed quests.luau & 20.quests.luau type guards, Level task, Craft remaining count + recipe fallback, Tunnel Bear routing, NPC name normalization, and claim loop continue; guarded 13.sprouts.luau fresh-account tables; wired quest_puffs/quest_ants boot+OnChange; fixed memory_match/stickers/changelogs/duped_tokens modals & config.luau LoadSecrets() before ImportJSON()",
+		},
+	},
+	{
 		Version = "v1.17.0 (Atlas Clean — Full-Codebase Audit Wave 1: Critical Dead Features & Crashes)",
 		Changes = {
 			"Fixed movement/face.luau ShiftLock() always returning false (unblocks Diamond1/2/3 path handlers); guarded getconnections(...)[1].Function in monsters, tokens, particles, blooms, duped, and marks with lazy retry inside toggle functions",

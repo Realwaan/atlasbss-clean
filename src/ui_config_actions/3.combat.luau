@@ -50,7 +50,8 @@ OnChange("windy", sync_windy_task)
 OnChange("vials_donate", sync_windy_task)
 
 OnChange("ant", function(value)
-	Manager.Cancel("antchallenge", value == true, State.Task1, "Cancelled", true)
+	const want = value == true or (StateConfig["quest_enabled"] == true and StateConfig["quest_ants"] == true)
+	Manager.Cancel("antchallenge", want, State.Task1, "Cancelled", true)
 end)
 
 for _, ak in { "amulet_kb", "amulet_snail", "amulet_ant" } do

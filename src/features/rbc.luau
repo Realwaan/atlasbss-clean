@@ -34,15 +34,17 @@ const function ResetLiveState()
 	LiveState.MaxQuestRerolls = 0
 end
 
--- Real BSS Cog-granting upgrades verified in ReplicatedStorage/RBCUpgrades.luau
+-- Real BSS Cog-granting upgrades verified in ReplicatedStorage/RBCUpgrades.luau (positive CogsPerRound)
 const COG_UPGRADES: { [string]: boolean } = {
 	Botnet = true,
 	Credit = true,
-	Outsource = true,
+	RAM = true,
 	Crypto = true,
 	Subscribe = true,
 	beeBay = true,
 	NFT = true,
+	Fission = true,
+	["Stack Overflow"] = true,
 }
 
 const PRESET_DEFAULTS: { [string]: { BlueField: string, RedField: string, WhiteField: string, Mask: string, Tool: string } } = {
@@ -74,6 +76,18 @@ const DRIVE_KEY_MAP: { [string]: string } = {
 	Red = "RedDrive",
 	White = "WhiteDrive",
 	Glitched = "GlitchedDrive",
+}
+
+const DRIVE_BUNDLE_MAP: { [string]: string } = {
+	Blue = "Robo Bear Blue Drive",
+	Red = "Robo Bear Red Drive",
+	White = "Robo Bear White Drive",
+	Glitched = "Robo Bear Glitched Drive",
+}
+
+const MATERIAL_BUFF_MAP: { [string]: string } = {
+	["Cloud Vial"] = "Cloud Boost",
+	["Jelly Beans"] = "Jelly Bean Sharing",
 }
 
 const COLOR_DEFAULT_FIELDS: { [string]: string } = {
@@ -188,7 +202,11 @@ const function PickBestBeeIndex(options: { any }, rerolls_used: number, cache: a
 	end
 
 	if want_digital and not has_digital and rerolls_used < max_rerolls then
-		return nil, true
+		const has_cog_info = type(cache) == "table" and type(cache.Eggs) == "table" and type(cache.Eggs.Cog) == "number"
+		const reroll_cost = 3 * (rerolls_used + 1)
+		if not has_cog_info or cache.Eggs.Cog >= reroll_cost then
+			return nil, true
+		end
 	end
 	return best_idx, false
 end
@@ -359,11 +377,20 @@ const function TryBuyDrivesAndPass(cache: any): boolean
 		const now = os.clock()
 		const cd_mins = if type(StateConfig["rbc_pass_cooldown"]) == "number" then StateConfig["rbc_pass_cooldown"] else 0
 		if (now - last_pass_buy) >= (cd_mins * 60) then
-			last_pass_buy = now
-			if Move(Shops.DigitalBeeShop, "Buy Robo Pass") then
-				pcall(Remotes.Event.ItemPackageEvent, "Purchase", { Category = "Eggs", Type = "RoboPass", Amount = 1 })
-				task.wait(0.4)
-				return true
+			const toys = if workspace then workspace:FindFirstChild("Toys") else nil
+			const disp = if toys then toys:FindFirstChild("Free Robo Pass Dispenser") else nil
+			const platform = if disp then disp:FindFirstChild("Platform") else nil
+			const player = require("@s/services").LocalPlayer
+			if disp and platform and platform:IsA("BasePart") then
+				const ok_t, text, color, disabled = pcall(Remotes.Button, "Toys", true, player, disp)
+				if ok_t and color ~= "Red" and disabled ~= true and (type(text) ~= "string" or not text:lower():find("cooldown", 1, true)) then
+					if Move(platform.Position + Vector3.new(0, 3, 0), "Free Robo Pass Dispenser") then
+						last_pass_buy = now
+						pcall(Remotes.Event.ToyEvent, "Free Robo Pass Dispenser")
+						task.wait(0.4)
+						return true
+					end
+				end
 			end
 		end
 	end
@@ -372,9 +399,10 @@ const function TryBuyDrivesAndPass(cache: any): boolean
 		for color_name, enabled in buy_drives do
 			if enabled == true then
 				const dkey = DRIVE_KEY_MAP[color_name]
-				if dkey and (eggs[dkey] or 0) < 5 then
+				const bundle_name = DRIVE_BUNDLE_MAP[color_name]
+				if dkey and bundle_name and (eggs[dkey] or 0) < 5 then
 					if Move(Shops.DigitalBeeShop, `Buy {color_name} Drive`) then
-						pcall(Remotes.Event.ItemPackageEvent, "Purchase", { Category = "Eggs", Type = dkey, Amount = 1 })
+						pcall(Remotes.Event.ItemPackageEvent, "Purchase", { Category = "Bundle", Type = bundle_name, Amount = 1 })
 						task.wait(0.35)
 						return true
 					end
@@ -406,9 +434,18 @@ const function ApplyRoundBoosts(cache: any, round: number)
 	end
 	if StateConfig["rbc_materials"] == true then
 		const mats = StateConfig["rbc_materials_list"]
+		const eggs = if type(cache) == "table" and type(cache.Eggs) == "table" then cache.Eggs else nil
 		if type(mats) == "table" then
 			for mat_name, on in mats do
-				if on == true and not Remotes.GetBuffInfo(mat_name) then
+				if on ~= true then
+					continue
+				end
+				const egg_key = mat_name:gsub("%s+", "")
+				if eggs and (eggs[egg_key] or 0) <= 0 then
+					continue
+				end
+				const buff_name = MATERIAL_BUFF_MAP[mat_name] or mat_name
+				if not Remotes.GetBuffInfo(buff_name) then
 					pcall(Remotes.Event.PlayerActivesCommand, { Name = mat_name })
 				end
 			end

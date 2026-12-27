@@ -435,7 +435,7 @@ Manager.Add("toys", function(_context)
 	if Stickers.TryStickerPrinter(cache) then
 		return true
 	end
-	if Stickers.TryNectarCondenser() then
+	if Stickers.TryNectarCondenser(cache) then
 		return true
 	end
 	if Beequips.TryBuyDapperBeequips() then

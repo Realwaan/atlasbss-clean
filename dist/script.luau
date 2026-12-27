@@ -33,7 +33,7 @@ end
 if _G.dev == nil then _G.dev = false end
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.17.0"
+return "Atlas Clean v1.17.1"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -1078,7 +1078,7 @@ end
 
 local STAT_TYPE_TO_LABEL = {
 	BaseProductionRate = "Convert Rate",
-	BaseConversionRate = "Convert Rate",
+	BaseConversionRate = "Convert Amount",
 	BeeAbilityRate = "Bee Ability Rate",
 	CriticalChance = "Critical Chance",
 	CriticalPower = "Critical Power",
@@ -1086,6 +1086,8 @@ local STAT_TYPE_TO_LABEL = {
 	InstantConversion = "Instant Conversion",
 	GooAmount = "Goo",
 	GooConversion = "Goo Conversion",
+	BeeAttack = "Bee Attack",
+	BeeAttackMultiplier = "Bee Attack",
 	AttackPower = "Bee Attack",
 	MovementCollection = "Movement Collection",
 }
@@ -1121,8 +1123,21 @@ local function ParseBSSMods(amulet_data, mods_desc)
 						stats[`{params.Color} Pollen`] = val
 					elseif params and params.Tag == "Bee Gather" then
 						stats["Pollen From Bees"] = val
+					elseif params and type(params.Tag) == "string" then
+						stats[`{params.Tag} Pollen`] = val
 					else
 						stats["Pollen"] = val
+					end
+				elseif m.Type == "PollenConversion" then
+					local val = if type(m.Value) == "number" then m.Value else 1
+					if params and type(params.Color) == "string" then
+						stats[`Instant {params.Color} Conversion`] = val
+					elseif params and type(params.Zone) == "string" then
+						stats[`{params.Zone} Instant Conversion`] = val
+					elseif params and type(params.Tag) == "string" then
+						stats[`{params.Tag} Instant Conversion`] = val
+					else
+						stats["Instant Conversion"] = val
 					end
 				else
 					local label = STAT_TYPE_TO_LABEL[m.Type] or m.Type
@@ -1299,13 +1314,21 @@ local function TryBuyDapperBeequips()
 		return false
 	end
 
-	local slot_idx = 0
-	for bundle_id, info in offers do
-		slot_idx += 1
-		if slot_idx > max_slot then
-			break
+	for slot_idx = 1, max_slot do
+		local bundle_id = `Dapper Bundle {slot_idx}`
+		local info = offers[bundle_id]
+		if type(info) ~= "table" then
+			continue
 		end
-		local bq_name = if type(info) == "table" then (info.Name or info.Type or bundle_id) else bundle_id
+		if type(info.CycleCount) == "number" and type(info.CycleLimit) == "number" and info.CycleCount >= info.CycleLimit then
+			continue
+		end
+		local pack1 = if type(info.Packs) == "table" then info.Packs[1] else nil
+		local bq_name = (if type(pack1) == "table" then pack1.Type else nil)
+			or info.DisplayName
+			or info.Name
+			or info.Type
+			or bundle_id
 		if type(bq_name) == "string" and buy_map[bq_name] == true then
 			if State.Console then
 				State.Console.Status(true, `Dapper Shop: Buying {bq_name}`)
@@ -1436,7 +1459,8 @@ local function SyncInspectorOverlays()
 				local box_q = self.GeneralInfoGuiBox:FindFirstChild("BoxQuality")
 				local lbl = if box_q then box_q:FindFirstChild("TextLabel") else nil
 				if lbl and lbl:IsA("TextLabel") then
-					lbl.Text = `{lbl.Text} ({string.format("%.2f", q)})`
+					local base_txt = lbl.Text:gsub("%s*%(%d+%.%d+%)$", "")
+					lbl.Text = `{base_txt} ({string.format("%.2f", q)})`
 				end
 			end
 			if StateConfig["bq_wax_predictor"] == true and State.Console then
@@ -2373,7 +2397,11 @@ local function MatchesMutationTarget(cell)
 		end
 		-- BSS stores multiplicative mutations as 1.xx (e.g. 1.15 -> 15%) and additive/percentage as 0.08 or integer
 		local pct_val = if type(raw_val) == "number" then raw_val else 0
-		if mut_type:sub(-3) == "Mul" and pct_val >= 1 and pct_val < 5 then
+		local is_mul = mut_type == "Energy"
+			or mut_type == "AbilityRate"
+			or mut_type:sub(-3) == "Mul"
+			or mut_type:sub(-10) == "Multiplier"
+		if is_mul and pct_val >= 1 and pct_val < 5 then
 			pct_val = math.floor((pct_val - 1) * 100 + 0.5)
 		elseif pct_val > 0 and pct_val < 1 then
 			pct_val = math.floor(pct_val * 100 + 0.5)
@@ -2397,9 +2425,9 @@ local function buy_shop_item(shop_pos, item_type, amount, buy_all)
 			Amount = math.max(1, math.floor(amount)),
 		})
 	else
-		local chunk = if item_type == "Basic" then 1 else math.min(amount, 10)
+		local chunk = if item_type == "Basic" then 1 else math.min(amount, 100)
 		local left = math.max(1, math.floor(amount))
-		while left > 0 and State.Active do
+		while left > 0 and State.Active and not State.Context.Cancelled do
 			local n = math.min(chunk, left)
 			pcall(Remotes.Event.ItemPackageEvent, "Purchase", {
 				Category = "Eggs",
@@ -2585,9 +2613,10 @@ local function StepLevelUpHive(cache)
 	if treats <= 0 and StateConfig["hive_buy_treats"] ~= true then
 		return false
 	end
-	local ok_b, bond_needed = pcall(Remotes.Event.GetBondToLevel, best_c, best_r, "Treat")
+	local ok_b, bond_needed, bond_mul = pcall(Remotes.Event.GetBondToLevel, best_c, best_r, "Treat")
+	local b_mult = if type(bond_mul) == "number" and bond_mul > 0 then bond_mul else 1
 	local treats_needed = if ok_b and type(bond_needed) == "number" and bond_needed > 0
-		then math.max(1, math.ceil(bond_needed / 10))
+		then math.max(1, math.ceil(bond_needed / (10 * b_mult)))
 		else 100
 
 	if treats < math.min(treats_needed, 100) then
@@ -3524,7 +3553,7 @@ local function get_quest_type(task_info)
 			return if StateConfig.quest_goo then "Goo" else nil
 		end
 	elseif task_info.Type == "Defeat Monsters" then
-		if string.find(task_info.MonsterType, "Ant", 1, true) then
+		if type(task_info.MonsterType) == "string" and string.find(task_info.MonsterType, "Ant", 1, true) then
 			return StateConfig.quest_ants and "Ant" or nil
 		else
 			return if StateConfig.quest_mobs then "Mob" else nil
@@ -3534,7 +3563,7 @@ local function get_quest_type(task_info)
 			return "Duped"
 		elseif StateConfig.quest_rage_tokens and task_info.Tag == "Rage" then
 			return "Rage"
-		elseif StateConfig.quest_planters and string.find(task_info.Tag, "Planter", 1, true) then
+		elseif StateConfig.quest_planters and type(task_info.Tag) == "string" and string.find(task_info.Tag, "Planter", 1, true) then
 			return "Planter Tokens"
 		end
 	elseif task_info.Type == "Use Toy" then
@@ -3571,6 +3600,29 @@ local function get_quest_type(task_info)
 	return nil
 end
 
+local CRAFT_RECIPES = {
+	"Super Smoothie",
+	"Purple Potion",
+	"Tropical Drink",
+	"Blue Extract",
+	"Red Extract",
+	"Enzymes",
+	"Oil",
+	"Glue",
+	"Moon Charm",
+	"Star Jelly",
+	"Soft Wax",
+	"Hard Wax",
+	"Swirled Wax",
+	"Caustic Wax",
+	"Turpentine",
+	"Loaded Dice",
+	"Smooth Dice",
+	"Field Dice",
+	"Gumdrops",
+	"Glitter",
+}
+
 local function Refresh(cache, prefetched_progress)
 	local data = cache or Cache()
 	local list, priority = StateQuests.List, StateQuests.Priority
@@ -3580,6 +3632,10 @@ local function Refresh(cache, prefetched_progress)
 	table.clear(priority)
 	table.clear(planters)
 	table.clear(puffshrooms)
+
+	if type(data) ~= "table" or type(data.Quests) ~= "table" or type(data.Quests.Active) ~= "table" then
+		return
+	end
 
 	for _, v in data.Quests.Active do
 		local quest_data = Remotes.QuestData[v.Name]
@@ -3613,6 +3669,9 @@ local function Refresh(cache, prefetched_progress)
 					end
 
 					local task_info = tasks[i]
+					if type(task_info) ~= "table" then
+						continue
+					end
 					local quest_type = get_quest_type(task_info)
 
 					if not quest_type then
@@ -3656,6 +3715,9 @@ local function Refresh(cache, prefetched_progress)
 							continue
 						end
 					elseif quest_type == "Blooms" then
+						if type(task_info.Tag) ~= "table" then
+							continue
+						end
 						local field = if (task_info.Tag[3] == "InByColor" or task_info.Tag[3] == "In")
 							then task_info.Tag[4]
 							else nil
@@ -3672,7 +3734,7 @@ local function Refresh(cache, prefetched_progress)
 					end
 
 					local description = task_info.Description
-					if type(description) ~= "string" then
+					if type(description) == "function" then
 						description = SecureCall(description, ReplicatedStorage.Gui.QuestMenu.QuestMenuData, data)
 					end
 					if type(description) ~= "string" then
@@ -3753,7 +3815,20 @@ local function Refresh(cache, prefetched_progress)
 						or quest_type == "RJ"
 						or quest_type == "Donate"
 					then
-						quest.Item = task_info.Item or (task_info).Recipe
+						local item_name = task_info.Item or (task_info).Recipe
+						if not item_name and quest_type == "Craft" and type(description) == "string" then
+							for _, recipe in CRAFT_RECIPES do
+								if string.find(description, recipe, 1, true) then
+									item_name = recipe
+									break
+								end
+							end
+						end
+						quest.Item = item_name
+						quest.Progress = task_prog
+						table.insert(priority, quest)
+					elseif quest_type == "Level" then
+						(quest).Level = task_info.Level
 						quest.Progress = task_prog
 						table.insert(priority, quest)
 					elseif quest_type == "Puffshrooms" then
@@ -3768,6 +3843,9 @@ local function Refresh(cache, prefetched_progress)
 						quest.Toy = task_info.Toy
 						table.insert(priority, quest)
 					elseif quest_type == "Planter Tokens" then
+						if type(task_info.Tag) ~= "string" then
+							continue
+						end
 						local field, count = string.gsub(task_info.Tag, "Planter In ", "")
 						if FieldNames[field] then
 							quest.Field = field
@@ -3835,15 +3913,17 @@ local function ResetLiveState()
 	LiveState.MaxQuestRerolls = 0
 end
 
--- Real BSS Cog-granting upgrades verified in ReplicatedStorage/RBCUpgrades.luau
+-- Real BSS Cog-granting upgrades verified in ReplicatedStorage/RBCUpgrades.luau (positive CogsPerRound)
 local COG_UPGRADES = {
 	Botnet = true,
 	Credit = true,
-	Outsource = true,
+	RAM = true,
 	Crypto = true,
 	Subscribe = true,
 	beeBay = true,
 	NFT = true,
+	Fission = true,
+	["Stack Overflow"] = true,
 }
 
 local PRESET_DEFAULTS = {
@@ -3875,6 +3955,18 @@ local DRIVE_KEY_MAP = {
 	Red = "RedDrive",
 	White = "WhiteDrive",
 	Glitched = "GlitchedDrive",
+}
+
+local DRIVE_BUNDLE_MAP = {
+	Blue = "Robo Bear Blue Drive",
+	Red = "Robo Bear Red Drive",
+	White = "Robo Bear White Drive",
+	Glitched = "Robo Bear Glitched Drive",
+}
+
+local MATERIAL_BUFF_MAP = {
+	["Cloud Vial"] = "Cloud Boost",
+	["Jelly Beans"] = "Jelly Bean Sharing",
 }
 
 local COLOR_DEFAULT_FIELDS = {
@@ -3989,7 +4081,11 @@ local function PickBestBeeIndex(options, rerolls_used, cache)
 	end
 
 	if want_digital and not has_digital and rerolls_used < max_rerolls then
-		return nil, true
+		local has_cog_info = type(cache) == "table" and type(cache.Eggs) == "table" and type(cache.Eggs.Cog) == "number"
+		local reroll_cost = 3 * (rerolls_used + 1)
+		if not has_cog_info or cache.Eggs.Cog >= reroll_cost then
+			return nil, true
+		end
 	end
 	return best_idx, false
 end
@@ -4160,11 +4256,20 @@ local function TryBuyDrivesAndPass(cache)
 		local now = os.clock()
 		local cd_mins = if type(StateConfig["rbc_pass_cooldown"]) == "number" then StateConfig["rbc_pass_cooldown"] else 0
 		if (now - last_pass_buy) >= (cd_mins * 60) then
-			last_pass_buy = now
-			if Move(Shops.DigitalBeeShop, "Buy Robo Pass") then
-				pcall(Remotes.Event.ItemPackageEvent, "Purchase", { Category = "Eggs", Type = "RoboPass", Amount = 1 })
-				task.wait(0.4)
-				return true
+			local toys = if workspace then workspace:FindFirstChild("Toys") else nil
+			local disp = if toys then toys:FindFirstChild("Free Robo Pass Dispenser") else nil
+			local platform = if disp then disp:FindFirstChild("Platform") else nil
+			local player = __ATLAS_REQUIRE("@s/services").LocalPlayer
+			if disp and platform and platform:IsA("BasePart") then
+				local ok_t, text, color, disabled = pcall(Remotes.Button, "Toys", true, player, disp)
+				if ok_t and color ~= "Red" and disabled ~= true and (type(text) ~= "string" or not text:lower():find("cooldown", 1, true)) then
+					if Move(platform.Position + Vector3.new(0, 3, 0), "Free Robo Pass Dispenser") then
+						last_pass_buy = now
+						pcall(Remotes.Event.ToyEvent, "Free Robo Pass Dispenser")
+						task.wait(0.4)
+						return true
+					end
+				end
 			end
 		end
 	end
@@ -4173,9 +4278,10 @@ local function TryBuyDrivesAndPass(cache)
 		for color_name, enabled in buy_drives do
 			if enabled == true then
 				local dkey = DRIVE_KEY_MAP[color_name]
-				if dkey and (eggs[dkey] or 0) < 5 then
+				local bundle_name = DRIVE_BUNDLE_MAP[color_name]
+				if dkey and bundle_name and (eggs[dkey] or 0) < 5 then
 					if Move(Shops.DigitalBeeShop, `Buy {color_name} Drive`) then
-						pcall(Remotes.Event.ItemPackageEvent, "Purchase", { Category = "Eggs", Type = dkey, Amount = 1 })
+						pcall(Remotes.Event.ItemPackageEvent, "Purchase", { Category = "Bundle", Type = bundle_name, Amount = 1 })
 						task.wait(0.35)
 						return true
 					end
@@ -4207,9 +4313,18 @@ local function ApplyRoundBoosts(cache, round)
 	end
 	if StateConfig["rbc_materials"] == true then
 		local mats = StateConfig["rbc_materials_list"]
+		local eggs = if type(cache) == "table" and type(cache.Eggs) == "table" then cache.Eggs else nil
 		if type(mats) == "table" then
 			for mat_name, on in mats do
-				if on == true and not Remotes.GetBuffInfo(mat_name) then
+				if on ~= true then
+					continue
+				end
+				local egg_key = mat_name:gsub("%s+", "")
+				if eggs and (eggs[egg_key] or 0) <= 0 then
+					continue
+				end
+				local buff_name = MATERIAL_BUFF_MAP[mat_name] or mat_name
+				if not Remotes.GetBuffInfo(buff_name) then
 					pcall(Remotes.Event.PlayerActivesCommand, { Name = mat_name })
 				end
 			end
@@ -4500,15 +4615,17 @@ local function TryDiscardStickers(cache)
 	if type(cache) == "table" and type(cache.Stickers) == "table" and type(cache.Stickers.Book) == "table" then
 		local sf_mod = nil
 		local sf_checked = false
-		for _, entry in cache.Stickers.Book do
+		for _, entry in table.clone(cache.Stickers.Book) do
 			if not sf_checked and type(entry) == "table" and type(entry.GetTypeName) ~= "function" and type(entry[1]) == "number" then
 				sf_checked = true
 				sf_mod = get_sticker_file_module()
 			end
 			local wrapped, name = resolve_sticker_name(entry, sf_mod)
+			local is_placed = wrapped ~= nil and type(wrapped.IsPlaced) == "function" and wrapped:IsPlaced() == true
 			if
 				wrapped
 				and name
+				and not is_placed
 				and discard_map[name] == true
 				and is_safe_discard_sticker(name)
 				and get_cosmetic_type(wrapped) == "Sticker"
@@ -4548,17 +4665,17 @@ local function TryStickerPrinter(cache)
 		return false
 	end
 
-	local chosen_key = nil
+	local chosen_disp = nil
 	for disp, wanted in eggs_allowed do
 		if wanted == true then
 			local key = EGG_DISPLAY_TO_KEY[disp] or disp
 			if (inv[key] or 0) > 0 then
-				chosen_key = key
+				chosen_disp = disp
 				break
 			end
 		end
 	end
-	if not chosen_key then
+	if not chosen_disp then
 		return false
 	end
 
@@ -4572,14 +4689,14 @@ local function TryStickerPrinter(cache)
 	end
 
 	if State.Console then
-		State.Console.Status(true, `Sticker Printer: {chosen_key}`)
+		State.Console.Status(true, `Sticker Printer: {chosen_disp}`)
 	end
-	pcall(Remotes.Event.StickerPrinterActivate, chosen_key)
+	pcall(Remotes.Event.StickerPrinterActivate, chosen_disp)
 	task.wait(0.8)
 	return true
 end
 
-local function TryNectarCondenser()
+local function TryNectarCondenser(cache)
 	if StateConfig["condenser"] ~= true then
 		return false
 	end
@@ -4587,6 +4704,7 @@ local function TryNectarCondenser()
 	if not has_any_true(selected) then
 		return false
 	end
+	local inv = if type(cache) == "table" and type(cache.Eggs) == "table" then cache.Eggs else nil
 
 	local now = if workspace and type(workspace.GetServerTimeNow) == "function"
 		then workspace:GetServerTimeNow()
@@ -4594,6 +4712,9 @@ local function TryNectarCondenser()
 
 	for nectar, enabled in selected do
 		if enabled ~= true then
+			continue
+		end
+		if inv and (inv[`{nectar}Vial`] or 0) >= 10 then
 			continue
 		end
 		local buff_name = NECTAR_BUFF_NAMES[nectar] or `{nectar} Nectar`
@@ -23450,7 +23571,7 @@ Manager.Add("rbc", function()
 	-- Stop / Quit round boundaries
 	if StateConfig["rbc_quit_at_round"] == true and round >= min_stop then
 		pcall(Remotes.Event.RoboBearRoundEnd, true)
-		pcall(Remotes.Event.RoboBearClaimRewards)
+		live.Phase = "End"
 		return true
 	end
 	if StateConfig["rbc_disable_at_round"] == true and round >= min_stop then
@@ -23717,8 +23838,8 @@ local function farm_sprout(instance, data, planted_by_me)
 			and not sprout_in_field(data.Field)
 		then
 			local cache = Cache()
-			local last = cache.PlayerActiveTimes["Magic Bean"]
-			local amount = cache.Eggs.MagicBean
+			local last = if type(cache) == "table" and type(cache.PlayerActiveTimes) == "table" then cache.PlayerActiveTimes["Magic Bean"] else nil
+			local amount = if type(cache) == "table" and type(cache.Eggs) == "table" then cache.Eggs.MagicBean else nil
 
 			if amount and amount > 0 and (not last or os.time() - last > 5) then
 				plant_amount_left -= 1
@@ -23744,7 +23865,7 @@ end
 
 local function plant_sprout()
 	local data = Cache()
-	local magic_beans = data.Eggs.MagicBean
+	local magic_beans = if type(data) == "table" and type(data.Eggs) == "table" then data.Eggs.MagicBean else nil
 	local amount = get_sprout_amount()
 
 	if magic_beans and magic_beans > 0 then
@@ -23762,7 +23883,7 @@ local function plant_sprout()
 			end
 		end
 
-		local last = data.PlayerActiveTimes["Magic Bean"]
+		local last = if type(data.PlayerActiveTimes) == "table" then data.PlayerActiveTimes["Magic Bean"] else nil
 		if last and os.time() - last < 5 then
 			WaitWhile(function()
 				return not Context.Cancelled and get_sprout_amount() <= amount
@@ -24203,7 +24324,7 @@ Manager.Add("puffshrooms", function()
 	return "farm"
 end)
 
-if StateConfig["puffs_enabled"] == true then
+if StateConfig["puffs_enabled"] == true or (StateConfig["quest_enabled"] == true and StateConfig["quest_puffs"] == true) then
 	Manager.EnabledTasks.puffshrooms = true
 end
 
@@ -25220,8 +25341,8 @@ local function diamond_fight(
 	return not Remotes.IsMobReady(spawner), last_boss_pos
 end
 
-local function run_tunnel_bear()
-	if StateConfig["tunnel_bear"] ~= true or not Remotes.IsMobReady("TunnelBear") then
+local function run_tunnel_bear(force)
+	if (not force and StateConfig["tunnel_bear"] ~= true) or not Remotes.IsMobReady("TunnelBear") then
 		return false
 	end
 	if State.Console then
@@ -26301,7 +26422,7 @@ local QUEST_MOB_TARGETS = {
 	Scorpion = { Spawner = "RoseBush", Field = "Rose Field" },
 	Werewolf = { Spawner = "WerewolfCave", Field = "Cactus Field" },
 	["King Beetle"] = { Spawner = "King Beetle Cave", Field = "Clover Field" },
-	["Tunnel Bear"] = { Spawner = "TunnelBear", Field = "White HQ" },
+	["Tunnel Bear"] = { Spawner = "TunnelBear", Field = "Tunnel" },
 	["Coconut Crab"] = { Spawner = "CoconutCrab", Field = "Coconut Field" },
 }
 
@@ -26461,6 +26582,25 @@ local function is_quest_complete(progress)
 	return true
 end
 
+local function normalize_npc_name(npc)
+	local qmd_root = if ReplicatedStorage and type(ReplicatedStorage.FindFirstChild) == "function"
+		then ReplicatedStorage:FindFirstChild("Gui")
+		else nil
+	local qmenu = if qmd_root and type(qmd_root.FindFirstChild) == "function" then qmd_root:FindFirstChild("QuestMenu") else nil
+	local qmd_mod = if qmenu and type(qmenu.FindFirstChild) == "function" then qmenu:FindFirstChild("QuestMenuData") else nil
+	if qmd_mod then
+		local ok, qmd = pcall(require, qmd_mod)
+		if ok and type(qmd) == "table" and type(qmd.GetNpcKey) == "function" then
+			local ok_k, key = pcall(qmd.GetNpcKey, npc)
+			if ok_k and type(key) == "string" and key ~= "" then
+				return key
+			end
+		end
+	end
+	local stripped = npc:gsub(" Old$", ""):gsub(" %d+$", "")
+	return stripped
+end
+
 local function try_claim_completed_quests(cache_override, progress_out)
 	local claim_map = StateConfig.quest_claim
 	if not has_any_true(claim_map) then
@@ -26490,7 +26630,11 @@ local function try_claim_completed_quests(cache_override, progress_out)
 		end
 
 		local qdata = Remotes.QuestData[active_q.Name]
-		if not qdata or type(qdata.NPC) ~= "string" or claim_map[qdata.NPC] ~= true then
+		if not qdata or type(qdata.NPC) ~= "string" then
+			continue
+		end
+		local norm_npc = normalize_npc_name(qdata.NPC)
+		if claim_map[qdata.NPC] ~= true and claim_map[norm_npc] ~= true then
 			continue
 		end
 
@@ -26503,7 +26647,7 @@ local function try_claim_completed_quests(cache_override, progress_out)
 			continue
 		end
 
-		local npc_obj = npcs_folder:FindFirstChild(qdata.NPC)
+		local npc_obj = npcs_folder:FindFirstChild(qdata.NPC) or npcs_folder:FindFirstChild(norm_npc)
 		local platform = if npc_obj then npc_obj:FindFirstChild("Platform") else nil
 		if not npc_obj or not platform or not platform:IsA("BasePart") then
 			continue
@@ -26524,20 +26668,38 @@ local function try_claim_completed_quests(cache_override, progress_out)
 
 		task.wait(0.25)
 		local interacted, result = pcall(Remotes.Button, "NPCs", false, Player, npc_obj)
-		if not interacted or result == false then return false end
+		if not interacted or result == false then
+			continue
+		end
 		task.wait(0.4)
-		if Context.Cancelled or not State.Active or type(Menus.DoDialog) ~= "function" then return false end
+		if Context.Cancelled or not State.Active then
+			return false
+		end
+		if type(Menus.DoDialog) ~= "function" then
+			continue
+		end
 		local dialog_ok, completed = pcall(Menus.DoDialog)
-		if not dialog_ok or not completed then return false end
+		if not dialog_ok or not completed then
+			continue
+		end
 
 		-- A dialog can close without awarding the quest. Only announce a
 		-- completion after the active quest list confirms it.
 		task.wait(0.4)
 		local refreshed, updated = pcall(Remotes.Cache)
 		if not refreshed or type(updated) ~= "table" or type(updated.Quests) ~= "table"
-			or type(updated.Quests.Active) ~= "table" then return false end
+			or type(updated.Quests.Active) ~= "table" then
+			continue
+		end
+		local still_active = false
 		for _, remaining in updated.Quests.Active do
-			if remaining.Name == active_q.Name then return false end
+			if remaining.Name == active_q.Name then
+				still_active = true
+				break
+			end
+		end
+		if still_active then
+			continue
 		end
 
 		local title = qdata.Name
@@ -26717,9 +26879,10 @@ local function try_priority_quests(cache_override)
 					end
 				elseif treats > 0 and Move(spawn_pos, "Hive (Quest Level)") then
 					last_priority_step = now
-					local ok_b, need = pcall(Remotes.Event.GetBondToLevel, best_c, best_r, "Treat")
+					local ok_b, need, bmul = pcall(Remotes.Event.GetBondToLevel, best_c, best_r, "Treat")
+					local mult = if type(bmul) == "number" and bmul > 0 then bmul else 1
 					local qty = if ok_b and type(need) == "number" and need > 0
-						then math.min(treats, math.ceil(need / 10))
+						then math.min(treats, math.ceil(need / (10 * mult)))
 						else math.min(treats, 50)
 					pcall(Remotes.Event.ConstructHiveCellFromEgg, best_c, best_r, "Treat", qty)
 					task.wait(0.4)
@@ -26758,7 +26921,9 @@ local function try_priority_quests(cache_override)
 					else Shops.BadgeBearersGuild
 				if Move(target_pos, "Blender (Quest Craft)") then
 					last_priority_step = now
-					local remaining = if type(q.Progress) == "table" and type(q.Progress[2]) == "number"
+					local remaining = if type(q.Progress) == "table" and type(q.Progress[3]) == "number" and type(q.Progress[2]) == "number"
+						then math.clamp(math.ceil(q.Progress[3] - q.Progress[2]), 1, 25)
+						elseif type(q.Progress) == "table" and type(q.Progress[2]) == "number"
 						then math.clamp(math.ceil(q.Progress[2]), 1, 25)
 						else 1
 					pcall(Remotes.Event.BlenderCommand, "PlaceOrder", {
@@ -26772,6 +26937,14 @@ local function try_priority_quests(cache_override)
 		elseif q.Type == "Mob" and StateConfig.quest_mobs == true and type(q.MonsterType) == "string" then
 			local mob = QUEST_MOB_TARGETS[q.MonsterType]
 			if mob and Remotes.IsMobReady(mob.Spawner) then
+				if q.MonsterType == "Tunnel Bear" then
+					local ok_c, combat_mod = pcall(require, "@s/tasks/main/18.combat")
+					if ok_c and type(combat_mod) == "table" and type(combat_mod.RunTunnelBear) == "function" then
+						last_priority_step = now
+						combat_mod.RunTunnelBear(true)
+						return true
+					end
+				end
 				local zones = if workspace then workspace:FindFirstChild("FlowerZones") else nil
 				local zone = if zones then zones:FindFirstChild(mob.Field) else nil
 				if zone and zone:IsA("BasePart") and Move(zone.Position + Vector3.new(0, 3, 0), `Quest Mob: {q.MonsterType}`) then
@@ -27237,7 +27410,7 @@ Manager.Add("antchallenge", function()
 	return true
 end)
 
-if StateConfig["ant"] == true then
+if StateConfig["ant"] == true or (StateConfig["quest_enabled"] == true and StateConfig["quest_ants"] == true) then
 	Manager.EnabledTasks.antchallenge = true
 end
 
@@ -28127,11 +28300,12 @@ local function ensure_yesno_hook()
 		return
 	end
 
-	local ok, orig = pcall(function()
-		return (rf).OnClientInvoke
-	end)
-	if not ok then
-		return
+	local orig = nil
+	if type(getcallbackvalue) == "function" then
+		local ok, cb = pcall(getcallbackvalue, rf, "OnClientInvoke")
+		if ok and type(cb) == "function" then
+			orig = cb
+		end
 	end
 
 	local set_ok = pcall(function()
@@ -28647,7 +28821,7 @@ Manager.Add("toys", function(_context)
 	if Stickers.TryStickerPrinter(cache) then
 		return true
 	end
-	if Stickers.TryNectarCondenser() then
+	if Stickers.TryNectarCondenser(cache) then
 		return true
 	end
 	if Beequips.TryBuyDapperBeequips() then
@@ -28786,7 +28960,7 @@ local GLOBAL_BADGES = {
 	"Ability",
 	"Goo",
 	"Playtime",
-	"Ticket",
+	"Hive Combo",
 	"Sticker Stack",
 	"Hive Hub",
 }
@@ -28887,14 +29061,14 @@ local function pick_badge_field(cache)
 		if badges_mod and type(badges_mod.GetSetData) == "function" then
 			local ok, set_data = pcall(badges_mod.GetSetData, badge_key, cache)
 			if ok and type(set_data) == "table" then
-				if set_data.Finished == true then
+				if set_data.NextTier == nil and set_data.LastTier ~= nil then
 					continue
 				end
-				if type(set_data.CurrentTier) == "number" then
-					tier = set_data.CurrentTier
+				if type(set_data.LastTier) == "number" then
+					tier = set_data.LastTier
 				end
-				if type(set_data.Goal) == "number" and type(set_data.Value) == "number" then
-					remaining = math.max(0, set_data.Goal - set_data.Value)
+				if type(set_data.GoalAmount) == "number" and type(set_data.CurrentAmount) == "number" then
+					remaining = math.max(0, set_data.GoalAmount - set_data.CurrentAmount)
 				end
 			end
 		end
@@ -29950,7 +30124,8 @@ OnChange("windy", sync_windy_task)
 OnChange("vials_donate", sync_windy_task)
 
 OnChange("ant", function(value)
-	Manager.Cancel("antchallenge", value == true, State.Task1, "Cancelled", true)
+	local want = value == true or (StateConfig["quest_enabled"] == true and StateConfig["quest_ants"] == true)
+	Manager.Cancel("antchallenge", want, State.Task1, "Cancelled", true)
 end)
 
 for _, ak in { "amulet_kb", "amulet_snail", "amulet_ant" } do
@@ -30001,10 +30176,16 @@ local function sync_quests_task()
 	local claim = StateConfig.quest_claim
 	local active = StateConfig.quest_enabled == true or (type(claim) == "table" and next(claim) ~= nil)
 	Manager.Cancel("quests", active, State.Task1, "Cancelled", true)
+	local want_puffs = StateConfig.puffs_enabled == true or (StateConfig.quest_enabled == true and StateConfig.quest_puffs == true)
+	Manager.Cancel("puffshrooms", want_puffs, State.Task1, "Cancelled", true)
+	local want_ants = StateConfig.ant == true or (StateConfig.quest_enabled == true and StateConfig.quest_ants == true)
+	Manager.Cancel("antchallenge", want_ants, State.Task1, "Cancelled", true)
 end
 
 OnChange("quest_enabled", sync_quests_task)
 OnChange("quest_claim", sync_quests_task)
+OnChange("quest_puffs", sync_quests_task)
+OnChange("quest_ants", sync_quests_task)
 
 return true
 end
@@ -31336,6 +31517,9 @@ return function(library)
 
 	local modal = CreateModal(library.Screen, library.Main, "Changelogs")
 	modal_instance = modal.Instance
+	modal.Instance.Destroying:Once(function()
+		modal_instance = nil
+	end)
 
 	local box = modal.Box
 	box.TextBox:Destroy()
@@ -31382,7 +31566,8 @@ return function(library)
 		local enabled = type(saved) == "table" and saved[name] == true
 
 		local switch = CreateSwitch(box, name, id, enabled, function(_id, value)
-			local updated = table.clone(Config.State.duped_tokens_wl)
+			local cur = Config.State.duped_tokens_wl
+			local updated = if type(cur) == "table" then table.clone(cur) else {}
 			updated[name] = if value then true else nil
 			Config.Set("duped_tokens_wl", updated)
 		end)
@@ -31668,7 +31853,6 @@ return function(library)
 	local search = box.TextBox
 
 	local switches = {}
-	local updates = {}
 	local unsubscribes = {}
 
 	for name, data in GameTypes do
@@ -31676,6 +31860,8 @@ return function(library)
 		if not display_name then
 			continue
 		end
+
+		local updates = {}
 
 		--idk how to format this 😭
 		local folder = CreateFolder(
@@ -32227,6 +32413,16 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.17.1 (Atlas Clean — Full-Codebase Audit Wave 2: BSS Remotes, Schemas & Modals)",
+		Changes = {
+			"Fixed stickers.luau: StickerPrinterActivate now sends pool display name ('Basic Egg'); TryDiscardStickers snapshots Book and skips IsPlaced() hive stickers; TryNectarCondenser checks < 10 vial cap",
+			"Fixed rbc.luau & 12.rbc.luau: Drives purchased via Category='Bundle' ('Robo Bear <Color> Drive'); RoboPass routed to Free Robo Pass Dispenser toy with last_pass_buy set after Move(); updated COG_UPGRADES (RAM/Fission/Stack Overflow, removed Outsource); Cogs check before bee reroll; ApplyRoundBoosts checks inventory & Cloud Boost; rbc_quit_at_round transitions to Phase='End' before claiming",
+			"Fixed 24.star_amulet.luau reading write-only OnClientInvoke (now uses guarded getcallbackvalue); fixed 27.badges.luau BSS GetSetData keys (NextTier/LastTier/GoalAmount/CurrentAmount) & replaced Ticket with Hive Combo",
+			"Fixed beequips.luau Dapper Bundle 1..max_slot iteration, Packs[1].Type/DisplayName/CycleLimit, and duplicate quality overlay; fixed hive.luau Energy/AbilityRate mul mutations, Context.Cancelled on buy, GetBondToLevel bond_mul & 100-Treat buy chunk; fixed amulets.luau BeeAttack/BeeAttackMultiplier, BaseConversionRate='Convert Amount' & PollenConversion Params",
+			"Fixed quests.luau & 20.quests.luau type guards, Level task, Craft remaining count + recipe fallback, Tunnel Bear routing, NPC name normalization, and claim loop continue; guarded 13.sprouts.luau fresh-account tables; wired quest_puffs/quest_ants boot+OnChange; fixed memory_match/stickers/changelogs/duped_tokens modals & config.luau LoadSecrets() before ImportJSON()",
+		},
+	},
 	{
 		Version = "v1.17.0 (Atlas Clean — Full-Codebase Audit Wave 1: Critical Dead Features & Crashes)",
 		Changes = {
@@ -33041,12 +33237,21 @@ local next_filter_id = 0
 
 
 
+local modal_instance
+
 return function(library, mode)
+	if modal_instance then
+		modal_instance:Destroy()
+		modal_instance = nil
+		return nil
+	end
+
 	local stacker = mode == "stacker"
 	local id = if stacker then "stacker_stickers" else "discard_stickers"
 
 	local screen = library.Screen
 	local modal = CreateModal(screen, library.Main, if stacker then "Stacker Stickers" else "Discard Stickers")
+	modal_instance = modal.Instance
 
 	local box = modal.Box
 	local search = box.TextBox
@@ -33156,14 +33361,9 @@ return function(library, mode)
 		end
 	end, { Width = 150 })
 
-	for name, data in StickerTypes do
-		if
-			data.CosmeticType ~= "Sticker"
-			or data.Test
-			or data.System
-			or data.HiddenFromIndex
-			or string.find(name, "Star Sign", 1, true)
-		then
+	for _, name in names do
+		local data = StickerTypes[name]
+		if not data then
 			continue
 		end
 
@@ -33229,6 +33429,7 @@ return function(library, mode)
 	update()
 
 	modal.Instance.Destroying:Once(function()
+		modal_instance = nil
 		unsubscribe()
 		tooltip:Destroy()
 	end)
@@ -35410,13 +35611,11 @@ local function LoadConfig(name)
 		return false, err
 	end
 
-	local ok, err2 = ImportJSON(raw, name)
-	if ok then
-		local ok_s, err_s = Config.LoadSecrets()
-		if not ok_s and err_s then
-			warn(err_s)
-		end
+	local ok_s, err_s = Config.LoadSecrets()
+	if not ok_s and err_s then
+		warn(err_s)
 	end
+	local ok, err2 = ImportJSON(raw, name)
 	return ok, err2
 end
 

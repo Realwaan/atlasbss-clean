@@ -29,7 +29,8 @@ return function(library: Types.UI)
 		const enabled = type(saved) == "table" and saved[name] == true
 
 		const switch = CreateSwitch(box, name, id, enabled, function(_id, value)
-			const updated = table.clone(Config.State.duped_tokens_wl)
+			const cur = Config.State.duped_tokens_wl
+			const updated = if type(cur) == "table" then table.clone(cur) else {}
 			updated[name] = if value then true else nil
 			Config.Set("duped_tokens_wl", updated)
 		end)

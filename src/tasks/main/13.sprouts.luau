@@ -138,8 +138,8 @@ const function farm_sprout(instance: Instance, data: Types.Sprout, planted_by_me
 			and not sprout_in_field(data.Field)
 		then
 			const cache = Cache()
-			const last = cache.PlayerActiveTimes["Magic Bean"]
-			const amount = cache.Eggs.MagicBean
+			const last = if type(cache) == "table" and type(cache.PlayerActiveTimes) == "table" then cache.PlayerActiveTimes["Magic Bean"] else nil
+			const amount = if type(cache) == "table" and type(cache.Eggs) == "table" then cache.Eggs.MagicBean else nil
 
 			if amount and amount > 0 and (not last or os.time() - last > 5) then
 				plant_amount_left -= 1
@@ -165,7 +165,7 @@ end
 
 const function plant_sprout(): boolean
 	const data = Cache()
-	const magic_beans = data.Eggs.MagicBean
+	const magic_beans = if type(data) == "table" and type(data.Eggs) == "table" then data.Eggs.MagicBean else nil
 	local amount = get_sprout_amount()
 
 	if magic_beans and magic_beans > 0 then
@@ -183,7 +183,7 @@ const function plant_sprout(): boolean
 			end
 		end
 
-		const last = data.PlayerActiveTimes["Magic Bean"]
+		const last = if type(data.PlayerActiveTimes) == "table" then data.PlayerActiveTimes["Magic Bean"] else nil
 		if last and os.time() - last < 5 then
 			WaitWhile(function()
 				return not Context.Cancelled and get_sprout_amount() <= amount

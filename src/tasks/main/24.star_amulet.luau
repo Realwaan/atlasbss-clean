@@ -38,11 +38,12 @@ const function ensure_yesno_hook()
 		return
 	end
 
-	const ok, orig = pcall(function()
-		return (rf :: any).OnClientInvoke
-	end)
-	if not ok then
-		return
+	local orig: any = nil
+	if type(getcallbackvalue) == "function" then
+		const ok, cb = pcall(getcallbackvalue, rf, "OnClientInvoke")
+		if ok and type(cb) == "function" then
+			orig = cb
+		end
 	end
 
 	const set_ok = pcall(function()
