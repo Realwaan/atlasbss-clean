@@ -43,7 +43,8 @@ Manager.Add("avoidmondo", function(context)
 	end
 
 	const avoid = AvoidContext(context)
-	avoid[mondo_body] = 40
+	-- Mondo AttackRadius=16: 24 keeps clear of crushes without pushing bees off Mountain Top
+	avoid[mondo_body] = 24
 
 	context.Range = nil
 	return true

@@ -13,6 +13,7 @@ const Tween = require("@s/movement/tween")
 const Walk = require("@s/movement/walk")
 const WalkTo = Walk.WalkTo
 const BossLoot = require("@s/features/boss_loot")
+const CombatKite = require("@s/features/combat_kite")
 
 type BugEntry = {
 	read ConfigKey: string,
@@ -200,41 +201,65 @@ const function compute_coconut_crab_step(
 	center: Vector3,
 	angle: number,
 	boss_pos: Vector3?,
-	coconuts: any
+	coconuts: any,
+	bounds: CombatKite.FieldBounds?,
+	pull_center: boolean?
 ): Vector3
-	const min_x, max_x = center.X - 30, center.X + 30
-	const min_z, max_z = center.Z - 30, center.Z + 30
-	local gx = center.X + math.cos(angle) * 26
-	local gz = center.Z + math.sin(angle) * 26
-	-- Strongest priority: dodge incoming falling coconut shadows (Items.Coconut)
-	if type(coconuts) == "table" then
-		for cpos in coconuts do
-			if cpos and cpos.X and cpos.Z then
-				const cdx, cdz = player_pos.X - cpos.X, player_pos.Z - cpos.Z
-				const cd_sq = cdx * cdx + cdz * cdz
-				if cd_sq < (14 * 14) then
-					const dist = math.sqrt(math.max(cd_sq, 1e-4))
-					gx = math.clamp(player_pos.X + (cdx / dist) * 20, min_x, max_x)
-					gz = math.clamp(player_pos.Z + (cdz / dist) * 20, min_z, max_z)
-					return Vector3.new(gx, player_pos.Y, gz)
-				end
+	return CombatKite.ComputeKiteStep(
+		player_pos,
+		center,
+		bounds,
+		CombatKite.GetMobSpec("Coconut Crab"),
+		angle,
+		boss_pos,
+		coconuts,
+		pull_center
+	)
+end
+
+const function find_field_mob(name_substr: string, field_center: Vector3): (Instance?, Vector3?)
+	local best: Instance? = nil
+	local best_pos: Vector3? = nil
+	local best_d_sq = math.huge
+	const function check_mob(m: Instance)
+		if not m or not m.Parent or not string.find(m.Name, name_substr, 1, true) then
+			return
+		end
+		const target = m:FindFirstChild("Target")
+		if target and target:IsA("ObjectValue") and target.Value ~= nil and target.Value ~= Player then
+			return
+		end
+		const root = m:FindFirstChild("HumanoidRootPart") or m:FindFirstChildWhichIsA("BasePart")
+		if not root or not root:IsA("BasePart") then
+			return
+		end
+		const p = root.Position
+		const dx, dz = p.X - field_center.X, p.Z - field_center.Z
+		const d_sq = dx * dx + dz * dz
+		if d_sq < best_d_sq then
+			best_d_sq = d_sq
+			best = m
+			best_pos = p
+		end
+	end
+	if type(Items.Mob) == "table" then
+		for m in Items.Mob do
+			check_mob(m)
+		end
+	end
+	if not best then
+		const monsters = if workspace then workspace:FindFirstChild("Monsters") else nil
+		if monsters then
+			for _, m in monsters:GetChildren() do
+				check_mob(m)
 			end
 		end
 	end
-	-- Secondary priority: dodge Coconut Crab body hitbox
-	if boss_pos then
-		const bdx, bdz = player_pos.X - boss_pos.X, player_pos.Z - boss_pos.Z
-		const bd_sq = bdx * bdx + bdz * bdz
-		if bd_sq < (24 * 24) then
-			const dist = math.sqrt(math.max(bd_sq, 1e-4))
-			const ax, az = bdx / dist, bdz / dist
-			const tx, tz = -math.sin(angle), math.cos(angle)
-			gx = math.clamp(player_pos.X + (ax * 0.7 + tx * 0.3) * 20, min_x, max_x)
-			gz = math.clamp(player_pos.Z + (az * 0.7 + tz * 0.3) * 20, min_z, max_z)
-			return Vector3.new(gx, player_pos.Y, gz)
-		end
-	end
-	return Vector3.new(math.clamp(gx, min_x, max_x), player_pos.Y, math.clamp(gz, min_z, max_z))
+	return best, best_pos
+end
+
+const function is_inside_bounds(pos: Vector3, bounds: CombatKite.FieldBounds): boolean
+	return pos.X >= bounds.MinX and pos.X <= bounds.MaxX and pos.Z >= bounds.MinZ and pos.Z <= bounds.MaxZ
 end
 
 const function find_field_part(field_name: string): BasePart?
@@ -473,17 +498,7 @@ const function resolve_boss_tween_speed(raw_speed: any): number
 end
 
 const function get_root_yaw(root: BasePart): number?
-	const cur_cf = (root :: any).CFrame
-	if cur_cf and typeof(cur_cf) == "CFrame" and type((CFrame :: any).Angles) == "function" then
-		const ok, _, ry = pcall(function()
-			const _, y = cur_cf:ToOrientation()
-			return nil, y
-		end)
-		if ok and type(ry) == "number" then
-			return ry
-		end
-	end
-	return nil
+	return CombatKite.GetRootYaw(root)
 end
 
 const BOSS_TURN_RATE = 10.0
@@ -497,53 +512,7 @@ const function step_boss_move(
 	spd: number,
 	cur_yaw: number?
 ): number?
-	const pos = root.Position
-	const dx = target.X - pos.X
-	const dz = target.Z - pos.Z
-	const dist = math.sqrt(dx * dx + dz * dz)
-	if dist <= 0.25 then
-		pcall(function()
-			humanoid:Move(Vector3.zero, false)
-		end)
-		return cur_yaw
-	end
-
-	if use_tween then
-		pcall(function()
-			humanoid:Move(Vector3.zero, false)
-		end)
-		const step = math.min(dist, spd * dt)
-		const scale = step / dist
-		const nx = pos.X + dx * scale
-		const nz = pos.Z + dz * scale
-		const next_pos = Vector3.new(nx, pos.Y, nz)
-		local next_yaw = cur_yaw
-		if Tween and Tween.LookYaw and Tween.StepYaw and (not Tween.ShouldAutoRotate or Tween.ShouldAutoRotate()) then
-			const desired_yaw = Tween.LookYaw(dx, dz)
-			const base_yaw = cur_yaw or get_root_yaw(root) or desired_yaw
-			next_yaw = Tween.StepYaw(base_yaw, desired_yaw, BOSS_TURN_RATE, dt)
-		else
-			next_yaw = get_root_yaw(root) or cur_yaw
-		end
-		pcall(function()
-			if typeof((root :: any).CFrame) == "CFrame" then
-				if next_yaw and type((CFrame :: any).Angles) == "function" then
-					root.CFrame = CFrame.new(next_pos) * (CFrame :: any).Angles(0, next_yaw, 0)
-				else
-					root.CFrame = CFrame.new(next_pos)
-				end
-			else
-				root.Position = next_pos
-			end
-			root.AssemblyLinearVelocity = Vector3.zero
-			root.AssemblyAngularVelocity = Vector3.zero
-		end)
-		return next_yaw
-	else
-		const inv = 1 / dist
-		humanoid:Move(Vector3.new(dx * inv, 0, dz * inv), false)
-		return cur_yaw
-	end
+	return CombatKite.StepMove(humanoid, root, target, dt, use_tween, spd, cur_yaw, Tween, BOSS_TURN_RATE)
 end
 
 const function wait_boss_step(use_tween: boolean): number
@@ -908,7 +877,9 @@ const function run_coconut_crab(): boolean
 		return false
 	end
 
-	const deadline = os.clock() + 900 -- 15m cap (Natro pattern)
+	const fight_start = os.clock()
+	const deadline = fight_start + 900 -- 15m cap (Natro pattern)
+	const bounds = CombatKite.GetFieldBounds(zone, 4)
 	local angle = 0
 	local saw_boss = false
 	local missing_since: number? = nil
@@ -947,8 +918,18 @@ const function run_coconut_crab(): boolean
 		const spd = resolve_boss_tween_speed(StateConfig["tween_speed"])
 		const dt = wait_boss_step(use_tween)
 		angle += dt * 0.75
-		const b_tok = find_battle_token(root.Position, boss_pos or last_boss_pos, "Coconut Field", nil)
-		const goal = b_tok or compute_coconut_crab_step(root.Position, zone.Position + UP_3, angle, boss_pos or last_boss_pos, Items.Coconut)
+		-- Natro 24s cycle: pull gently toward center during last 5s so crab never pins player against walls
+		const wave_t = (os.clock() - fight_start) % 24
+		const b_tok = find_battle_token(root.Position, boss_pos or last_boss_pos, "Coconut Field", bounds)
+		const goal = b_tok or compute_coconut_crab_step(
+			root.Position,
+			zone.Position + UP_3,
+			angle,
+			boss_pos or last_boss_pos,
+			Items.Coconut,
+			bounds,
+			wave_t >= 19
+		)
 		boss_yaw = step_boss_move(humanoid, root, goal, dt, use_tween, spd, boss_yaw)
 	end
 
@@ -1037,12 +1018,16 @@ const function run_mondo_chick(): boolean | string
 	if not zone then
 		return false
 	end
+	const bounds = CombatKite.GetFieldBounds(zone, 4)
+	const mondo_spec = CombatKite.GetMobSpec("Mondo Chick")
 	if State.Console then
 		State.Console.Status(true, `Mondo Chick ({mode})`)
 	end
-	ensure_baby_love()
-	if not Move(zone.Position + Vector3.new(22, 3, 0), "Mountain Top Field") then
-		return false
+	if not State.Root or not is_inside_bounds(State.Root.Position, bounds) then
+		ensure_baby_love()
+		if not Move(zone.Position + Vector3.new(22, 3, 0), "Mountain Top Field") then
+			return false
+		end
 	end
 	if State.FieldName ~= "Mountain Top Field" then
 		Field.Set("Mountain Top Field", true, true)
@@ -1065,17 +1050,31 @@ const function run_mondo_chick(): boolean | string
 			const use_tween = StateConfig["tween_enabled"] == true
 			const dt = wait_boss_step(use_tween)
 			angle += dt * 0.9
-			const goal = compute_coconut_crab_step(root.Position, zone.Position + UP_3, angle, mp, nil)
+			const goal = CombatKite.ComputeKiteStep(root.Position, zone.Position + UP_3, bounds, mondo_spec, angle, mp, nil, false)
 			mondo_yaw = step_boss_move(hum, root, goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), mondo_yaw)
 		end
 		return true
 	end
-	-- Live evasion step away from Mondo Chick crush zone
+	-- Tight 4s reactive loop slice (avoids scheduler Move() churn while staying responsive to Night/Convert)
 	if mondo_alive and State.Root and State.Humanoid then
-		const use_tween = StateConfig["tween_enabled"] == true
-		const dt = wait_boss_step(use_tween)
-		const ev_goal = compute_coconut_crab_step(State.Root.Position, zone.Position + UP_3, os.clock() * 0.9, mondo_pos, nil)
-		mondo_yaw = step_boss_move(State.Humanoid, State.Root, ev_goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), mondo_yaw)
+		const slice_end = os.clock() + 4.0
+		local angle = os.clock() * 0.9
+		while os.clock() < slice_end and State.Active and not Context.Cancelled do
+			const live, mp = find_live_boss("Mondo", "Mondo Chick")
+			if not live then
+				break
+			end
+			const root = State.Root
+			const hum = State.Humanoid
+			if not root or not hum or hum.Health <= 0 then break end
+			maybe_use_combat_buffs("Mondo Chick")
+			const use_tween = StateConfig["tween_enabled"] == true
+			const dt = wait_boss_step(use_tween)
+			angle += dt * 0.9
+			const b_tok = find_battle_token(root.Position, mp or mondo_pos, "Mountain Top Field", bounds)
+			const ev_goal = b_tok or CombatKite.ComputeKiteStep(root.Position, zone.Position + UP_3, bounds, mondo_spec, angle, mp or mondo_pos, nil, false)
+			mondo_yaw = step_boss_move(hum, root, ev_goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), mondo_yaw)
+		end
 		return true
 	end
 	task.wait(0.25)
@@ -1124,22 +1123,32 @@ const function run_snowbear(): boolean
 	end
 
 	snowbear_was_alive = true
+	const bounds = CombatKite.GetFieldBounds(zone, 4)
+	const sb_spec = CombatKite.GetMobSpec("Snowbear")
 	if State.Console then
 		State.Console.Status(true, "Fighting Snowbear")
 	end
-	if not Move(zone.Position + Vector3.new(0, 3, 18), "Spider Field (Snowbear)") then
-		return false
+	if not State.Root or not is_inside_bounds(State.Root.Position, bounds) then
+		if not Move(zone.Position + Vector3.new(0, 3, 18), "Spider Field (Snowbear)") then
+			return false
+		end
 	end
-	maybe_use_combat_buffs("Snowbear")
-	const root = active_bear:FindFirstChild("HumanoidRootPart") or active_bear:FindFirstChildWhichIsA("BasePart")
-	const center = if root and root:IsA("BasePart") then root.Position else zone.Position
-	snowbear_last_pos = center
-	if State.Root and State.Humanoid then
+	const slice_end = os.clock() + 4.0
+	local angle = os.clock() * 1.1
+	while os.clock() < slice_end and active_bear.Parent and State.Active and not Context.Cancelled do
+		maybe_use_combat_buffs("Snowbear")
+		const root = State.Root
+		const hum = State.Humanoid
+		if not root or not hum or hum.Health <= 0 then break end
+		const br = active_bear:FindFirstChild("HumanoidRootPart") or active_bear:FindFirstChildWhichIsA("BasePart")
+		const center = if br and br:IsA("BasePart") then br.Position else zone.Position
+		snowbear_last_pos = center
 		const use_tween = StateConfig["tween_enabled"] == true
 		const dt = wait_boss_step(use_tween)
-		const b_tok = find_battle_token(State.Root.Position, center, "Spider Field", nil)
-		const goal = b_tok or compute_coconut_crab_step(State.Root.Position, zone.Position + UP_3, os.clock() * 1.1, center, nil)
-		snowbear_yaw = step_boss_move(State.Humanoid, State.Root, goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), snowbear_yaw)
+		angle += dt * 1.1
+		const b_tok = find_battle_token(root.Position, center, "Spider Field", bounds)
+		const goal = b_tok or CombatKite.ComputeKiteStep(root.Position, zone.Position + UP_3, bounds, sb_spec, angle, center, nil, false)
+		snowbear_yaw = step_boss_move(hum, root, goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), snowbear_yaw)
 	end
 	return true
 end
@@ -1197,9 +1206,24 @@ const function run_robo_party(): boolean
 					if State.Console then
 						State.Console.Status(true, `Robo Party: {spec.Name}`)
 					end
-					Move(pos + Vector3.new(0, 3, 0), spec.Name)
+					const party_spec = CombatKite.GetMobSpec("Party")
+					if not State.Root or (State.Root.Position - pos).Magnitude > 26 then
+						Move(pos + Vector3.new(0, 3, party_spec.SafeStandoff), spec.Name)
+					end
 					maybe_use_combat_buffs("Robo Party")
-					task.wait(0.4)
+					const slice_end = os.clock() + 1.5
+					local angle = os.clock() * 1.2
+					local pyaw: number? = if State.Root then get_root_yaw(State.Root) else nil
+					while os.clock() < slice_end and State.Active and not Context.Cancelled do
+						const root = State.Root
+						const hum = State.Humanoid
+						if not root or not hum or hum.Health <= 0 then break end
+						const use_tween = StateConfig["tween_enabled"] == true
+						const dt = wait_boss_step(use_tween)
+						angle += dt * 1.2
+						const goal = CombatKite.ComputeKiteStep(root.Position, pos + UP_3, nil, party_spec, angle, pos, nil, false)
+						pyaw = step_boss_move(hum, root, goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), pyaw)
+					end
 					return true
 				end
 			end
@@ -1232,9 +1256,38 @@ const function run_bug_run(): boolean
 		return false
 	end
 
-	const killed = circle_fight(bug.Spawner, zone.Position + UP_3, 12, 18, bug.Label, nil)
+	const bounds = CombatKite.GetFieldBounds(zone, 4)
+	const spec = CombatKite.GetMobSpec(bug.Label)
+	const deadline = os.clock() + 18
+	local angle = 0
+	local killed = false
+	local boss_yaw: number? = if State.Root then get_root_yaw(State.Root) else nil
+	while os.clock() < deadline and State.Active and not Context.Cancelled do
+		if not Remotes.IsMobReady(bug.Spawner) then
+			killed = true
+			break
+		end
+		maybe_use_combat_buffs(bug.Label)
+		const root = State.Root
+		const hum = State.Humanoid
+		if not root or not hum or hum.Health <= 0 then
+			break
+		end
+		const _, mob_pos = find_field_mob(bug.Label, zone.Position)
+		const use_tween = StateConfig["tween_enabled"] == true
+		const dt = wait_boss_step(use_tween)
+		angle += dt * 1.25
+		const b_tok = find_battle_token(root.Position, mob_pos, bug.Field, bounds)
+		const goal = b_tok or CombatKite.ComputeKiteStep(root.Position, zone.Position + UP_3, bounds, spec, angle, mob_pos, nil, false)
+		boss_yaw = step_boss_move(hum, root, goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), boss_yaw)
+	end
+	if State.Humanoid then
+		pcall(function()
+			State.Humanoid:Move(Vector3.zero, false)
+		end)
+	end
 	if killed then
-		BossLoot.Sweep(zone.Position + UP_3, 40, 6, 0.8, nil, bug.Label)
+		BossLoot.Sweep(zone.Position + UP_3, 40, 6, 0.8, bounds, bug.Label)
 	end
 	return true
 end
@@ -1320,6 +1373,7 @@ return {
 	ComputeKingBeetleStep = compute_king_beetle_step,
 	ComputeTunnelBearStep = compute_tunnel_bear_step,
 	ComputeCoconutCrabStep = compute_coconut_crab_step,
+	FindFieldMob = find_field_mob,
 	FindBattleToken = find_battle_token,
 	PickNearestReadyBug = pick_nearest_ready_bug,
 	RunKingBeetle = run_king_beetle,

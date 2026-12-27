@@ -5,8 +5,7 @@ const Items = require("@s/listeners/state").Items
 const Player = require("@s/services").LocalPlayer
 const FindField = require("@s/movement/field").Find
 const AvoidContext = require("@s/tasks/farm/avoid/settings")
-
-const MOB_AVOID_RADIUS = 22
+const CombatKite = require("@s/features/combat_kite")
 
 Manager.Add("avoidmobs", function(context)
 	if not StateConfig.avoid_mobs then
@@ -24,6 +23,10 @@ Manager.Add("avoidmobs", function(context)
 	const pry = if player_pos then player_pos.Y else 0
 	const prz = if player_pos then player_pos.Z else 0
 	local found = false
+	local nearest_mob_pos: Vector3? = nil
+	local nearest_mob_part: BasePart? = nil
+	local nearest_mob_spec: CombatKite.MobSpec? = nil
+	local nearest_d_sq = math.huge
 	for mob in Items.Mob do
 		if not mob or not mob.Parent then
 			Items.Mob[mob] = nil
@@ -41,19 +44,37 @@ Manager.Add("avoidmobs", function(context)
 		end
 
 		const rpos = root.Position
+		local d_sq = math.huge
 		local near_player = false
 		if player_pos then
 			const dx, dy, dz = prx - rpos.X, pry - rpos.Y, prz - rpos.Z
-			near_player = (dx * dx + dy * dy + dz * dz) < 2025
+			d_sq = dx * dx + dy * dy + dz * dz
+			near_player = d_sq < 2025
 		end
 		if near_player or FindField(rpos) == field then
+			const spec = CombatKite.GetMobSpec(mob.Name)
 			const avoid = AvoidContext(context)
-			avoid[root] = MOB_AVOID_RADIUS
+			avoid[root] = spec.AvoidR
 			found = true
+			if d_sq < nearest_d_sq then
+				nearest_d_sq = d_sq
+				nearest_mob_pos = rpos
+				nearest_mob_part = root
+				nearest_mob_spec = spec
+			end
 		end
 	end
 
-	if not found then
+	if found then
+		const any_ctx = context :: any
+		any_ctx.AvoidMobTarget = nearest_mob_pos
+		any_ctx.AvoidMobPart = nearest_mob_part
+		any_ctx.AvoidMobSpec = nearest_mob_spec
+		-- Keep convert unblocked if the nearest targeting mob is well outside immediate danger
+		if nearest_d_sq > 900 then
+			context.IgnoreConvert = nil
+		end
+	else
 		Manager.EnabledTasks.avoidmobs = nil
 	end
 

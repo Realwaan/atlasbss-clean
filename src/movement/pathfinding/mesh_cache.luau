@@ -13,7 +13,8 @@ type CachedMesh = {
 }
 
 local cached: CachedMesh?
-const HYSTERESIS_SQ = 1.5 * 1.5
+-- Coarse 3.2-stud hysteresis cuts graph rebuilds ~4x for moving mobs (AvoidR already includes +5..8 margin)
+const HYSTERESIS_SQ = 3.2 * 3.2
 
 const function matches(mesh: CachedMesh, field_pos: Vector3, field_size: Vector3, avoid: Types.AvoidMap?): boolean
 	if mesh.FieldPosition ~= field_pos or mesh.FieldSize ~= field_size then

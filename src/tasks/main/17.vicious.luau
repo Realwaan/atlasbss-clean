@@ -7,8 +7,10 @@ const Remotes = require("@s/remotes")
 const Items = require("@s/listeners/state").Items
 const Field = require("@s/movement/field")
 const Move = require("@s/movement").Move
-const WalkTo = require("@s/movement/walk").WalkTo
+const Tween = require("@s/movement/tween")
+const Services = require("@s/services")
 const BossLoot = require("@s/features/boss_loot")
+const CombatKite = require("@s/features/combat_kite")
 
 const VICIOUS_FIELDS = {
 	"Pepper Patch",
@@ -118,21 +120,40 @@ Manager.Add("vicious", function()
 		end
 	end
 
+	const bounds = if zone and zone:IsA("BasePart") then CombatKite.GetFieldBounds(zone, 4) else nil
+	const vic_spec = CombatKite.GetMobSpec("Vicious")
 	const deadline = os.clock() + 90
 	local angle = 0
 	local last_pos = if zone and zone:IsA("BasePart") then zone.Position + UP_3 else State.Root.Position
+	local vic_yaw: number? = if State.Root then CombatKite.GetRootYaw(State.Root) else nil
 	while os.clock() < deadline and State.Active and not Context.Cancelled do
 		if not Items.Vicious or not info.Instance or not info.Instance.Parent then
 			last_kill_utc_day = get_utc_day()
-			BossLoot.Sweep(last_pos, 55, 10, 1.2, nil, if info.Gifted then "Gifted Vicious Bee" else "Vicious Bee")
+			BossLoot.Sweep(last_pos, 55, 10, 1.2, bounds, if info.Gifted then "Gifted Vicious Bee" else "Vicious Bee")
 			return true
 		end
-		const center = if info.Root and info.Root.Parent then info.Root.Position else State.Root.Position
+		const root = State.Root
+		const hum = State.Humanoid
+		if not root or not hum or hum.Health <= 0 then
+			break
+		end
+		const center = if info.Root and info.Root.Parent then info.Root.Position else root.Position
 		last_pos = center
-		angle += 1.0
-		const target = Vector3.new(center.X + math.cos(angle) * 18, center.Y, center.Z + math.sin(angle) * 18)
-		WalkTo(State.Humanoid, State.Root, target, 4)
-		task.wait(0.25)
+		const use_tween = StateConfig["tween_enabled"] == true
+		const spd = math.clamp(if type(StateConfig["tween_speed"]) == "number" then StateConfig["tween_speed"] else 36, 16, 36)
+		const dt = if use_tween and Tween and Tween.WaitVisualStep
+			then math.clamp(Tween.WaitVisualStep(), 1 / 240, 0.08)
+			elseif Services.RunService and Services.RunService.PreRender
+				then math.clamp(Services.RunService.PreRender:Wait() or 1 / 60, 1 / 240, 0.08)
+				else (task.wait(0.05) and 0.05 or 0.05)
+		angle += dt * 1.15
+		const target = CombatKite.ComputeKiteStep(root.Position, center, bounds, vic_spec, angle, center, Items.Avoid, false)
+		vic_yaw = CombatKite.StepMove(hum, root, target, dt, use_tween, spd, vic_yaw, Tween, 10.0)
+	end
+	if State.Humanoid then
+		pcall(function()
+			State.Humanoid:Move(Vector3.zero, false)
+		end)
 	end
 
 	return true

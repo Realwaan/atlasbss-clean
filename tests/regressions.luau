@@ -3101,4 +3101,211 @@ check("v1.15.1: State.Sprinkler centroid/clear, buff-order scoring, avoid patter
 	Vector3 = saved_v3
 end)
 
+check("v1.16.0: CombatKite BSS radii, Bee-DPS-range orbit avoid, 3.2-stud mesh cache, Crab 30-stud dodge & Windy kill counter", function()
+	local saved_v3 = Vector3
+	local saved_ws_find = workspace.FindFirstChild
+	local saved_mov = MODS["@s/movement"]
+	local saved_cr = MODS["@s/tasks/farm/check_range"]
+	local saved_mc = MODS["@s/movement/pathfinding/mesh_cache"]
+	local saved_pf = MODS["@s/movement/pathfinding"]
+	local saved_overlap = MODS["@s/tasks/farm/avoid/31.overlap"]
+	local saved_svc = MODS["@s/services"]
+	local saved_fld = MODS["@s/movement/field"]
+	local saved_loot = MODS["@s/features/boss_loot"]
+	local saved_mats = MODS["@s/features/materials"]
+	local saved_mesh = MODS["@s/movement/pathfinding/mesh"]
+	local saved_fname = MockState.FieldName
+	local saved_fpos = MockState.FieldPosition
+	local saved_fsize = MockState.FieldSize
+	local saved_root = MockState.Root
+	local saved_hum = MockState.Humanoid
+	local saved_active = MockState.Active
+	local saved_cancel = MockState.Context.Cancelled
+	local saved_avoid_mobs = Config.Values["avoid_mobs"]
+	local saved_windy = Config.Values["windy"]
+	local saved_windy_deg = Config.Values["windy_degrade"]
+	local saved_tw = Config.Values["tween_enabled"]
+	local saved_tws = Config.Values["tween_speed"]
+
+	local function mkv3(x, y, z)
+		return setmetatable({ X = x, Y = y, Z = z }, {
+			__add = function(a, b) return mkv3(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end,
+			__sub = function(a, b)
+				local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
+				return setmetatable({ X = dx, Y = dy, Z = dz, Magnitude = math.sqrt(dx * dx + dy * dy + dz * dz) }, getmetatable(a))
+			end,
+			__mul = function(a, k) return mkv3(a.X * k, a.Y * k, a.Z * k) end,
+		})
+	end
+	Vector3 = { new = mkv3, zero = mkv3(0, 0, 0) }
+
+	-- 1. CombatKite specs & real zone.Size bounds
+	local ck = load_mod("features/combat_kite", "@s/features/combat_kite")
+	assert(ck.GetMobSpec("Ladybug").AvoidR == 15 and ck.GetMobSpec("Werewolf").AvoidR == 22)
+	assert(ck.GetMobSpec("Coconut Crab").DangerDist == 30 and ck.GetMobSpec("Coconut Crab").SafeStandoff == 32)
+	assert(ck.GetMobSpec("Mondo Chick").AvoidR == 24)
+	local bnds = ck.GetFieldBounds({ Position = mkv3(100, 10, 200), Size = mkv3(100, 1, 80) }, 4)
+	assert(bnds.MinX == 54 and bnds.MaxX == 146 and bnds.MinZ == 164 and bnds.MaxZ == 236, "GetFieldBounds must use real zone.Size")
+
+	-- 2. Coconut Crab DangerDist=30 triggers radial+tangent evade at 28 studs (was missed at 24 in v1.15.1!)
+	local center = mkv3(-260, 70, 470)
+	local crab_bnds = ck.GetFieldBounds({ Position = center, Size = mkv3(110, 1, 110) }, 4)
+	local p_close = mkv3(center.X, 70, center.Z - 28) -- 28 studs north of crab (< 30 DangerDist)
+	local evade_pt = ck.ComputeKiteStep(p_close, center, crab_bnds, ck.GetMobSpec("Coconut Crab"), 0, center, nil, false)
+	assert(evade_pt.Z < p_close.Z, "Crab at 28 studs (< DangerDist=30) must trigger outward evade!")
+
+	-- 3. Vicious spike hazard (Items.Avoid[BasePart] = radius) dodges away from spike
+	local vic_spike = { Position = mkv3(4, 10, 0), IsA = function(_, c) return c == "BasePart" end }
+	local vic_step = ck.ComputeKiteStep(mkv3(0, 10, 0), mkv3(0, 10, 0), nil, ck.GetMobSpec("Vicious"), 0, mkv3(0, 10, 25), { [vic_spike] = 10 }, false)
+	assert(vic_step.X < 0, "Vicious kite must dodge away from Items.Avoid impale spike east of player")
+
+	-- 4. 8.mobs sets per-mob AvoidR + AvoidMobTarget; 34.flower holds Bee-DPS-range ring instead of sprinting far
+	local items = MODS["@s/listeners/state"].Items
+	items.Mob = {}
+	local lady_root = { Position = mkv3(0, 4, 0), Parent = {}, IsA = function(_, c) return c == "BasePart" end }
+	local lady_target = { Value = MockPlayer, IsA = function(_, c) return c == "ObjectValue" end }
+	local lady_mob = {
+		Name = "Ladybug (Lvl 1)",
+		Parent = {},
+		FindFirstChild = function(_, n)
+			if n == "Target" then return lady_target elseif n == "HumanoidRootPart" then return lady_root end
+			return nil
+		end,
+	}
+	items.Mob[lady_mob] = true
+	Config.Set("avoid_mobs", true, true)
+	MockState.FieldName = "Mushroom Field"
+	MockState.FieldPosition = mkv3(0, 4, 0)
+	MockState.FieldSize = mkv3(100, 1, 100)
+	MockState.Root = make_part(mkv3(12, 4, 0))
+	MODS["@s/movement/field"] = { Find = function() return "Mushroom Field" end, FieldNames = { ["Mushroom Field"] = true } }
+	load_mod("tasks/farm/avoid/settings", "@s/tasks/farm/avoid/settings")
+	load_mod("tasks/farm/avoid/8.mobs", "@s/tasks/farm/avoid/8.mobs")
+	local mob_ctx = {}
+	assert(registered_tasks.avoidmobs(mob_ctx) == true)
+	assert(mob_ctx.Avoid and mob_ctx.Avoid[lady_root] == 15, "Ladybug must use exact AvoidR=15, got " .. tostring(mob_ctx.Avoid and mob_ctx.Avoid[lady_root]))
+	assert(mob_ctx.AvoidMobTarget and mob_ctx.AvoidMobSpec and mob_ctx.AvoidMobSpec.SafeStandoff == 16)
+
+	local wp_far_away = mkv3(55, 4, 0) -- 55 studs away: would drag bees out of attack range!
+	local wp_in_ring = mkv3(20, 4, 6) -- ~20.9 studs from mob: inside [16, 28] Bee-DPS ring!
+	local routed_wp = nil
+	MODS["@s/tasks/farm/avoid/31.overlap"] = {}
+	MODS["@s/tasks/farm/check_range"] = function() return true end
+	MODS["@s/movement/pathfinding/mesh_cache"] = function()
+		return { PointIds = { 1, 2 }, Waypoints = { [1] = wp_far_away, [2] = wp_in_ring }, Connections = { [1] = {}, [2] = {} } }
+	end
+	MODS["@s/movement/pathfinding"] = { GetPath = function(_, t) routed_wp = t; return { { Position = t } } end }
+	MODS["@s/movement"] = { FarmParticle = function() return true end }
+	load_mod("tasks/farm/avoid/34.flower", "@s/tasks/farm/avoid/34.flower")
+	assert(registered_tasks.flower(mob_ctx) == true)
+	assert(routed_wp and routed_wp.X == wp_in_ring.X and routed_wp.Z == wp_in_ring.Z,
+		"34.flower under avoidmobs must pick safe node inside Bee-DPS ring, not sprint 55 studs away!")
+
+	-- 5. 4.mondo uses 24 (not 40); 5.snail uses 22 and leaves IgnoreConvert unblocked
+	MODS["@s/features/materials"] = { Run = function() end }
+	items.Mondo = { FindFirstChild = function(_, n) if n == "HumanoidRootPart" then return { Position = mkv3(0, 176, 0), Parent = {}, IsA = function(_, c) return c == "BasePart" end } end return nil end }
+	MockState.FieldName = "Mountain Top Field"
+	load_mod("tasks/farm/avoid/4.mondo", "@s/tasks/farm/avoid/4.mondo")
+	local mondo_ctx = {}
+	registered_tasks.avoidmondo(mondo_ctx)
+	local m_rad = nil; for _, r in pairs(mondo_ctx.Avoid or {}) do m_rad = r end
+	assert(m_rad == 24, "avoidmondo must use 24 studs (not 40), got " .. tostring(m_rad))
+
+	local snail_root = { Position = mkv3(425, 96, -175), Parent = {}, IsA = function(_, c) return c == "BasePart" end }
+	items.StumpSnail = {
+		FindFirstChild = function(_, n)
+			if n == "HumanoidRootPart" then return snail_root
+			elseif n == "Target" then return { Value = MockPlayer, IsA = function(_, c) return c == "ObjectValue" end } end
+			return nil
+		end,
+	}
+	load_mod("tasks/farm/avoid/5.snail", "@s/tasks/farm/avoid/5.snail")
+	local snail_ctx = {}
+	registered_tasks.avoidsnail(snail_ctx)
+	assert(snail_ctx.Avoid and snail_ctx.Avoid[snail_root] == 22 and snail_ctx.IgnoreConvert == nil,
+		"avoidsnail must use 22 studs and keep Convert unblocked during 30M-HP sessions")
+
+	-- 6. mesh_cache coarse 3.2-stud hysteresis avoids rebuilding when mob shifts 2.0 studs, rebuilds past 3.2 studs
+	MODS["@s/movement/pathfinding/mesh"] = function() return {}, {} end
+	local mc_real = load_mod("movement/pathfinding/mesh_cache", "@s/movement/pathfinding/mesh_cache_real")
+	local part_mov = { Position = mkv3(0, 4, 0) }
+	local av = { [part_mov] = 15 }
+	local mc_fp, mc_fs = mkv3(0, 4, 0), mkv3(60, 1, 60)
+	local m1 = mc_real(mc_fp, mc_fs, av)
+	part_mov.Position = mkv3(2.0, 4, 0) -- 2.0 < 3.2 studs -> MUST hit cache!
+	local m2 = mc_real(mc_fp, mc_fs, av)
+	assert(m1 == m2, "mesh_cache must reuse graph within 3.2-stud moving-mob hysteresis")
+	part_mov.Position = mkv3(4.0, 4, 0) -- 4.0 > 3.2 studs -> MUST rebuild!
+	local m3 = mc_real(mc_fp, mc_fs, av)
+	assert(m3 ~= m1, "mesh_cache must rebuild after mob shifts beyond 3.2 studs")
+
+	-- 7. 19.windy: kills reset consecutive_defeats (never disable after 3 kills!); deaths increment it
+	local windy_root = { Position = mkv3(0, 20, 0), Parent = {}, IsA = function(_, c) return c == "BasePart" end }
+	local windy_model = { Name = "Windy Bee (Lvl 5)", Parent = {}, FindFirstChild = function(_, n) if n == "HumanoidRootPart" then return windy_root end return nil end, FindFirstChildWhichIsA = function() return windy_root end }
+	items.WindyMob = { [windy_model] = true }
+	local kill_on_move = true
+	MODS["@s/movement"] = {
+		Move = function()
+			if kill_on_move then windy_model.Parent = nil end
+			return true
+		end,
+		FarmParticle = function() return true end,
+	}
+	MODS["@s/features/boss_loot"] = { Sweep = function() end }
+	local svc = {}; for k, val in pairs(saved_svc) do svc[k] = val end
+	svc.RunService = { PreRender = { Wait = function() return 0.05 end }, Heartbeat = { Wait = function() return 0.05 end } }
+	MODS["@s/services"] = svc
+	Config.Set("windy", true, true)
+	Config.Set("windy_degrade", true, true)
+	Config.Set("tween_enabled", false, true)
+	MockState.Active = true
+	MockState.Context.Cancelled = nil
+	MockState.Root = make_part(mkv3(20, 20, 0))
+	MockState.Humanoid = { Health = 100, WalkSpeed = 40, Move = function() end }
+	local wm = load_mod("tasks/main/19.windy", "@s/tasks/main/19.windy")
+	wm.ResetCounters()
+	for _ = 1, 4 do
+		windy_model.Parent = {}
+		registered_tasks.windy()
+	end
+	assert(wm.ShouldFightWindy(5) == true, "4 consecutive Windy kills must NOT trigger windy_degrade!")
+	kill_on_move = false
+	for _ = 1, 3 do
+		windy_model.Parent = {}
+		MockState.Humanoid.Health = 0 -- simulate defeat
+		registered_tasks.windy()
+	end
+	assert(wm.ShouldFightWindy(5) == false, "3 consecutive Windy defeats must trigger windy_degrade!")
+
+	-- Restore
+	items.Mob = {}
+	items.Mondo = nil
+	items.StumpSnail = nil
+	items.WindyMob = {}
+	workspace.FindFirstChild = saved_ws_find
+	MODS["@s/movement"] = saved_mov
+	MODS["@s/tasks/farm/check_range"] = saved_cr
+	MODS["@s/movement/pathfinding/mesh_cache"] = saved_mc
+	MODS["@s/movement/pathfinding"] = saved_pf
+	MODS["@s/tasks/farm/avoid/31.overlap"] = saved_overlap
+	MODS["@s/services"] = saved_svc
+	MODS["@s/movement/field"] = saved_fld
+	MODS["@s/features/boss_loot"] = saved_loot
+	MODS["@s/features/materials"] = saved_mats
+	MODS["@s/movement/pathfinding/mesh"] = saved_mesh
+	MockState.FieldName = saved_fname
+	MockState.FieldPosition = saved_fpos
+	MockState.FieldSize = saved_fsize
+	MockState.Root = saved_root
+	MockState.Humanoid = saved_hum
+	MockState.Active = saved_active
+	MockState.Context.Cancelled = saved_cancel
+	Config.Set("avoid_mobs", saved_avoid_mobs, true)
+	Config.Set("windy", saved_windy, true)
+	Config.Set("windy_degrade", saved_windy_deg, true)
+	Config.Set("tween_enabled", saved_tw, true)
+	Config.Set("tween_speed", saved_tws, true)
+	Vector3 = saved_v3
+end)
+
 print("PASS_UNITS: original suite and regression checks passed")

@@ -1,5 +1,14 @@
 return {
 	{
+		Version = "v1.16.0 (Atlas Clean — Boss Fights & Bee-DPS-Range Mob Avoid Overhaul)",
+		Changes = {
+			"Added shared src/features/combat_kite.luau sized directly from BSS MonsterTypes (AttackRadius, WalkSpeed, LungePower) with real zone.Size bounds, hazard dodge, lunge evade, Bee-DPS-range orbit tether, and shared smooth Tween/WalkSpeed StepMove",
+			"Fixed avoid-mobs ('waiting for bees to follow'): 8.mobs.luau uses per-mob AvoidR instead of flat 22; 34.flower.luau orbits inside [SafeStandoff, BeeMaxRange] with live proximity abort between waypoints; mesh_cache.luau hysteresis raised 1.5 -> 3.2 studs; 4.mondo.luau 40 -> 24; 5.snail.luau 25 -> 22 + keeps Convert unblocked",
+			"Upgraded Coconut Crab (DangerDist=30 / SafeStandoff=32 outside AtkR=25, real Coconut Field bounds, Natro 24s wave center-pull), Mondo Chick & Snowbear (4s tight reactive loops with real field bounds + FindBattleToken, zero per-tick Move churn), Bug Run (live mob tracking + Tween/WalkSpeed parity + SafeStandoff outside AtkR=10..14), and Robo Party (11-stud orbit)",
+			"Upgraded Vicious Bee (dodges Items.Avoid impale spikes, Tween/WalkSpeed parity) & fixed Windy Bee bug where kills incremented consecutive_defeats (now resets to 0 on kill, increments only on timeout/death)",
+		},
+	},
+	{
 		Version = "v1.15.1 (Atlas Clean — v1.15.0 Bugfix Pack)",
 		Changes = {
 			"Wired real State.Sprinkler centroid in 11.sprinklers.luau (and cleared on field switch in movement/field.luau) so gather_pattern anchors on your placed sprinkler instead of always falling back to field center",

@@ -192,7 +192,7 @@ def run_luau_tests(args, root: str, luau_bin: str) -> int:
         "ui_modals/schema": ("smiley", "duped_tokens", "materials", "memory_match", "stickers", "priority_tokens", "bear_priority", "planters_rewards", "amulet", "beequips", "hive", "rbc"),
         "utils/constants": ("duped_tokens", "smiley", "priority_tokens", "bees"),
         "movement/pathfinding": ("kinematics", "search", "nearest", "mesh", "mesh_cache", "los_filter", "route_rules", "find_nodes", "init", "paths/cannon"),
-        "features": ("boss_loot", "materials", "amulets", "wind_shrine", "stickers", "beequips", "hive", "progression", "rbc"),
+        "features": ("boss_loot", "combat_kite", "materials", "amulets", "wind_shrine", "stickers", "beequips", "hive", "progression", "rbc"),
     }.items():
         for module in modules:
             key = f"{folder}/{module}"
@@ -201,7 +201,7 @@ def run_luau_tests(args, root: str, luau_bin: str) -> int:
                 "tasks/main/12.rbc", "tasks/main/13.sprouts", "tasks/main/14.puffshrooms", "tasks/main/17.vicious", "tasks/main/19.windy", "tasks/main/21.ant",
                 "tasks/main/24.star_amulet", "tasks/main/26.hive", "tasks/main/27.badges", "tasks/main/28.progression", "tasks/main/30.follow", "tasks/main/39.setfield",
                 "core/listeners", "ui_config_actions/9.settings", "movement/init", "movement/field", "movement/tween", "movement/walk", "movement/patterns", "movement/pathfinding/paths/cannon_costs", "tasks/tabs/2.farming",
-                "tasks/farm/check_range", "tasks/farm/get_field", "tasks/farm/11.sprinklers", "tasks/farm/avoid/34.flower", "tasks/farm/tokens/25.prioritytoken", "tasks/farm/duped/22.dupedtokens", "tasks/farm/falling/farm", "tasks/farm/particles/21.petals", "tasks/farm/particles/27.blooms", "utils/hit",
+                "tasks/farm/check_range", "tasks/farm/get_field", "tasks/farm/11.sprinklers", "tasks/farm/avoid/settings", "tasks/farm/avoid/4.mondo", "tasks/farm/avoid/5.snail", "tasks/farm/avoid/8.mobs", "tasks/farm/avoid/34.flower", "tasks/farm/tokens/25.prioritytoken", "tasks/farm/duped/22.dupedtokens", "tasks/farm/falling/farm", "tasks/farm/particles/21.petals", "tasks/farm/particles/27.blooms", "utils/hit",
                 "listeners/events/clouds", "listeners/events/flowers", "listeners/events/sprouts", "listeners/functions/tokens", "listeners/functions/blooms", "listeners/functions/particles"):
         pre_files[key] = (Path(src_dir) / (key + ".luau")).read_text(encoding="utf-8")
 
@@ -674,6 +674,7 @@ load_mod("features/hive", "@s/features/hive")
 load_mod("features/progression", "@s/features/progression")
 load_mod("features/rbc", "@s/features/rbc")
 load_mod("features/boss_loot", "@s/features/boss_loot")
+load_mod("features/combat_kite", "@s/features/combat_kite")
 local CombatMod = load_mod("tasks/main/18.combat", "@s/tasks/main/18.combat")
 local QuestsMod = load_mod("tasks/main/20.quests", "@s/tasks/main/20.quests")
 local PlantersMod = load_mod("tasks/main/22.planters", "@s/tasks/main/22.planters")

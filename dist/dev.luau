@@ -33,7 +33,7 @@ end
 _G.dev = true
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.15.1"
+return "Atlas Clean v1.16.0"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -1637,6 +1637,286 @@ return {
 	Sweep = Sweep,
 	ResolveStandY = resolve_stand_y,
 	InBounds = in_bounds,
+}
+end
+
+__ATLAS_MODS["@s/features/combat_kite"] = function()
+-- Shared clean-room combat kite & bee-DPS-range orbit helper.
+-- Sized directly from BSS ReplicatedStorage.MonsterTypes physics constants.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+local DEFAULT_SPEC = {
+	AvoidR = 18,
+	SafeStandoff = 19,
+	DangerDist = 17,
+	BeeMaxRange = 30,
+}
+
+-- Verified verbatim against BSS MonsterTypes (WalkSpeed / AttackRadius / LungePower)
+local MOB_SPECS = {
+	{ Match = "Coconut Crab", Spec = { AvoidR = 30, SafeStandoff = 32, DangerDist = 30, BeeMaxRange = 38 } },
+	{ Match = "CocoCrab", Spec = { AvoidR = 30, SafeStandoff = 32, DangerDist = 30, BeeMaxRange = 38 } },
+	{ Match = "Mondo", Spec = { AvoidR = 24, SafeStandoff = 25, DangerDist = 22, BeeMaxRange = 36 } },
+	{ Match = "Stump Snail", Spec = { AvoidR = 22, SafeStandoff = 23, DangerDist = 20, BeeMaxRange = 34 } },
+	{ Match = "Snail", Spec = { AvoidR = 22, SafeStandoff = 23, DangerDist = 20, BeeMaxRange = 34 } },
+	{ Match = "Werewolf", Spec = { AvoidR = 22, SafeStandoff = 23, DangerDist = 20, BeeMaxRange = 34 } },
+	{ Match = "Snowbear", Spec = { AvoidR = 22, SafeStandoff = 23, DangerDist = 20, BeeMaxRange = 34 } },
+	{ Match = "Spider", Spec = { AvoidR = 21, SafeStandoff = 22, DangerDist = 20, BeeMaxRange = 33 } },
+	{ Match = "Mantis", Spec = { AvoidR = 20, SafeStandoff = 21, DangerDist = 19, BeeMaxRange = 32 } },
+	{ Match = "Scorpion", Spec = { AvoidR = 19, SafeStandoff = 20, DangerDist = 18, BeeMaxRange = 31 } },
+	{ Match = "Ladybug", Spec = { AvoidR = 15, SafeStandoff = 16, DangerDist = 14, BeeMaxRange = 28 } },
+	{ Match = "Rhino", Spec = { AvoidR = 15, SafeStandoff = 16, DangerDist = 14, BeeMaxRange = 28 } },
+	{ Match = "Vicious", Spec = { AvoidR = 16, SafeStandoff = 18, DangerDist = 14, BeeMaxRange = 30 } },
+	{ Match = "Windy", Spec = { AvoidR = 16, SafeStandoff = 17, DangerDist = 13, BeeMaxRange = 30 } },
+	{ Match = "Party", Spec = { AvoidR = 10, SafeStandoff = 11, DangerDist = 9, BeeMaxRange = 26 } },
+}
+
+local DEFAULT_HAZARD_DODGE = 14
+local MIN_HALF_SPAN = 18
+
+local function get_mob_spec(name)
+	if type(name) == "string" then
+		for _, entry in MOB_SPECS do
+			if string.find(name, entry.Match, 1, true) then
+				return entry.Spec
+			end
+		end
+	end
+	return DEFAULT_SPEC
+end
+
+local function get_field_bounds(zone, margin)
+	local pad = margin or 4
+	local center = zone.Position
+	local size = zone.Size
+	local half_x = if size and type(size.X) == "number" and size.X > 0
+		then math.max(MIN_HALF_SPAN, size.X * 0.5 - pad)
+		else 30
+	local half_z = if size and type(size.Z) == "number" and size.Z > 0
+		then math.max(MIN_HALF_SPAN, size.Z * 0.5 - pad)
+		else 30
+	return {
+		MinX = center.X - half_x,
+		MaxX = center.X + half_x,
+		MinZ = center.Z - half_z,
+		MaxZ = center.Z + half_z,
+		MinY = center.Y - 10,
+		MaxY = center.Y + 18,
+	}
+end
+
+local function compute_kite_step(
+	player_pos,
+	center,
+	bounds,
+	spec,
+	angle,
+	boss_pos,
+	hazards,
+	pull_center
+)
+	local min_x = if bounds then bounds.MinX else center.X - 30
+	local max_x = if bounds then bounds.MaxX else center.X + 30
+	local min_z = if bounds then bounds.MinZ else center.Z - 30
+	local max_z = if bounds then bounds.MaxZ else center.Z + 30
+
+	-- Priority 1: dodge falling hazards (Items.Coconut) or AoE spikes (Items.Avoid)
+	if type(hazards) == "table" then
+		for key, val in hazards do
+			local hpos = if typeof(key) == "Vector3"
+				then key
+				elseif type(key) == "table" and type(key.X) == "number" and type(key.Z) == "number" then key
+				elseif typeof(key) == "Instance" and key:IsA("BasePart") then key.Position
+				elseif type(key) == "table" and key.Position then key.Position
+				elseif type(key) == "table" and type(key.IsA) == "function" and key:IsA("BasePart") then key.Position
+				else nil
+			if hpos and hpos.X and hpos.Z then
+				local trig = if type(val) == "number" and val > 0 then val + 4 else DEFAULT_HAZARD_DODGE
+				local hdx, hdz = player_pos.X - hpos.X, player_pos.Z - hpos.Z
+				local hd_sq = hdx * hdx + hdz * hdz
+				if hd_sq < (trig * trig) then
+					local dist = math.sqrt(math.max(hd_sq, 1e-4))
+					local gx = math.clamp(player_pos.X + (hdx / dist) * 20, min_x, max_x)
+					local gz = math.clamp(player_pos.Z + (hdz / dist) * 20, min_z, max_z)
+					return Vector3.new(gx, player_pos.Y, gz)
+				end
+			end
+		end
+	end
+
+	-- Priority 2: reactive lunge/body evade when boss enters DangerDist
+	if boss_pos then
+		local bdx, bdz = player_pos.X - boss_pos.X, player_pos.Z - boss_pos.Z
+		local bd_sq = bdx * bdx + bdz * bdz
+		local danger = spec.DangerDist
+		if bd_sq < (danger * danger) then
+			local dist = math.sqrt(math.max(bd_sq, 1e-4))
+			local ax, az = bdx / dist, bdz / dist
+			local tx, tz = -math.sin(angle), math.cos(angle)
+			local push = math.max(18, spec.SafeStandoff - dist + 8)
+			local gx = math.clamp(player_pos.X + (ax * 0.72 + tx * 0.28) * push, min_x, max_x)
+			local gz = math.clamp(player_pos.Z + (az * 0.72 + tz * 0.28) * push, min_z, max_z)
+			return Vector3.new(gx, player_pos.Y, gz)
+		end
+
+		-- Priority 3: orbit live boss inside Bee-DPS range (SafeStandoff..BeeMaxRange)
+		local anchor_x = if pull_center then (boss_pos.X * 0.65 + center.X * 0.35) else boss_pos.X
+		local anchor_z = if pull_center then (boss_pos.Z * 0.65 + center.Z * 0.35) else boss_pos.Z
+		local gx = math.clamp(anchor_x + math.cos(angle) * spec.SafeStandoff, min_x, max_x)
+		local gz = math.clamp(anchor_z + math.sin(angle) * spec.SafeStandoff, min_z, max_z)
+		return Vector3.new(gx, player_pos.Y, gz)
+	end
+
+	-- Fallback while boss model is spawning/hidden: safe field-clamped orbit around center
+	local orbit_r = math.min(spec.SafeStandoff, math.max(12, (max_x - min_x) * 0.4))
+	local gx = math.clamp(center.X + math.cos(angle) * orbit_r, min_x, max_x)
+	local gz = math.clamp(center.Z + math.sin(angle) * orbit_r, min_z, max_z)
+	return Vector3.new(gx, player_pos.Y, gz)
+end
+
+-- Selects a safe mesh node inside the Bee-DPS-range orbit ring [min_r, max_r] around a targeting mob.
+-- Prevents sprinting across the field so bees stay engaged and kill the mob instead of chasing endlessly.
+local function pick_orbit_node(
+	ids,
+	waypoints,
+	start_pos,
+	mob_pos,
+	min_r,
+	max_r,
+	in_range_fn
+)
+	local min_sq = min_r * min_r
+	local max_sq = max_r * max_r
+	local ideal_r = (min_r + max_r) * 0.5
+	local best_ring = nil
+	local best_ring_cost = math.huge
+	local best_fallback = nil
+	local best_fallback_d = math.huge
+
+	for _, pid in ids do
+		local wp = waypoints[pid]
+		local sdx, sdz = wp.X - start_pos.X, wp.Z - start_pos.Z
+		local sd_sq = sdx * sdx + sdz * sdz
+		if sd_sq < 16 or not in_range_fn(wp) then
+			continue
+		end
+		local mdx, mdz = wp.X - mob_pos.X, wp.Z - mob_pos.Z
+		local md_sq = mdx * mdx + mdz * mdz
+		if md_sq >= min_sq and md_sq <= max_sq then
+			local ring_err = math.abs(math.sqrt(md_sq) - ideal_r)
+			local cost = ring_err * 2.0 + math.sqrt(sd_sq) * 0.5
+			if cost < best_ring_cost then
+				best_ring_cost = cost
+				best_ring = wp
+			end
+		elseif md_sq >= min_sq and md_sq < best_fallback_d then
+			best_fallback_d = md_sq
+			best_fallback = wp
+		end
+	end
+
+	return best_ring or best_fallback
+end
+
+local function is_cframe(v)
+	return typeof(v) == "CFrame" or (type(v) == "table" and type(v.ToOrientation) == "function")
+end
+
+local function get_root_yaw(root)
+	local cur_cf = (root).CFrame
+	if cur_cf and is_cframe(cur_cf) and type((CFrame).Angles) == "function" then
+		local ok, _, ry = pcall(function()
+			local _, y = cur_cf:ToOrientation()
+			return nil, y
+		end)
+		if ok and type(ry) == "number" then
+			return ry
+		end
+	end
+	return nil
+end
+
+local function step_move(
+	humanoid,
+	root,
+	target,
+	dt,
+	use_tween,
+	spd,
+	cur_yaw,
+	tween_mod,
+	turn_rate
+)
+	local pos = root.Position
+	local dx = target.X - pos.X
+	local dz = target.Z - pos.Z
+	local dist = math.sqrt(dx * dx + dz * dz)
+	if dist <= 0.25 then
+		pcall(function()
+			humanoid:Move(Vector3.zero, false)
+		end)
+		return cur_yaw
+	end
+
+	if use_tween then
+		pcall(function()
+			humanoid:Move(Vector3.zero, false)
+		end)
+		local step = math.min(dist, spd * dt)
+		local scale = step / dist
+		local next_pos = Vector3.new(pos.X + dx * scale, pos.Y, pos.Z + dz * scale)
+		local next_yaw = cur_yaw
+		if tween_mod and tween_mod.LookYaw and tween_mod.StepYaw and (not tween_mod.ShouldAutoRotate or tween_mod.ShouldAutoRotate()) then
+			local desired_yaw = tween_mod.LookYaw(dx, dz)
+			local base_yaw = cur_yaw or get_root_yaw(root) or desired_yaw
+			next_yaw = tween_mod.StepYaw(base_yaw, desired_yaw, turn_rate or 10.0, dt)
+		else
+			next_yaw = get_root_yaw(root) or cur_yaw
+		end
+		pcall(function()
+			if is_cframe((root).CFrame) then
+				if next_yaw and type((CFrame).Angles) == "function" then
+					root.CFrame = CFrame.new(next_pos) * (CFrame).Angles(0, next_yaw, 0)
+				else
+					root.CFrame = CFrame.new(next_pos)
+				end
+			else
+				root.Position = next_pos
+			end
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+		end)
+		return next_yaw
+	else
+		local inv = 1 / dist
+		humanoid:Move(Vector3.new(dx * inv, 0, dz * inv), false)
+		return cur_yaw
+	end
+end
+
+return {
+	DefaultSpec = DEFAULT_SPEC,
+	GetMobSpec = get_mob_spec,
+	GetFieldBounds = get_field_bounds,
+	ComputeKiteStep = compute_kite_step,
+	PickOrbitNode = pick_orbit_node,
+	GetRootYaw = get_root_yaw,
+	StepMove = step_move,
 }
 end
 
@@ -14672,7 +14952,8 @@ local GenerateMesh = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh")
 
 
 local cached
-local HYSTERESIS_SQ = 1.5 * 1.5
+-- Coarse 3.2-stud hysteresis cuts graph rebuilds ~4x for moving mobs (AvoidR already includes +5..8 margin)
+local HYSTERESIS_SQ = 3.2 * 3.2
 
 local function matches(mesh, field_pos, field_size, avoid)
 	if mesh.FieldPosition ~= field_pos or mesh.FieldSize ~= field_size then
@@ -19360,6 +19641,7 @@ local GetMesh = __ATLAS_REQUIRE("@s/movement/pathfinding/mesh_cache")
 local GetPath = __ATLAS_REQUIRE("@s/movement/pathfinding").GetPath
 local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
 local Patterns = __ATLAS_REQUIRE("@s/movement/patterns")
+local CombatKite = __ATLAS_REQUIRE("@s/features/combat_kite")
 
 local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 local ConfigValues = __ATLAS_REQUIRE("@s/core/config").Values
@@ -19404,6 +19686,48 @@ Manager.Add("flower", function(context)
 		local count = #ids
 
 		if count > 0 then
+			-- When avoiding a targeting mob, hold the safe Bee-DPS-range orbit ring so bees stay engaged
+			local mob_pos = (context).AvoidMobTarget
+			local mob_part = (context).AvoidMobPart
+			local mob_spec = (context).AvoidMobSpec
+			if mob_pos and mob_spec then
+				local orbit_wp = CombatKite.PickOrbitNode(
+					ids,
+					mesh.Waypoints,
+					start_pos,
+					mob_pos,
+					mob_spec.SafeStandoff,
+					mob_spec.BeeMaxRange,
+					function(wp)
+						return CheckRange(wp, context.Origin, context.Range)
+					end
+				)
+				if orbit_wp then
+					local path = GetPath(start_pos, orbit_wp, nil, mesh.Waypoints, mesh.Connections)
+					if context.Cancelled or context.Cancelled2 then
+						return false
+					end
+					if path then
+						local danger_sq = (mob_spec.DangerDist - 2) * (mob_spec.DangerDist - 2)
+						for _, point in path do
+							if not FarmParticle(point.Position, 4) then
+								return false
+							end
+							-- Re-check live mob proximity between waypoints so we never walk into a chasing mob
+							if mob_part and mob_part.Parent and State.Root then
+								local mp = mob_part.Position
+								local rp = State.Root.Position
+								local mdx, mdz = rp.X - mp.X, rp.Z - mp.Z
+								if (mdx * mdx + mdz * mdz) < danger_sq then
+									return false
+								end
+							end
+						end
+						return true
+					end
+				end
+			end
+
 			-- Prefer the safe mesh node closest to the next gather pattern point when a pattern is active
 			if type(pattern_name) == "string" and pattern_name ~= "Random" then
 				local pt = Patterns.GetNextPoint(pattern_name, field_pos, field_size, anchor)
@@ -19555,7 +19879,8 @@ Manager.Add("avoidmondo", function(context)
 	end
 
 	local avoid = AvoidContext(context)
-	avoid[mondo_body] = 40
+	-- Mondo AttackRadius=16: 24 keeps clear of crushes without pushing bees off Mountain Top
+	avoid[mondo_body] = 24
 
 	context.Range = nil
 	return true
@@ -19616,7 +19941,9 @@ Manager.Add("avoidsnail", function(context)
 	end
 
 	local avoid = AvoidContext(context)
-	avoid[snail_body] = 25
+	-- Stump Snail AttackRadius=15: 22 standoff + allow convert during long 30M-HP sessions
+	avoid[snail_body] = 22
+	context.IgnoreConvert = nil
 
 	context.Range = nil
 	return true
@@ -19716,8 +20043,7 @@ local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 local Player = __ATLAS_REQUIRE("@s/services").LocalPlayer
 local FindField = __ATLAS_REQUIRE("@s/movement/field").Find
 local AvoidContext = __ATLAS_REQUIRE("@s/tasks/farm/avoid/settings")
-
-local MOB_AVOID_RADIUS = 22
+local CombatKite = __ATLAS_REQUIRE("@s/features/combat_kite")
 
 Manager.Add("avoidmobs", function(context)
 	if not StateConfig.avoid_mobs then
@@ -19735,6 +20061,10 @@ Manager.Add("avoidmobs", function(context)
 	local pry = if player_pos then player_pos.Y else 0
 	local prz = if player_pos then player_pos.Z else 0
 	local found = false
+	local nearest_mob_pos = nil
+	local nearest_mob_part = nil
+	local nearest_mob_spec = nil
+	local nearest_d_sq = math.huge
 	for mob in Items.Mob do
 		if not mob or not mob.Parent then
 			Items.Mob[mob] = nil
@@ -19752,19 +20082,37 @@ Manager.Add("avoidmobs", function(context)
 		end
 
 		local rpos = root.Position
+		local d_sq = math.huge
 		local near_player = false
 		if player_pos then
 			local dx, dy, dz = prx - rpos.X, pry - rpos.Y, prz - rpos.Z
-			near_player = (dx * dx + dy * dy + dz * dz) < 2025
+			d_sq = dx * dx + dy * dy + dz * dz
+			near_player = d_sq < 2025
 		end
 		if near_player or FindField(rpos) == field then
+			local spec = CombatKite.GetMobSpec(mob.Name)
 			local avoid = AvoidContext(context)
-			avoid[root] = MOB_AVOID_RADIUS
+			avoid[root] = spec.AvoidR
 			found = true
+			if d_sq < nearest_d_sq then
+				nearest_d_sq = d_sq
+				nearest_mob_pos = rpos
+				nearest_mob_part = root
+				nearest_mob_spec = spec
+			end
 		end
 	end
 
-	if not found then
+	if found then
+		local any_ctx = context
+		any_ctx.AvoidMobTarget = nearest_mob_pos
+		any_ctx.AvoidMobPart = nearest_mob_part
+		any_ctx.AvoidMobSpec = nearest_mob_spec
+		-- Keep convert unblocked if the nearest targeting mob is well outside immediate danger
+		if nearest_d_sq > 900 then
+			context.IgnoreConvert = nil
+		end
+	else
 		Manager.EnabledTasks.avoidmobs = nil
 	end
 
@@ -23807,8 +24155,10 @@ local Remotes = __ATLAS_REQUIRE("@s/remotes")
 local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 local Field = __ATLAS_REQUIRE("@s/movement/field")
 local Move = __ATLAS_REQUIRE("@s/movement").Move
-local WalkTo = __ATLAS_REQUIRE("@s/movement/walk").WalkTo
+local Tween = __ATLAS_REQUIRE("@s/movement/tween")
+local Services = __ATLAS_REQUIRE("@s/services")
 local BossLoot = __ATLAS_REQUIRE("@s/features/boss_loot")
+local CombatKite = __ATLAS_REQUIRE("@s/features/combat_kite")
 
 local VICIOUS_FIELDS = {
 	"Pepper Patch",
@@ -23918,21 +24268,40 @@ Manager.Add("vicious", function()
 		end
 	end
 
+	local bounds = if zone and zone:IsA("BasePart") then CombatKite.GetFieldBounds(zone, 4) else nil
+	local vic_spec = CombatKite.GetMobSpec("Vicious")
 	local deadline = os.clock() + 90
 	local angle = 0
 	local last_pos = if zone and zone:IsA("BasePart") then zone.Position + UP_3 else State.Root.Position
+	local vic_yaw = if State.Root then CombatKite.GetRootYaw(State.Root) else nil
 	while os.clock() < deadline and State.Active and not Context.Cancelled do
 		if not Items.Vicious or not info.Instance or not info.Instance.Parent then
 			last_kill_utc_day = get_utc_day()
-			BossLoot.Sweep(last_pos, 55, 10, 1.2, nil, if info.Gifted then "Gifted Vicious Bee" else "Vicious Bee")
+			BossLoot.Sweep(last_pos, 55, 10, 1.2, bounds, if info.Gifted then "Gifted Vicious Bee" else "Vicious Bee")
 			return true
 		end
-		local center = if info.Root and info.Root.Parent then info.Root.Position else State.Root.Position
+		local root = State.Root
+		local hum = State.Humanoid
+		if not root or not hum or hum.Health <= 0 then
+			break
+		end
+		local center = if info.Root and info.Root.Parent then info.Root.Position else root.Position
 		last_pos = center
-		angle += 1.0
-		local target = Vector3.new(center.X + math.cos(angle) * 18, center.Y, center.Z + math.sin(angle) * 18)
-		WalkTo(State.Humanoid, State.Root, target, 4)
-		task.wait(0.25)
+		local use_tween = StateConfig["tween_enabled"] == true
+		local spd = math.clamp(if type(StateConfig["tween_speed"]) == "number" then StateConfig["tween_speed"] else 36, 16, 36)
+		local dt = if use_tween and Tween and Tween.WaitVisualStep
+			then math.clamp(Tween.WaitVisualStep(), 1 / 240, 0.08)
+			elseif Services.RunService and Services.RunService.PreRender
+				then math.clamp(Services.RunService.PreRender:Wait() or 1 / 60, 1 / 240, 0.08)
+				else (task.wait(0.05) and 0.05 or 0.05)
+		angle += dt * 1.15
+		local target = CombatKite.ComputeKiteStep(root.Position, center, bounds, vic_spec, angle, center, Items.Avoid, false)
+		vic_yaw = CombatKite.StepMove(hum, root, target, dt, use_tween, spd, vic_yaw, Tween, 10.0)
+	end
+	if State.Humanoid then
+		pcall(function()
+			State.Humanoid:Move(Vector3.zero, false)
+		end)
 	end
 
 	return true
@@ -23961,6 +24330,7 @@ local Tween = __ATLAS_REQUIRE("@s/movement/tween")
 local Walk = __ATLAS_REQUIRE("@s/movement/walk")
 local WalkTo = Walk.WalkTo
 local BossLoot = __ATLAS_REQUIRE("@s/features/boss_loot")
+local CombatKite = __ATLAS_REQUIRE("@s/features/combat_kite")
 
 
 
@@ -24148,41 +24518,65 @@ local function compute_coconut_crab_step(
 	center,
 	angle,
 	boss_pos,
-	coconuts
+	coconuts,
+	bounds,
+	pull_center
 )
-	local min_x, max_x = center.X - 30, center.X + 30
-	local min_z, max_z = center.Z - 30, center.Z + 30
-	local gx = center.X + math.cos(angle) * 26
-	local gz = center.Z + math.sin(angle) * 26
-	-- Strongest priority: dodge incoming falling coconut shadows (Items.Coconut)
-	if type(coconuts) == "table" then
-		for cpos in coconuts do
-			if cpos and cpos.X and cpos.Z then
-				local cdx, cdz = player_pos.X - cpos.X, player_pos.Z - cpos.Z
-				local cd_sq = cdx * cdx + cdz * cdz
-				if cd_sq < (14 * 14) then
-					local dist = math.sqrt(math.max(cd_sq, 1e-4))
-					gx = math.clamp(player_pos.X + (cdx / dist) * 20, min_x, max_x)
-					gz = math.clamp(player_pos.Z + (cdz / dist) * 20, min_z, max_z)
-					return Vector3.new(gx, player_pos.Y, gz)
-				end
+	return CombatKite.ComputeKiteStep(
+		player_pos,
+		center,
+		bounds,
+		CombatKite.GetMobSpec("Coconut Crab"),
+		angle,
+		boss_pos,
+		coconuts,
+		pull_center
+	)
+end
+
+local function find_field_mob(name_substr, field_center)
+	local best = nil
+	local best_pos = nil
+	local best_d_sq = math.huge
+	local function check_mob(m)
+		if not m or not m.Parent or not string.find(m.Name, name_substr, 1, true) then
+			return
+		end
+		local target = m:FindFirstChild("Target")
+		if target and target:IsA("ObjectValue") and target.Value ~= nil and target.Value ~= Player then
+			return
+		end
+		local root = m:FindFirstChild("HumanoidRootPart") or m:FindFirstChildWhichIsA("BasePart")
+		if not root or not root:IsA("BasePart") then
+			return
+		end
+		local p = root.Position
+		local dx, dz = p.X - field_center.X, p.Z - field_center.Z
+		local d_sq = dx * dx + dz * dz
+		if d_sq < best_d_sq then
+			best_d_sq = d_sq
+			best = m
+			best_pos = p
+		end
+	end
+	if type(Items.Mob) == "table" then
+		for m in Items.Mob do
+			check_mob(m)
+		end
+	end
+	if not best then
+		local monsters = if workspace then workspace:FindFirstChild("Monsters") else nil
+		if monsters then
+			for _, m in monsters:GetChildren() do
+				check_mob(m)
 			end
 		end
 	end
-	-- Secondary priority: dodge Coconut Crab body hitbox
-	if boss_pos then
-		local bdx, bdz = player_pos.X - boss_pos.X, player_pos.Z - boss_pos.Z
-		local bd_sq = bdx * bdx + bdz * bdz
-		if bd_sq < (24 * 24) then
-			local dist = math.sqrt(math.max(bd_sq, 1e-4))
-			local ax, az = bdx / dist, bdz / dist
-			local tx, tz = -math.sin(angle), math.cos(angle)
-			gx = math.clamp(player_pos.X + (ax * 0.7 + tx * 0.3) * 20, min_x, max_x)
-			gz = math.clamp(player_pos.Z + (az * 0.7 + tz * 0.3) * 20, min_z, max_z)
-			return Vector3.new(gx, player_pos.Y, gz)
-		end
-	end
-	return Vector3.new(math.clamp(gx, min_x, max_x), player_pos.Y, math.clamp(gz, min_z, max_z))
+	return best, best_pos
+end
+
+local function is_inside_bounds(pos, bounds)
+	return pos.X >= bounds.MinX and pos.X <= bounds.MaxX and pos.Z >= bounds.MinZ and pos.Z <= bounds.MaxZ
 end
 
 local function find_field_part(field_name)
@@ -24421,17 +24815,7 @@ local function resolve_boss_tween_speed(raw_speed)
 end
 
 local function get_root_yaw(root)
-	local cur_cf = (root).CFrame
-	if cur_cf and typeof(cur_cf) == "CFrame" and type((CFrame).Angles) == "function" then
-		local ok, _, ry = pcall(function()
-			local _, y = cur_cf:ToOrientation()
-			return nil, y
-		end)
-		if ok and type(ry) == "number" then
-			return ry
-		end
-	end
-	return nil
+	return CombatKite.GetRootYaw(root)
 end
 
 local BOSS_TURN_RATE = 10.0
@@ -24445,53 +24829,7 @@ local function step_boss_move(
 	spd,
 	cur_yaw
 )
-	local pos = root.Position
-	local dx = target.X - pos.X
-	local dz = target.Z - pos.Z
-	local dist = math.sqrt(dx * dx + dz * dz)
-	if dist <= 0.25 then
-		pcall(function()
-			humanoid:Move(Vector3.zero, false)
-		end)
-		return cur_yaw
-	end
-
-	if use_tween then
-		pcall(function()
-			humanoid:Move(Vector3.zero, false)
-		end)
-		local step = math.min(dist, spd * dt)
-		local scale = step / dist
-		local nx = pos.X + dx * scale
-		local nz = pos.Z + dz * scale
-		local next_pos = Vector3.new(nx, pos.Y, nz)
-		local next_yaw = cur_yaw
-		if Tween and Tween.LookYaw and Tween.StepYaw and (not Tween.ShouldAutoRotate or Tween.ShouldAutoRotate()) then
-			local desired_yaw = Tween.LookYaw(dx, dz)
-			local base_yaw = cur_yaw or get_root_yaw(root) or desired_yaw
-			next_yaw = Tween.StepYaw(base_yaw, desired_yaw, BOSS_TURN_RATE, dt)
-		else
-			next_yaw = get_root_yaw(root) or cur_yaw
-		end
-		pcall(function()
-			if typeof((root).CFrame) == "CFrame" then
-				if next_yaw and type((CFrame).Angles) == "function" then
-					root.CFrame = CFrame.new(next_pos) * (CFrame).Angles(0, next_yaw, 0)
-				else
-					root.CFrame = CFrame.new(next_pos)
-				end
-			else
-				root.Position = next_pos
-			end
-			root.AssemblyLinearVelocity = Vector3.zero
-			root.AssemblyAngularVelocity = Vector3.zero
-		end)
-		return next_yaw
-	else
-		local inv = 1 / dist
-		humanoid:Move(Vector3.new(dx * inv, 0, dz * inv), false)
-		return cur_yaw
-	end
+	return CombatKite.StepMove(humanoid, root, target, dt, use_tween, spd, cur_yaw, Tween, BOSS_TURN_RATE)
 end
 
 local function wait_boss_step(use_tween)
@@ -24856,7 +25194,9 @@ local function run_coconut_crab()
 		return false
 	end
 
-	local deadline = os.clock() + 900 -- 15m cap (Natro pattern)
+	local fight_start = os.clock()
+	local deadline = fight_start + 900 -- 15m cap (Natro pattern)
+	local bounds = CombatKite.GetFieldBounds(zone, 4)
 	local angle = 0
 	local saw_boss = false
 	local missing_since = nil
@@ -24895,8 +25235,18 @@ local function run_coconut_crab()
 		local spd = resolve_boss_tween_speed(StateConfig["tween_speed"])
 		local dt = wait_boss_step(use_tween)
 		angle += dt * 0.75
-		local b_tok = find_battle_token(root.Position, boss_pos or last_boss_pos, "Coconut Field", nil)
-		local goal = b_tok or compute_coconut_crab_step(root.Position, zone.Position + UP_3, angle, boss_pos or last_boss_pos, Items.Coconut)
+		-- Natro 24s cycle: pull gently toward center during last 5s so crab never pins player against walls
+		local wave_t = (os.clock() - fight_start) % 24
+		local b_tok = find_battle_token(root.Position, boss_pos or last_boss_pos, "Coconut Field", bounds)
+		local goal = b_tok or compute_coconut_crab_step(
+			root.Position,
+			zone.Position + UP_3,
+			angle,
+			boss_pos or last_boss_pos,
+			Items.Coconut,
+			bounds,
+			wave_t >= 19
+		)
 		boss_yaw = step_boss_move(humanoid, root, goal, dt, use_tween, spd, boss_yaw)
 	end
 
@@ -24985,12 +25335,16 @@ local function run_mondo_chick()
 	if not zone then
 		return false
 	end
+	local bounds = CombatKite.GetFieldBounds(zone, 4)
+	local mondo_spec = CombatKite.GetMobSpec("Mondo Chick")
 	if State.Console then
 		State.Console.Status(true, `Mondo Chick ({mode})`)
 	end
-	ensure_baby_love()
-	if not Move(zone.Position + Vector3.new(22, 3, 0), "Mountain Top Field") then
-		return false
+	if not State.Root or not is_inside_bounds(State.Root.Position, bounds) then
+		ensure_baby_love()
+		if not Move(zone.Position + Vector3.new(22, 3, 0), "Mountain Top Field") then
+			return false
+		end
 	end
 	if State.FieldName ~= "Mountain Top Field" then
 		Field.Set("Mountain Top Field", true, true)
@@ -25013,17 +25367,31 @@ local function run_mondo_chick()
 			local use_tween = StateConfig["tween_enabled"] == true
 			local dt = wait_boss_step(use_tween)
 			angle += dt * 0.9
-			local goal = compute_coconut_crab_step(root.Position, zone.Position + UP_3, angle, mp, nil)
+			local goal = CombatKite.ComputeKiteStep(root.Position, zone.Position + UP_3, bounds, mondo_spec, angle, mp, nil, false)
 			mondo_yaw = step_boss_move(hum, root, goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), mondo_yaw)
 		end
 		return true
 	end
-	-- Live evasion step away from Mondo Chick crush zone
+	-- Tight 4s reactive loop slice (avoids scheduler Move() churn while staying responsive to Night/Convert)
 	if mondo_alive and State.Root and State.Humanoid then
-		local use_tween = StateConfig["tween_enabled"] == true
-		local dt = wait_boss_step(use_tween)
-		local ev_goal = compute_coconut_crab_step(State.Root.Position, zone.Position + UP_3, os.clock() * 0.9, mondo_pos, nil)
-		mondo_yaw = step_boss_move(State.Humanoid, State.Root, ev_goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), mondo_yaw)
+		local slice_end = os.clock() + 4.0
+		local angle = os.clock() * 0.9
+		while os.clock() < slice_end and State.Active and not Context.Cancelled do
+			local live, mp = find_live_boss("Mondo", "Mondo Chick")
+			if not live then
+				break
+			end
+			local root = State.Root
+			local hum = State.Humanoid
+			if not root or not hum or hum.Health <= 0 then break end
+			maybe_use_combat_buffs("Mondo Chick")
+			local use_tween = StateConfig["tween_enabled"] == true
+			local dt = wait_boss_step(use_tween)
+			angle += dt * 0.9
+			local b_tok = find_battle_token(root.Position, mp or mondo_pos, "Mountain Top Field", bounds)
+			local ev_goal = b_tok or CombatKite.ComputeKiteStep(root.Position, zone.Position + UP_3, bounds, mondo_spec, angle, mp or mondo_pos, nil, false)
+			mondo_yaw = step_boss_move(hum, root, ev_goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), mondo_yaw)
+		end
 		return true
 	end
 	task.wait(0.25)
@@ -25072,22 +25440,32 @@ local function run_snowbear()
 	end
 
 	snowbear_was_alive = true
+	local bounds = CombatKite.GetFieldBounds(zone, 4)
+	local sb_spec = CombatKite.GetMobSpec("Snowbear")
 	if State.Console then
 		State.Console.Status(true, "Fighting Snowbear")
 	end
-	if not Move(zone.Position + Vector3.new(0, 3, 18), "Spider Field (Snowbear)") then
-		return false
+	if not State.Root or not is_inside_bounds(State.Root.Position, bounds) then
+		if not Move(zone.Position + Vector3.new(0, 3, 18), "Spider Field (Snowbear)") then
+			return false
+		end
 	end
-	maybe_use_combat_buffs("Snowbear")
-	local root = active_bear:FindFirstChild("HumanoidRootPart") or active_bear:FindFirstChildWhichIsA("BasePart")
-	local center = if root and root:IsA("BasePart") then root.Position else zone.Position
-	snowbear_last_pos = center
-	if State.Root and State.Humanoid then
+	local slice_end = os.clock() + 4.0
+	local angle = os.clock() * 1.1
+	while os.clock() < slice_end and active_bear.Parent and State.Active and not Context.Cancelled do
+		maybe_use_combat_buffs("Snowbear")
+		local root = State.Root
+		local hum = State.Humanoid
+		if not root or not hum or hum.Health <= 0 then break end
+		local br = active_bear:FindFirstChild("HumanoidRootPart") or active_bear:FindFirstChildWhichIsA("BasePart")
+		local center = if br and br:IsA("BasePart") then br.Position else zone.Position
+		snowbear_last_pos = center
 		local use_tween = StateConfig["tween_enabled"] == true
 		local dt = wait_boss_step(use_tween)
-		local b_tok = find_battle_token(State.Root.Position, center, "Spider Field", nil)
-		local goal = b_tok or compute_coconut_crab_step(State.Root.Position, zone.Position + UP_3, os.clock() * 1.1, center, nil)
-		snowbear_yaw = step_boss_move(State.Humanoid, State.Root, goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), snowbear_yaw)
+		angle += dt * 1.1
+		local b_tok = find_battle_token(root.Position, center, "Spider Field", bounds)
+		local goal = b_tok or CombatKite.ComputeKiteStep(root.Position, zone.Position + UP_3, bounds, sb_spec, angle, center, nil, false)
+		snowbear_yaw = step_boss_move(hum, root, goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), snowbear_yaw)
 	end
 	return true
 end
@@ -25145,9 +25523,24 @@ local function run_robo_party()
 					if State.Console then
 						State.Console.Status(true, `Robo Party: {spec.Name}`)
 					end
-					Move(pos + Vector3.new(0, 3, 0), spec.Name)
+					local party_spec = CombatKite.GetMobSpec("Party")
+					if not State.Root or (State.Root.Position - pos).Magnitude > 26 then
+						Move(pos + Vector3.new(0, 3, party_spec.SafeStandoff), spec.Name)
+					end
 					maybe_use_combat_buffs("Robo Party")
-					task.wait(0.4)
+					local slice_end = os.clock() + 1.5
+					local angle = os.clock() * 1.2
+					local pyaw = if State.Root then get_root_yaw(State.Root) else nil
+					while os.clock() < slice_end and State.Active and not Context.Cancelled do
+						local root = State.Root
+						local hum = State.Humanoid
+						if not root or not hum or hum.Health <= 0 then break end
+						local use_tween = StateConfig["tween_enabled"] == true
+						local dt = wait_boss_step(use_tween)
+						angle += dt * 1.2
+						local goal = CombatKite.ComputeKiteStep(root.Position, pos + UP_3, nil, party_spec, angle, pos, nil, false)
+						pyaw = step_boss_move(hum, root, goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), pyaw)
+					end
 					return true
 				end
 			end
@@ -25180,9 +25573,38 @@ local function run_bug_run()
 		return false
 	end
 
-	local killed = circle_fight(bug.Spawner, zone.Position + UP_3, 12, 18, bug.Label, nil)
+	local bounds = CombatKite.GetFieldBounds(zone, 4)
+	local spec = CombatKite.GetMobSpec(bug.Label)
+	local deadline = os.clock() + 18
+	local angle = 0
+	local killed = false
+	local boss_yaw = if State.Root then get_root_yaw(State.Root) else nil
+	while os.clock() < deadline and State.Active and not Context.Cancelled do
+		if not Remotes.IsMobReady(bug.Spawner) then
+			killed = true
+			break
+		end
+		maybe_use_combat_buffs(bug.Label)
+		local root = State.Root
+		local hum = State.Humanoid
+		if not root or not hum or hum.Health <= 0 then
+			break
+		end
+		local _, mob_pos = find_field_mob(bug.Label, zone.Position)
+		local use_tween = StateConfig["tween_enabled"] == true
+		local dt = wait_boss_step(use_tween)
+		angle += dt * 1.25
+		local b_tok = find_battle_token(root.Position, mob_pos, bug.Field, bounds)
+		local goal = b_tok or CombatKite.ComputeKiteStep(root.Position, zone.Position + UP_3, bounds, spec, angle, mob_pos, nil, false)
+		boss_yaw = step_boss_move(hum, root, goal, dt, use_tween, resolve_boss_tween_speed(StateConfig["tween_speed"]), boss_yaw)
+	end
+	if State.Humanoid then
+		pcall(function()
+			State.Humanoid:Move(Vector3.zero, false)
+		end)
+	end
 	if killed then
-		BossLoot.Sweep(zone.Position + UP_3, 40, 6, 0.8, nil, bug.Label)
+		BossLoot.Sweep(zone.Position + UP_3, 40, 6, 0.8, bounds, bug.Label)
 	end
 	return true
 end
@@ -25268,6 +25690,7 @@ return {
 	ComputeKingBeetleStep = compute_king_beetle_step,
 	ComputeTunnelBearStep = compute_tunnel_bear_step,
 	ComputeCoconutCrabStep = compute_coconut_crab_step,
+	FindFieldMob = find_field_mob,
 	FindBattleToken = find_battle_token,
 	PickNearestReadyBug = pick_nearest_ready_bug,
 	RunKingBeetle = run_king_beetle,
@@ -25287,8 +25710,10 @@ local Remotes = __ATLAS_REQUIRE("@s/remotes")
 local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 local Field = __ATLAS_REQUIRE("@s/movement/field")
 local Move = __ATLAS_REQUIRE("@s/movement").Move
-local WalkTo = __ATLAS_REQUIRE("@s/movement/walk").WalkTo
+local Tween = __ATLAS_REQUIRE("@s/movement/tween")
+local Services = __ATLAS_REQUIRE("@s/services")
 local BossLoot = __ATLAS_REQUIRE("@s/features/boss_loot")
+local CombatKite = __ATLAS_REQUIRE("@s/features/combat_kite")
 
 local UP_3 = Vector3.new(0, 3, 0)
 local daily_kills = 0
@@ -25455,17 +25880,29 @@ Manager.Add("windy", function()
 		return false
 	end
 
+	local zones = if workspace then workspace:FindFirstChild("FlowerZones") else nil
+	local zone = if field_name and zones then zones:FindFirstChild(field_name) else nil
+	local bounds = if zone and zone:IsA("BasePart") then CombatKite.GetFieldBounds(zone, 4) else nil
+	local windy_spec = CombatKite.GetMobSpec("Windy")
 	local deadline = os.clock() + 60
 	local angle = 0
 	local cached_root = nil
 	local last_pos = pos
+	local windy_yaw = if State.Root then CombatKite.GetRootYaw(State.Root) else nil
+	local failed = true
 	while os.clock() < deadline and State.Active and not Context.Cancelled do
 		if not model.Parent then
 			sync_day()
 			daily_kills += 1
-			consecutive_defeats += 1
-			BossLoot.Sweep(last_pos, 55, 10, 1.2, nil, "Windy Bee")
-			return true
+			consecutive_defeats = 0
+			failed = false
+			BossLoot.Sweep(last_pos, 55, 10, 1.2, bounds, "Windy Bee")
+			break
+		end
+		local root = State.Root
+		local hum = State.Humanoid
+		if not root or not hum or hum.Health <= 0 then
+			break
 		end
 		if not cached_root or not cached_root.Parent then
 			local r = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChildWhichIsA("BasePart")
@@ -25473,10 +25910,24 @@ Manager.Add("windy", function()
 		end
 		local center = if cached_root then cached_root.Position else pos
 		last_pos = center
-		angle += 0.9
-		local target = Vector3.new(center.X + math.cos(angle) * 16, center.Y, center.Z + math.sin(angle) * 16)
-		WalkTo(State.Humanoid, State.Root, target, 4)
-		task.wait(0.25)
+		local use_tween = StateConfig["tween_enabled"] == true
+		local spd = math.clamp(if type(StateConfig["tween_speed"]) == "number" then StateConfig["tween_speed"] else 36, 16, 36)
+		local dt = if use_tween and Tween and Tween.WaitVisualStep
+			then math.clamp(Tween.WaitVisualStep(), 1 / 240, 0.08)
+			elseif Services.RunService and Services.RunService.PreRender
+				then math.clamp(Services.RunService.PreRender:Wait() or 1 / 60, 1 / 240, 0.08)
+				else (task.wait(0.05) and 0.05 or 0.05)
+		angle += dt * 1.15
+		local target = CombatKite.ComputeKiteStep(root.Position, center, bounds, windy_spec, angle, center, nil, false)
+		windy_yaw = CombatKite.StepMove(hum, root, target, dt, use_tween, spd, windy_yaw, Tween, 10.0)
+	end
+	if failed and not Context.Cancelled and State.Active then
+		consecutive_defeats += 1
+	end
+	if State.Humanoid then
+		pcall(function()
+			State.Humanoid:Move(Vector3.zero, false)
+		end)
 	end
 	return true
 end)
@@ -31672,6 +32123,15 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.16.0 (Atlas Clean — Boss Fights & Bee-DPS-Range Mob Avoid Overhaul)",
+		Changes = {
+			"Added shared src/features/combat_kite.luau sized directly from BSS MonsterTypes (AttackRadius, WalkSpeed, LungePower) with real zone.Size bounds, hazard dodge, lunge evade, Bee-DPS-range orbit tether, and shared smooth Tween/WalkSpeed StepMove",
+			"Fixed avoid-mobs ('waiting for bees to follow'): 8.mobs.luau uses per-mob AvoidR instead of flat 22; 34.flower.luau orbits inside [SafeStandoff, BeeMaxRange] with live proximity abort between waypoints; mesh_cache.luau hysteresis raised 1.5 -> 3.2 studs; 4.mondo.luau 40 -> 24; 5.snail.luau 25 -> 22 + keeps Convert unblocked",
+			"Upgraded Coconut Crab (DangerDist=30 / SafeStandoff=32 outside AtkR=25, real Coconut Field bounds, Natro 24s wave center-pull), Mondo Chick & Snowbear (4s tight reactive loops with real field bounds + FindBattleToken, zero per-tick Move churn), Bug Run (live mob tracking + Tween/WalkSpeed parity + SafeStandoff outside AtkR=10..14), and Robo Party (11-stud orbit)",
+			"Upgraded Vicious Bee (dodges Items.Avoid impale spikes, Tween/WalkSpeed parity) & fixed Windy Bee bug where kills incremented consecutive_defeats (now resets to 0 on kill, increments only on timeout/death)",
+		},
+	},
 	{
 		Version = "v1.15.1 (Atlas Clean — v1.15.0 Bugfix Pack)",
 		Changes = {

@@ -9,6 +9,7 @@ const GetMesh = require("@s/movement/pathfinding/mesh_cache")
 const GetPath = require("@s/movement/pathfinding").GetPath
 const FarmParticle = require("@s/movement").FarmParticle
 const Patterns = require("@s/movement/patterns")
+const CombatKite = require("@s/features/combat_kite")
 
 const StateConfig = require("@s/core/config").State
 const ConfigValues = require("@s/core/config").Values
@@ -53,6 +54,48 @@ Manager.Add("flower", function(context)
 		const count = #ids
 
 		if count > 0 then
+			-- When avoiding a targeting mob, hold the safe Bee-DPS-range orbit ring so bees stay engaged
+			const mob_pos: Vector3? = (context :: any).AvoidMobTarget
+			const mob_part: BasePart? = (context :: any).AvoidMobPart
+			const mob_spec: CombatKite.MobSpec? = (context :: any).AvoidMobSpec
+			if mob_pos and mob_spec then
+				const orbit_wp = CombatKite.PickOrbitNode(
+					ids,
+					mesh.Waypoints,
+					start_pos,
+					mob_pos,
+					mob_spec.SafeStandoff,
+					mob_spec.BeeMaxRange,
+					function(wp)
+						return CheckRange(wp, context.Origin, context.Range)
+					end
+				)
+				if orbit_wp then
+					const path = GetPath(start_pos, orbit_wp, nil, mesh.Waypoints, mesh.Connections)
+					if context.Cancelled or context.Cancelled2 then
+						return false
+					end
+					if path then
+						const danger_sq = (mob_spec.DangerDist - 2) * (mob_spec.DangerDist - 2)
+						for _, point in path do
+							if not FarmParticle(point.Position, 4) then
+								return false
+							end
+							-- Re-check live mob proximity between waypoints so we never walk into a chasing mob
+							if mob_part and mob_part.Parent and State.Root then
+								const mp = mob_part.Position
+								const rp = State.Root.Position
+								const mdx, mdz = rp.X - mp.X, rp.Z - mp.Z
+								if (mdx * mdx + mdz * mdz) < danger_sq then
+									return false
+								end
+							end
+						end
+						return true
+					end
+				end
+			end
+
 			-- Prefer the safe mesh node closest to the next gather pattern point when a pattern is active
 			if type(pattern_name) == "string" and pattern_name ~= "Random" then
 				const pt = Patterns.GetNextPoint(pattern_name, field_pos, field_size, anchor)
