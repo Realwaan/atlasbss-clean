@@ -321,9 +321,9 @@ const CLOUD_BOOSTS = {
 	"Cloud Boost",
 	"Cloud Boost+",
 }
-const DEFAULT_TOKEN_HOLD_MS = 300
+const DEFAULT_TOKEN_HOLD_MS = 500
 const MIN_TOKEN_HOLD_SEC = 0.05
-const MAX_TOKEN_HOLD_SEC = 1.0
+const MAX_TOKEN_HOLD_SEC = 2.0
 const TOKEN_RETRY_BACKOFF = 0.35
 const TWEEN_TOKEN_ARRIVE_XZ_SQ = 4.0 -- 2.0 studs XZ
 const TWEEN_TOKEN_ARRIVE_3D_SQ = 16.0 -- < 4.0 studs 3D (strictly inside BSS < 5.0 stud sphere)
@@ -343,7 +343,7 @@ const function get_token_hold_sec(): number
 			ping = val
 		end
 	end
-	return math.clamp(math.max(DEFAULT_TOKEN_HOLD_MS / 1000, ping * 0.5 + 0.12), MIN_TOKEN_HOLD_SEC, MAX_TOKEN_HOLD_SEC)
+	return math.clamp(math.max(DEFAULT_TOKEN_HOLD_MS / 1000, ping * 0.5 + 0.15), MIN_TOKEN_HOLD_SEC, MAX_TOKEN_HOLD_SEC)
 end
 
 const function walk_move_scaled(humanoid: Humanoid, dx: number, dz: number, dist_sq: number, ws: number): number

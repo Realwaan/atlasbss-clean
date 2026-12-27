@@ -44,7 +44,7 @@ return UI.Tab("Settings", Utils.SettingsIcon, {
 		UI.Slider("WalkSpeed", "walkspeed_value", 16, 120, 60, {
 			Indent = true,
 		}),
-		UI.Slider("Token Hold Dwell (ms)", "token_hold_ms", 50, 1000, 300, {
+		UI.Slider("Token Hold Dwell (ms)", "token_hold_ms", 50, 2000, 500, {
 			Tooltip = "Max wait on each token to confirm server collection (exits immediately once collected)",
 		}),
 	}, { Enabled = true }),

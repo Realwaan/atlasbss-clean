@@ -33,7 +33,7 @@ end
 _G.dev = true
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.17.4"
+return "Atlas Clean v1.17.5"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -13629,9 +13629,9 @@ local CLOUD_BOOSTS = {
 	"Cloud Boost",
 	"Cloud Boost+",
 }
-local DEFAULT_TOKEN_HOLD_MS = 300
+local DEFAULT_TOKEN_HOLD_MS = 500
 local MIN_TOKEN_HOLD_SEC = 0.05
-local MAX_TOKEN_HOLD_SEC = 1.0
+local MAX_TOKEN_HOLD_SEC = 2.0
 local TOKEN_RETRY_BACKOFF = 0.35
 local TWEEN_TOKEN_ARRIVE_XZ_SQ = 4.0 -- 2.0 studs XZ
 local TWEEN_TOKEN_ARRIVE_3D_SQ = 16.0 -- < 4.0 studs 3D (strictly inside BSS < 5.0 stud sphere)
@@ -13651,7 +13651,7 @@ local function get_token_hold_sec()
 			ping = val
 		end
 	end
-	return math.clamp(math.max(DEFAULT_TOKEN_HOLD_MS / 1000, ping * 0.5 + 0.12), MIN_TOKEN_HOLD_SEC, MAX_TOKEN_HOLD_SEC)
+	return math.clamp(math.max(DEFAULT_TOKEN_HOLD_MS / 1000, ping * 0.5 + 0.15), MIN_TOKEN_HOLD_SEC, MAX_TOKEN_HOLD_SEC)
 end
 
 local function walk_move_scaled(humanoid, dx, dz, dist_sq, ws)
@@ -20782,8 +20782,8 @@ Manager.Add("dupedsmiley", function(context)
 				humanoid:Move(Vector3.zero, false)
 				local raw_ms = ConfigValues["token_hold_ms"]
 				local hold_sec = if type(raw_ms) == "number" and raw_ms == raw_ms
-					then math.clamp(raw_ms / 1000, 0.05, 1.0)
-					else 0.30
+					then math.clamp(raw_ms / 1000, 0.05, 2.0)
+					else 0.50
 				if not arrived_at then
 					arrived_at = os.clock()
 				elseif (os.clock() - arrived_at) >= hold_sec then
@@ -20959,8 +20959,8 @@ Manager.Add("dupedbear", function(context)
 				humanoid:Move(Vector3.zero, false)
 				local raw_ms = ConfigValues["token_hold_ms"]
 				local hold_sec = if type(raw_ms) == "number" and raw_ms == raw_ms
-					then math.clamp(raw_ms / 1000, 0.05, 1.0)
-					else 0.30
+					then math.clamp(raw_ms / 1000, 0.05, 2.0)
+					else 0.50
 				if not arrived_at then
 					arrived_at = os.clock()
 				elseif (os.clock() - arrived_at) >= hold_sec then
@@ -21147,8 +21147,8 @@ Manager.Add("dupedtokens", function(context)
 				humanoid:Move(Vector3.zero, false)
 				local raw_ms = ConfigValues["token_hold_ms"]
 				local hold_sec = if type(raw_ms) == "number" and raw_ms == raw_ms
-					then math.clamp(raw_ms / 1000, 0.05, 1.0)
-					else 0.30
+					then math.clamp(raw_ms / 1000, 0.05, 2.0)
+					else 0.50
 				if not arrived_at then
 					arrived_at = os.clock()
 				elseif (os.clock() - arrived_at) >= hold_sec then
@@ -32861,6 +32861,12 @@ end
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
 	{
+		Version = "v1.17.5 (Atlas Clean — Extended Token Hold Dwell)",
+		Changes = {
+			"Raised token_hold_ms default 300 -> 500 ms and max 1000 -> 2000 ms across Settings -> Movement, movement/init.luau (Tween HoldAt & WalkSpeed hold), and duped/{19,20,22}.luau (still exits immediately on Collect/Destroy)",
+		},
+	},
+	{
 		Version = "v1.17.4 (Atlas Clean — Hive Balloon Convert nearHive & TimerDur Fix)",
 		Changes = {
 			"Fixed 1.convert.luau calling GlideTo when tween_enabled=true and tween_farm=false (GlideTo silently returned false, leaving player 10-12 studs from hive outside BSS's 10-stud nearHive radius); now falls back to WalkTo(..., 4) whenever still >8 XZ studs from Platform",
@@ -35345,7 +35351,7 @@ return UI.Tab("Settings", Utils.SettingsIcon, {
 		UI.Slider("WalkSpeed", "walkspeed_value", 16, 120, 60, {
 			Indent = true,
 		}),
-		UI.Slider("Token Hold Dwell (ms)", "token_hold_ms", 50, 1000, 300, {
+		UI.Slider("Token Hold Dwell (ms)", "token_hold_ms", 50, 2000, 500, {
 			Tooltip = "Max wait on each token to confirm server collection (exits immediately once collected)",
 		}),
 	}, { Enabled = true }),

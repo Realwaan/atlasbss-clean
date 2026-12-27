@@ -1,5 +1,11 @@
 return {
 	{
+		Version = "v1.17.5 (Atlas Clean — Extended Token Hold Dwell)",
+		Changes = {
+			"Raised token_hold_ms default 300 -> 500 ms and max 1000 -> 2000 ms across Settings -> Movement, movement/init.luau (Tween HoldAt & WalkSpeed hold), and duped/{19,20,22}.luau (still exits immediately on Collect/Destroy)",
+		},
+	},
+	{
 		Version = "v1.17.4 (Atlas Clean — Hive Balloon Convert nearHive & TimerDur Fix)",
 		Changes = {
 			"Fixed 1.convert.luau calling GlideTo when tween_enabled=true and tween_farm=false (GlideTo silently returned false, leaving player 10-12 studs from hive outside BSS's 10-stud nearHive radius); now falls back to WalkTo(..., 4) whenever still >8 XZ studs from Platform",

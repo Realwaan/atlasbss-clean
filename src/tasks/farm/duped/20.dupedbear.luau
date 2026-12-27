@@ -119,8 +119,8 @@ Manager.Add("dupedbear", function(context)
 				humanoid:Move(Vector3.zero, false)
 				const raw_ms = ConfigValues["token_hold_ms"]
 				const hold_sec = if type(raw_ms) == "number" and raw_ms == raw_ms
-					then math.clamp(raw_ms / 1000, 0.05, 1.0)
-					else 0.30
+					then math.clamp(raw_ms / 1000, 0.05, 2.0)
+					else 0.50
 				if not arrived_at then
 					arrived_at = os.clock()
 				elseif (os.clock() - arrived_at) >= hold_sec then
