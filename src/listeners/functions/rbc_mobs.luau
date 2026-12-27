@@ -141,8 +141,8 @@ const function get_existing()
 			const bucket = (
 				string.find(name, "Cogmower") and (gold and GoldCog or (party and PartyCog) or Cog)
 				or string.find(name, "Cogturret") and (party and PartyCogTurret or CogTurret)
-				or string.find(name, "Mechsquito") and (party and PartyMech or Mech)
 				or string.find(name, "Mega Mechsquito") and (party and PartyMegaMech or MegaMech)
+				or string.find(name, "Mechsquito") and (party and PartyMech or Mech)
 			)
 
 			if bucket then

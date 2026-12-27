@@ -8,7 +8,7 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Tab | Named controls | Code reference | No match | Input or display tested | Limited |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Home | 6 | 6 | 0 | 6 | 0 |
-| Farming | 93 | 93 | 0 | 92 | 1 |
+| Farming | 93 | 92 | 1 | 92 | 1 |
 | Combat | 59 | 59 | 0 | 59 | 0 |
 | Quests | 48 | 48 | 0 | 48 | 0 |
 | Planters | 129 | 129 | 0 | 129 | 0 |
@@ -17,9 +17,9 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Webhook | 22 | 22 | 0 | 22 | 0 |
 | Settings | 39 | 39 | 0 | 39 | 0 |
 | Config | 15 | 15 | 0 | 15 | 0 |
-| **Production** | **562** | **562** | **0** | **561** | **1** |
+| **Production** | **562** | **561** | **1** | **561** | **1** |
 
-**100.0%** of named production controls have matching references. The table excludes 138 modal settings and 2 gear buttons listed separately below.
+**99.8%** of named production controls have matching references. The table excludes 138 modal settings and 2 gear buttons listed separately below.
 
 - **Input** checks the switch, slider, text or color input callback. **Selection** exercises a dropdown option.
 - **Dispatch** runs a test callback for the button. **Update** refreshes a label with a test string.
@@ -54,7 +54,7 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Farm Coconuts | `coconuts` | switch | Input | Found |
 | Farm Combo Coconuts | `combo` | switch | Input | Found |
 | Maximum Combo Amount | `combo_amount` | slider | Input | Found |
-| Change Field (Alt) | `combo_field` | switch | Input | Found |
+| Change Field (Alt) | `combo_field` | switch | Input | No match |
 | Instant Convert Type | `convert_allowed_instants` | dropdown | Selection | Found |
 | Convert Hive Balloon | `convert_balloon` | switch | Input | Found |
 | Convert Balloon At (blessing minutes) | `convert_balloon_at` | slider | Input | Found |

@@ -111,6 +111,7 @@ pcall(
 )
 pcall(AlertsToggle, StateConfig.duped_tokens == true or StateConfig.quest_duped_tokens == true)
 pcall(PassivesToggle, StateConfig.xflame == true or StateConfig.scorching == true)
+Manager.EnabledTasks.interrupt = if StateConfig.scorching == true or StateConfig.pop_star == true or StateConfig.gummy_star == true then true else nil
 Manager.EnabledTasks.overlap = if StateConfig.balloons == true or StateConfig.marks == true then true else nil
 
 if type(StateConfig.follow) == "string" and StateConfig.follow ~= "" and StateConfig.follow ~= "None" then

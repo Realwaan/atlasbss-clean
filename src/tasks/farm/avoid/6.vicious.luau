@@ -24,7 +24,8 @@ Manager.Add("avoidvicious", function(context)
 	context.Origin = vicious.Root.Position
 	context.Range = 30
 
-	local thorn = workspace.Particles.WTs:FindFirstChild("WaitingThorn")
+	const wts = workspace.Particles:FindFirstChild("WTs")
+	local thorn = if wts then wts:FindFirstChild("WaitingThorn") else nil
 	if thorn and thorn:IsA("BasePart") then
 		context.Loot = true
 		context.Origin = thorn.Position + Vector3.new(0, 0, 5)

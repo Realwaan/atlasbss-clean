@@ -1,5 +1,15 @@
 return {
 	{
+		Version = "v1.17.0 (Atlas Clean — Full-Codebase Audit Wave 1: Critical Dead Features & Crashes)",
+		Changes = {
+			"Fixed movement/face.luau ShiftLock() always returning false (unblocks Diamond1/2/3 path handlers); guarded getconnections(...)[1].Function in monsters, tokens, particles, blooms, duped, and marks with lazy retry inside toggle functions",
+			"Fixed rbc_mobs.luau matching Mechsquito before Mega Mechsquito; fixed secure_call.luau restoring only replaced upvalues via pairs(snapshot) (preserves mutated non-script upvalues & nil holes); fixed FarmParticle expiry clearing entry.Bucket1[id] alongside Bucket2",
+			"Fixed token_telemetry.luau AttemptedConfirmed (excludes passive/Token Link Collects from AttemptedConfirmed/Attempted ratio) and updated Diagnostics Probe #14",
+			"Fixed Red/Duped/Passives/Menus: 2.menus.luau De Morgan cancel/Present guard; enabled interrupt task for Scorching/Pop/Gummy Star + xflame/xflamelineup/precisemaintain wiring; 20.dupedbear.luau data.Icon lookup; 19.dupedsmiley.luau smiley_* keys, scorching condition & single-count marks; 30.flames.luau Flame Heat remaining duration + particles.luau LocalFlames A='N'/'D' & FID map; guarded Dark Heat nil TimerDur & WTs folder; invalidated stale current_aphid across field switch; removed dead combococonutfield CancelTask1 branch",
+			"Fixed fallback/cancel return semantics across 15.preciseavoid, 14.xflamelineup, 19.dupedsmiley, 20.dupedbear, 22.dupedtokens, 23.coconuts, 13.xflame, 18.precise, and falling/farm stuck exit",
+		},
+	},
+	{
 		Version = "v1.16.1 (Atlas Clean — Blue Hive & Balloon Convert Root-Cause Pack)",
 		Changes = {
 			"Fixed 1.convert.luau: decoupled convert_balloon from StateConfig.balloons; fixed inverted should_convert_balloon_with_bag() (now checks Bubble Bloat MaxDur=9000 via TimerStart/TimerDur w/ GUI fallback); ignored empty { Pollen = 0 } HiveBalloon stubs; preserved balloon_session loop until balloon empties; targeted Platform.Position (<=8 XZ studs for BSS nearHive); guarded whirligig/reset when already at hive & Cancelled2 on exit wait",

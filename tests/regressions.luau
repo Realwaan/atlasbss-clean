@@ -3622,4 +3622,296 @@ check("v1.16.1: Balloon convert decoupled + bloat fix, overlap sync, nearest fac
 	Vector3 = saved_v3
 end)
 
+check("v1.17.0: Wave 1 critical dead features, remotes, Red/Duped, telemetry & return semantics", function()
+	local saved_v3 = Vector3
+	local saved_enum = Enum
+	local saved_uis_fn = firesignal
+	local saved_getconn = getconnections
+	local saved_hook = hookfunction
+	local saved_newc = newcclosure
+	local saved_ws_find = workspace.FindFirstChild
+	local saved_ws_time = workspace.GetServerTimeNow
+	local saved_buff_tile = MOCK_REMOTES.GetBuffTile
+	local saved_buff_info = MOCK_REMOTES.GetBuffInfo
+	local saved_svc = MODS["@s/services"]
+	local saved_mov = MODS["@s/movement"]
+	local saved_gf = MODS["@s/tasks/farm/get_field"]
+	local saved_cr = MODS["@s/tasks/farm/check_range"]
+	local saved_hit = MODS["@s/utils/hit"]
+	local saved_walk = MODS["@s/movement/walk"]
+	local saved_bear = MODS["@s/utils/constants/bear_morph"]
+	local saved_smiley_c = MODS["@s/utils/constants/smiley"]
+	local saved_cfg = {}
+	for _, k in {
+		"flames", "scorching", "scorching_score", "xflame", "xflame_tokens",
+		"smiley", "smiley_scorching", "smiley_scorching_min", "smiley_marks", "smiley_marks_min",
+		"smiley_inspire", "smiley_inspire_min", "smiley_love", "smiley_morph", "smiley_duped",
+		"tween_enabled", "tween_farm", "tween_speed", "coconuts", "convert_coconut_stand", "convert_coconut_stand_at",
+	} do
+		saved_cfg[k] = Config.Values[k]
+	end
+	local saved_root = MockState.Root
+	local saved_hum = MockState.Humanoid
+	local saved_fname = MockState.FieldName
+	local saved_fpos = MockState.FieldPosition
+	local saved_fsize = MockState.FieldSize
+	local saved_cancel = MockState.Context.Cancelled
+	local saved_cancel2 = MockState.Context.Cancelled2
+	local items = MODS["@s/listeners/state"].Items
+	local registered = {}
+	local saved_add = MockManager.Add
+	MockManager.Add = function(name, fn) registered[name] = fn end
+
+	local function mkv3(x, y, z)
+		local v = { X = x, Y = y, Z = z }
+		return setmetatable(v, {
+			__sub = function(a, b) return mkv3(a.X - b.X, a.Y - b.Y, a.Z - b.Z) end,
+			__add = function(a, b) return mkv3(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end,
+			__index = function(self, k)
+				if k == "Magnitude" then return math.sqrt(self.X * self.X + self.Y * self.Y + self.Z * self.Z) end
+			end,
+		})
+	end
+	Vector3 = { new = mkv3, zero = mkv3(0, 0, 0) }
+	Enum = Enum or {}
+	Enum.MouseBehavior = { LockCenter = "LockCenter", Default = "Default" }
+	Enum.ControlMode = { MouseLockSwitch = "MouseLockSwitch" }
+
+	-- 1. movement/face.luau ShiftLock returns actual boolean state
+	local mb = "Default"
+	local click_btn = { IsA = function(_, c) return c == "GuiButton" end, MouseButton1Click = "click" }
+	local gui_container = { FindFirstChild = function(_, n) return if n == "ShiftLockButton" then click_btn else nil end }
+	local mock_player = {
+		UserId = 1,
+		PlayerGui = { FindFirstChild = function(_, n) return if n == "BottomLeftControl" then gui_container else nil end },
+		CoreStats = { Pollen = { Value = 0 }, Capacity = { Value = 1000 } },
+	}
+	MODS["@s/services"] = {
+		LocalPlayer = mock_player,
+		UserInputService = { MouseBehavior = mb },
+		RunService = { Heartbeat = { Wait = function() return true end }, PreRender = { Wait = function() return 0.05 end } },
+	}
+	MODS["@s/movement/walk"] = { Stopped = function() return false end }
+	firesignal = function()
+		mb = "LockCenter"
+		MODS["@s/services"].UserInputService.MouseBehavior = mb
+	end
+	local face_mod = load_mod("movement/face", "@s/movement/face")
+	assert(face_mod.ShiftLock(true) == true, "ShiftLock(true) must return true when lock engages")
+	assert(face_mod.ShiftLock(false) == false, "ShiftLock(false) must return false if state did not change")
+
+	-- 2. token_telemetry.luau: passive Collect does NOT inflate AttemptedConfirmed/Attempted
+	local tt = load_mod("utils/token_telemetry", "@s/utils/token_telemetry")
+	tt.Reset()
+	tt.RecordSpawn(101, mkv3(0, 0, 0), 5, "WalkSpeed")
+	tt.RecordAttempt(101, mkv3(0, 0, 0), "WalkSpeed")
+	tt.RecordCollect(101, "WalkSpeed")
+	tt.RecordSpawn(102, mkv3(5, 0, 0), 5, "WalkSpeed")
+	-- unattempted passive Token Link pickup
+	tt.RecordCollect(102, "WalkSpeed")
+	local snap = tt.GetSnapshot()
+	assert(snap.WalkSpeed.Attempted == 1 and snap.WalkSpeed.AttemptedConfirmed == 1 and snap.WalkSpeed.Confirmed == 2,
+		string.format("Passive collect inflated AttemptedConfirmed: att=%d attConf=%d conf=%d",
+			snap.WalkSpeed.Attempted, snap.WalkSpeed.AttemptedConfirmed, snap.WalkSpeed.Confirmed))
+
+	-- 3. 20.dupedbear.luau matches data.Icon (full rbxassetid) & empty bucket returns true
+	MODS["@s/utils/constants/bear_morph"] = { ["Brown Bear"] = "rbxassetid://111" }
+	MODS["@s/tasks/farm/get_field"] = function() return "Sunflower Field" end
+	MODS["@s/tasks/farm/check_range"] = function() return true end
+	MODS["@s/utils/hit"] = function() return false end
+	local glide_target = nil
+	MODS["@s/movement/tween"] = { GlideTo = function(pos) glide_target = pos; return true end }
+	MockState.FieldName = "Sunflower Field"
+	MockState.FieldPosition = mkv3(0, 0, 0)
+	MockState.FieldSize = mkv3(100, 10, 100)
+	MockState.Root = { Position = mkv3(0, 0, 0) }
+	MockState.Humanoid = { WalkSpeed = 30, Move = function() end }
+	MockState.Context.Cancelled = false
+	MockState.Context.Cancelled2 = false
+	Config.Set("tween_enabled", true, true)
+	Config.Set("tween_farm", true, true)
+	Config.Set("tween_speed", 60, true)
+	MOCK_REMOTES.GetBuffInfo = function() return nil end
+	items.DupedBear = {}
+	load_mod("tasks/farm/duped/20.dupedbear", "@s/tasks/farm/duped/20.dupedbear")
+	assert(registered.dupedbear({}) == true, "Empty dupedbear bucket must return true")
+	items.DupedBear[1] = { Position = mkv3(10, 0, 0), Icon = "rbxassetid://111", End = os.clock() + 10 }
+	assert(registered.dupedbear({}) == true and glide_target ~= nil and glide_target.X == 10,
+		"20.dupedbear must match data.Icon (not IconId) and glide to bear token")
+
+	-- 4. 19.dupedsmiley.luau honors smiley_* keys, scorching condition, and single-count marks
+	MODS["@s/utils/constants/smiley"] = {
+		{ title = "Scorching", value = "scorching" },
+		{ title = "Marks", value = "marks" },
+		{ title = "Love", value = "love" },
+	}
+	Config.Set("smiley", true, true)
+	Config.Set("smiley_love", false, true) -- disabled -> must NOT block
+	Config.Set("smiley_scorching", true, true)
+	Config.Set("smiley_scorching_min", 50, true)
+	Config.Set("smiley_marks", true, true)
+	Config.Set("smiley_marks_min", 2, true)
+	MOCK_REMOTES.GetBuffInfo = function(name)
+		if name == "Scorching Star Aura" then return os.time(), 60 end
+		return nil
+	end
+	items.Mark = { [1] = { Position = mkv3(0, 0, 0) } }
+	items.PreciseMark = { [1] = true } -- same mark, must NOT double count to 2!
+	items.DupedSmiley = { [9] = { Position = mkv3(15, 0, 0), End = os.clock() + 20 } }
+	glide_target = nil
+	load_mod("tasks/farm/duped/19.dupedsmiley", "@s/tasks/farm/duped/19.dupedsmiley")
+	registered.dupedsmiley({})
+	assert(glide_target == nil, "19.dupedsmiley must NOT double-count PreciseMark (only 1 real mark < min 2)")
+	items.Mark[2] = { Position = mkv3(2, 0, 0) }
+	registered.dupedsmiley({})
+	assert(glide_target ~= nil and glide_target.X == 15, "19.dupedsmiley must accept scorching>=50 & marks==2 with love disabled")
+
+	-- 5. 30.flames.luau uses Flame Heat remaining duration & particles.luau handles LocalFlames A="N"/"D"
+	local fp_target = nil
+	local cur_flame_tile = { TimerStart = 982, TimerDur = 20 } -- 2s left (<= 4)
+	MODS["@s/movement"] = { FarmParticle = function(pos) fp_target = pos; return true end }
+	workspace.GetServerTimeNow = function() return 1000 end
+	Config.Set("flames", true, true)
+	Config.Set("scorching", false, true)
+	MOCK_REMOTES.GetBuffTile = function(name)
+		if name == "Flame Heat" then return cur_flame_tile end
+		return nil
+	end
+	local fpos = mkv3(4, 0, 4)
+	items.Flame = { [mkv3(6, 0, 0)] = { Active = true, Position = mkv3(6, 0, 0), End = os.clock() + 8 } }
+	load_mod("tasks/farm/red/30.flames", "@s/tasks/farm/red/30.flames")
+	assert(registered.flames({}) == true and fp_target ~= nil, "30.flames must farm when Flame Heat has <=4s left")
+	fp_target = nil
+	cur_flame_tile = { TimerStart = 995, TimerDur = 20 } -- 15s left (> 4)
+	assert(registered.flames({}) == true and fp_target == nil, "30.flames must skip when Flame Heat has >4s left")
+
+	local hooked_fx = nil
+	getconnections = function() return { { Function = function() end } } end
+	hookfunction = function(_, fn) hooked_fx = fn; return function() end end
+	newcclosure = function(fn) return fn end
+	table.clear(items.Flame)
+	load_mod("listeners/functions/particles", "@s/listeners/functions/particles_v117")
+	assert(hooked_fx ~= nil)
+	hooked_fx("LocalFlames", { A = "N", FID = 77, PID = 1, P = fpos, T = 8, D = false })
+	assert(items.Flame[fpos] ~= nil, "LocalFlames A='N' must register flame")
+	hooked_fx("LocalFlames", { A = "D", FID = 77 })
+	assert(items.Flame[fpos] == nil, "LocalFlames A='D' with FID must delete flame cleanly without crashing")
+
+	-- 6. 25.prioritytoken.luau tolerates Dark Heat tile with nil TimerDur
+	MOCK_REMOTES.GetBuffTile = function() return { TimerStart = nil, TimerDur = nil } end
+	items.Token = {}
+	items.BuffToken = { [501] = { Name = "Dark Heat", Pos = mkv3(3, 0, 0), End = os.clock() + 5 } }
+	MODS["@s/tasks/farm/tokens/25.prioritytoken"] = nil
+	local pt_ok, pt_err = pcall(function()
+		load_mod("tasks/farm/tokens/25.prioritytoken", "@s/tasks/farm/tokens/25.prioritytoken")
+		if registered.prioritytoken then registered.prioritytoken({}) end
+	end)
+	assert(pt_ok, "25.prioritytoken crashed on Dark Heat nil TimerDur: " .. tostring(pt_err))
+
+	-- 7. 6.vicious.luau missing WTs folder & 7.aphid.luau stale field invalidation
+	workspace.Particles = { FindFirstChild = function() return nil end }
+	items.Avoid = {}
+	items.Vicious = { Field = "Sunflower Field", Root = { Position = mkv3(5, 0, 5) } }
+	load_mod("tasks/farm/avoid/6.vicious", "@s/tasks/farm/avoid/6.vicious")
+	assert(registered.avoidvicious({}) == true, "6.vicious must not crash when WTs is missing")
+	local aphid_a = { Parent = {} }
+	local aphid_b = { Parent = {} }
+	items.Aphid = {
+		[aphid_a] = { Field = "Sunflower Field", Root = { Position = mkv3(1, 0, 0) } },
+		[aphid_b] = { Field = "Pine Tree Forest", Root = { Position = mkv3(99, 0, 0) } },
+	}
+	load_mod("tasks/farm/avoid/7.aphid", "@s/tasks/farm/avoid/7.aphid")
+	local ctx1 = {}
+	registered.avoidaphid(ctx1)
+	assert(ctx1.Origin and ctx1.Origin.X == 1)
+	MockState.FieldName = "Pine Tree Forest"
+	local ctx2 = {}
+	registered.avoidaphid(ctx2)
+	assert(ctx2.Origin and ctx2.Origin.X == 99, "7.aphid must switch away from stale aphid on field change")
+
+	-- 8. 23.coconuts empty bucket returns true & 14.xflamelineup reads Scorching Star Aura
+	local saved_route = MODS["@s/tasks/farm/falling/route"]
+	MODS["@s/tasks/farm/falling/route"] = function() return true end
+	items.Coconut = {}
+	load_mod("tasks/farm/falling/23.coconuts", "@s/tasks/farm/falling/23.coconuts")
+	assert(registered.coconuts({}) == true, "23.coconuts empty bucket must return true")
+	MODS["@s/tasks/farm/falling/route"] = saved_route
+	items.XFlame = 20
+	items.Scorching = 0
+	items.Precise = {}
+	MOCK_REMOTES.GetBuffInfo = function(n) if n == "Scorching Star Aura" then return os.time(), 10 end return nil end
+	MockManager.EnabledTasks.precise = true
+	load_mod("tasks/farm/red/14.xflamelineup", "@s/tasks/farm/red/14.xflamelineup")
+	assert(registered.xflamelineup({}) == true, "14.xflamelineup empty bucket must return true")
+
+	-- 9. listeners/functions/rbc_mobs.luau Mega Mechsquito order inside get_existing()
+	local rbc_src = FILES["listeners/functions/rbc_mobs"]
+	local ge_start = assert(rbc_src:find("const function get_existing()", 1, true))
+	local idx_mega = rbc_src:find('"Mega Mechsquito"', ge_start, true)
+	local idx_norm = rbc_src:find('"Mechsquito"', ge_start, true)
+	assert(idx_mega and idx_norm and idx_mega < idx_norm, "rbc_mobs must check Mega Mechsquito before Mechsquito")
+
+	-- 10. tasks/main/2.menus.luau De Morgan guard & passives.luau idempotent enable
+	local menus_src = FILES["tasks/main/2.menus"]
+	assert(menus_src:find("if not first and not found_cancel then", 1, true) ~= nil, "2.menus De Morgan fix missing")
+	local saved_listeners = MODS["@s/core/listeners"]
+	local saved_events = MOCK_REMOTES.Events
+	local pass_conn_count, pass_disc_count = 0, 0
+	MODS["@s/core/listeners"] = {
+		_m = {},
+		Get = function(k) return MODS["@s/core/listeners"]._m[k] end,
+		Add = function(k, c) pass_conn_count += 1; MODS["@s/core/listeners"]._m[k] = c end,
+		Disconnect = function(k) if MODS["@s/core/listeners"]._m[k] then pass_disc_count += 1; MODS["@s/core/listeners"]._m[k] = nil end end,
+	}
+	MOCK_REMOTES.Events = { PlayerAbilityEvent = { OnClientEvent = { Connect = function() return { Disconnect = function() end } end } } }
+	local pass_toggle = load_mod("listeners/events/passives", "@s/listeners/events/passives")
+	pass_toggle(true)
+	pass_toggle(true)
+	assert(pass_conn_count == 1 and pass_disc_count == 0, "passives(true) called twice must not disconnect itself")
+	MODS["@s/core/listeners"] = saved_listeners
+	MOCK_REMOTES.Events = saved_events
+
+	-- Restore
+	items.DupedBear = {}
+	items.DupedSmiley = {}
+	items.Mark = {}
+	items.PreciseMark = {}
+	items.Flame = {}
+	items.BuffToken = {}
+	items.Vicious = nil
+	items.Aphid = {}
+	items.Coconut = {}
+	items.Precise = {}
+	items.XFlame = nil
+	items.Scorching = nil
+	firesignal = saved_uis_fn
+	getconnections = saved_getconn
+	hookfunction = saved_hook
+	newcclosure = saved_newc
+	workspace.FindFirstChild = saved_ws_find
+	workspace.GetServerTimeNow = saved_ws_time
+	workspace.Particles = nil
+	MOCK_REMOTES.GetBuffTile = saved_buff_tile
+	MOCK_REMOTES.GetBuffInfo = saved_buff_info
+	MODS["@s/services"] = saved_svc
+	MODS["@s/movement"] = saved_mov
+	MODS["@s/tasks/farm/get_field"] = saved_gf
+	MODS["@s/tasks/farm/check_range"] = saved_cr
+	MODS["@s/utils/hit"] = saved_hit
+	MODS["@s/movement/walk"] = saved_walk
+	MODS["@s/utils/constants/bear_morph"] = saved_bear
+	MODS["@s/utils/constants/smiley"] = saved_smiley_c
+	MockManager.Add = saved_add
+	MockState.Root = saved_root
+	MockState.Humanoid = saved_hum
+	MockState.FieldName = saved_fname
+	MockState.FieldPosition = saved_fpos
+	MockState.FieldSize = saved_fsize
+	MockState.Context.Cancelled = saved_cancel
+	MockState.Context.Cancelled2 = saved_cancel2
+	for k, v in pairs(saved_cfg) do Config.Set(k, v, true) end
+	Vector3 = saved_v3
+	Enum = saved_enum
+end)
+
 print("PASS_UNITS: original suite and regression checks passed")

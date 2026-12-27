@@ -8,7 +8,9 @@ const GetField = require("@s/tasks/farm/get_field")
 const CheckRange = require("@s/tasks/farm/check_range")
 const Hit = require("@s/utils/hit")
 
-const GetBuffInfo = require("@s/remotes").GetBuffInfo
+const Remotes = require("@s/remotes")
+const GetBuffInfo = Remotes.GetBuffInfo
+const GetBuffTile = Remotes.GetBuffTile
 const FarmParticle = require("@s/movement").FarmParticle
 
 const RANGE = 15
@@ -28,17 +30,22 @@ Manager.Add("flames", function(context)
 		return false
 	end
 
-	const flame = if StateConfig.flames then GetBuffInfo("Flame Heat") else nil
+	const now_sec = if workspace and type(workspace.GetServerTimeNow) == "function"
+		then workspace:GetServerTimeNow()
+		else os.time()
+	const flame_tile = if StateConfig.flames then GetBuffTile("Flame Heat") else nil
+	const flame_rem = if flame_tile and type(flame_tile.TimerStart) == "number" and type(flame_tile.TimerDur) == "number"
+		then (flame_tile.TimerDur - (now_sec - flame_tile.TimerStart))
+		else 0
 	local _, scorching
 
 	if StateConfig.scorching then
 		_, scorching = GetBuffInfo("Scorching Star Aura")
 	end
 
-	if
-		(not flame or os.time() - flame <= 4)
-		and (not scorching or StateConfig.scorching_score ~= 0 and scorching >= StateConfig.scorching_score)
-	then
+	-- Only skip when Flame Heat is comfortably topped up (or flames off) AND scorching isn't hungry
+	const flame_full = not StateConfig.flames or (flame_tile ~= nil and flame_rem > 4)
+	if flame_full and (not scorching or StateConfig.scorching_score ~= 0 and scorching >= StateConfig.scorching_score) then
 		return true
 	end
 

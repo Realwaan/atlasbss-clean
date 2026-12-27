@@ -33,7 +33,7 @@ end
 if _G.dev == nil then _G.dev = false end
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.16.1"
+return "Atlas Clean v1.17.0"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -10648,6 +10648,7 @@ local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 local Listeners = __ATLAS_REQUIRE("@s/core/listeners")
 
 local Manager = __ATLAS_REQUIRE("@s/core/manager")
+local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 local CancelTask2 = Manager.CancelTask2
 
 local function on_event(passives)
@@ -10658,9 +10659,16 @@ local function on_event(passives)
 			if action == "Use" then
 				Items.XFlame = nil
 				Items.XFlameActive = os.clock() + 12
+				if StateConfig.xflame then
+					Manager.EnabledTasks.xflame = true
+				end
 				CancelTask2("xflame")
 			elseif action == "Update" then
 				Items.XFlame = data.Values[1]
+				if StateConfig.xflame then
+					Manager.EnabledTasks.xflame = true
+					Manager.EnabledTasks.xflamelineup = true
+				end
 				CancelTask2("xflamelineup")
 			elseif action == "Remove" then
 				Items.XFlame = nil
@@ -10670,6 +10678,9 @@ local function on_event(passives)
 
 			if action == "Update" then
 				Items.Scorching = data.Values[1]
+				if StateConfig.xflame then
+					Manager.EnabledTasks.xflamelineup = true
+				end
 				CancelTask2("xflamelineup")
 			elseif action == "Remove" or action == "Use" then
 				Items.Scorching = nil
@@ -10679,9 +10690,11 @@ local function on_event(passives)
 end
 
 return function(enabled)
-	if enabled and not Listeners.Get("passives") then
-		local event = Events.PlayerAbilityEvent.OnClientEvent
-		Listeners.Add("passives", event:Connect(on_event))
+	if enabled then
+		if not Listeners.Get("passives") then
+			local event = Events.PlayerAbilityEvent.OnClientEvent
+			Listeners.Add("passives", event:Connect(on_event))
+		end
 	else
 		Items.XFlame = nil
 		Items.XFlameActive = nil
@@ -10963,10 +10976,25 @@ local function first_conn_fn(ev)
 	return nil
 end
 
-local func_spawn = first_conn_fn((Events).PoppablePlant_Spawn)
-local func_update = first_conn_fn((Events).PoppablePlant_Update)
-local func_remove = first_conn_fn((Events).PoppablePlant_Remove)
-local func_init = first_conn_fn((Events).PoppablePlant_InitPlants)
+local func_spawn = nil
+local func_update = nil
+local func_remove = nil
+local func_init = nil
+
+local function ensure_funcs()
+	if not func_spawn then
+		func_spawn = first_conn_fn((Events).PoppablePlant_Spawn)
+	end
+	if not func_update then
+		func_update = first_conn_fn((Events).PoppablePlant_Update)
+	end
+	if not func_remove then
+		func_remove = first_conn_fn((Events).PoppablePlant_Remove)
+	end
+	if not func_init then
+		func_init = first_conn_fn((Events).PoppablePlant_InitPlants)
+	end
+end
 
 local orig_spawn
 local orig_update
@@ -11078,6 +11106,9 @@ end
 
 return function(enabled)
 	local needed = is_blooms_needed(enabled)
+	if needed then
+		ensure_funcs()
+	end
 
 	if func_spawn and func_update and func_remove then
 		local hooked = isfunctionhooked(func_spawn)
@@ -11139,10 +11170,25 @@ local function first_conn_fn(signal)
 	return if ok and type(conns) == "table" and conns[1] then conns[1].Function else nil
 end
 
-local func_create = first_conn_fn(if Events and Events.DupedTokenCreate then Events.DupedTokenCreate.OnClientEvent else nil)
-local func_destroy = first_conn_fn(if Events and Events.DupedTokenDestroy then Events.DupedTokenDestroy.OnClientEvent else nil)
-local func_charge = first_conn_fn(if Events and Events.DupedTokenCharge then Events.DupedTokenCharge.OnClientEvent else nil)
-local func_uncharge = first_conn_fn(if Events and Events.DupedTokenUncharge then Events.DupedTokenUncharge.OnClientEvent else nil)
+local func_create = nil
+local func_destroy = nil
+local func_charge = nil
+local func_uncharge = nil
+
+local function ensure_funcs()
+	if not func_create then
+		func_create = first_conn_fn(if Events and Events.DupedTokenCreate then Events.DupedTokenCreate.OnClientEvent else nil)
+	end
+	if not func_destroy then
+		func_destroy = first_conn_fn(if Events and Events.DupedTokenDestroy then Events.DupedTokenDestroy.OnClientEvent else nil)
+	end
+	if not func_charge then
+		func_charge = first_conn_fn(if Events and Events.DupedTokenCharge then Events.DupedTokenCharge.OnClientEvent else nil)
+	end
+	if not func_uncharge then
+		func_uncharge = first_conn_fn(if Events and Events.DupedTokenUncharge then Events.DupedTokenUncharge.OnClientEvent else nil)
+	end
+end
 
 local orig_create
 local orig_destroy
@@ -11253,6 +11299,9 @@ local function on_uncharge(id)
 end
 
 return function(enabled)
+	if enabled then
+		ensure_funcs()
+	end
 	if func_create and func_destroy and func_charge and func_uncharge then
 		local hooked = isfunctionhooked(func_create)
 
@@ -11314,7 +11363,13 @@ local function first_conn_fn(signal)
 	return if ok and type(conns) == "table" and conns[1] then conns[1].Function else nil
 end
 
-local func = first_conn_fn(if Events and Events.StationEvent then Events.StationEvent.OnClientEvent else nil)
+local func = nil
+
+local function ensure_func()
+	if not func then
+		func = first_conn_fn(if Events and Events.StationEvent then Events.StationEvent.OnClientEvent else nil)
+	end
+end
 local original
 
 local function on_event(t, name, ...)
@@ -11377,6 +11432,9 @@ local function on_event(t, name, ...)
 end
 
 return function(enabled)
+	if enabled then
+		ensure_func()
+	end
 	if func then
 		local hooked = isfunctionhooked(func)
 
@@ -11405,7 +11463,10 @@ local Hooks = StateHooks.List
 local KillTimes = StateHooks.Items.KillTime
 
 local Events = __ATLAS_REQUIRE("@s/remotes").Events
-local func = getconnections(Events.ServerMonsterEvent.OnClientEvent)[1].Function
+local conns = if type(getconnections) == "function" and Events and Events.ServerMonsterEvent
+	then getconnections(Events.ServerMonsterEvent.OnClientEvent)
+	else nil
+local func = if type(conns) == "table" and conns[1] then conns[1].Function else nil
 local original
 
 local function on_event(data, ...)
@@ -11507,7 +11568,11 @@ local server_time = workspace.ServerTime
 local clock = os.clock
 
 local Events = __ATLAS_REQUIRE("@s/remotes").Events
-local func = getconnections(Events.LocalFX.OnClientEvent)[1].Function
+local conns = if type(getconnections) == "function" and Events and Events.LocalFX
+	then getconnections(Events.LocalFX.OnClientEvent)
+	else nil
+local func = if type(conns) == "table" and conns[1] then conns[1].Function else nil
+local flame_id_to_pos = {}
 local original
 
 local petal_collected_ev = (Events).PetalCollected
@@ -11698,12 +11763,7 @@ local function on_event(name, t)
 					}
 
 					EnabledTasks.combo = true
-					if StateConfig.combo_field then
-						EnabledTasks.combococonutfield = true
-						CancelTask1("combococonutfield")
-					else
-						CancelTask2("combo")
-					end
+					CancelTask2("combo")
 				elseif StateConfig.coconuts or StateConfig.convert_coconut_stand then
 					local now = clock()
 					Coconuts[data.Pos] = {
@@ -11756,6 +11816,7 @@ local function on_event(name, t)
 
 					EnabledTasks.precise = true
 					EnabledTasks.preciseavoid = true
+					EnabledTasks.precisemaintain = true
 					CancelTask2("preciseavoid")
 				end
 			end
@@ -11777,30 +11838,46 @@ local function on_event(name, t)
 		end
 	elseif name == "LocalFlames" then
 		local data = t
+		local action = (data).A
+		local fid = (data).FID
 
-		if data.PID == Player.UserId and (StateConfig.flames or StateConfig.scorching or StateConfig.face_fires) then
-			local id = data.P
-			local flame = Flames[id]
-			local end_time = clock() + math.min(data.T, 12)
-
-			if not flame then
-				Flames[id] = {
-					Active = true,
-					Position = id,
-
-					Dark = data.D,
-					End = end_time,
-				}
-
-				EnabledTasks.flames = true
-				if StateConfig.scorching then
-					CancelTask2("xflame")
+		if action == "D" then
+			if fid ~= nil then
+				local old_pos = flame_id_to_pos[fid]
+				if old_pos then
+					flame_id_to_pos[fid] = nil
+					Flames[old_pos] = nil
 				end
-				CancelTask2("flames")
-			else
-				flame.Active = true
-				flame.Dark = data.D
-				flame.End = end_time
+			end
+		elseif (action == nil or action == "N") and data.PID == Player.UserId and type(data.T) == "number" and (StateConfig.flames or StateConfig.scorching or StateConfig.face_fires) then
+			local id = data.P
+			if id then
+				local flame = Flames[id]
+				local end_time = clock() + math.min(data.T, 12)
+				if fid ~= nil then
+					flame_id_to_pos[fid] = id
+				end
+
+				if not flame then
+					Flames[id] = {
+						Active = true,
+						Position = id,
+
+						Dark = data.D,
+						End = end_time,
+					}
+
+					EnabledTasks.flames = true
+					if StateConfig.scorching then
+						EnabledTasks.xflame = true
+						CancelTask2("xflame")
+					end
+					CancelTask2("flames")
+				else
+					flame.Active = true
+					flame.Dark = data.D
+					flame.End = end_time
+				end
 			end
 		end
 
@@ -11996,8 +12073,8 @@ local function get_existing()
 			local bucket = (
 				string.find(name, "Cogmower") and (gold and GoldCog or (party and PartyCog) or Cog)
 				or string.find(name, "Cogturret") and (party and PartyCogTurret or CogTurret)
-				or string.find(name, "Mechsquito") and (party and PartyMech or Mech)
 				or string.find(name, "Mega Mechsquito") and (party and PartyMegaMech or MegaMech)
+				or string.find(name, "Mechsquito") and (party and PartyMech or Mech)
 			)
 
 			if bucket then
@@ -12116,7 +12193,10 @@ local buff_tokens = {
 }
 
 local Events = __ATLAS_REQUIRE("@s/remotes").Events
-local func = getconnections(Events.CollectibleEvent.OnClientEvent)[1].Function
+local conns = if type(getconnections) == "function" and Events and Events.CollectibleEvent
+	then getconnections(Events.CollectibleEvent.OnClientEvent)
+	else nil
+local func = if type(conns) == "table" and conns[1] then conns[1].Function else nil
 local original
 
 local function on_event(name, t)
@@ -13485,6 +13565,9 @@ local function FarmParticle(
 				(tokens_id_map)[id] = nil
 				local b_any = bucket
 				b_any[id] = nil
+				if entry.Bucket1 then
+					entry.Bucket1[id] = nil
+				end
 				if entry.Bucket2 then
 					entry.Bucket2[id] = nil
 				end
@@ -13808,9 +13891,12 @@ local function ShiftLock(enabled)
 
 	if button then
 		firesignal(button.MouseButton1Click)
+		if is_enabled() ~= enabled then
+			Heartbeat:Wait()
+		end
 	end
 
-	return false
+	return is_enabled() == enabled
 end
 
 return {
@@ -18057,10 +18143,10 @@ local function Run()
 	local snap = Telemetry.GetSnapshot()
 	local summary = Telemetry.FormatSummary(if cache_ok then cache else nil)
 	local ws_bad = snap.WalkSpeed.Attempted >= 20
-		and ((snap.WalkSpeed.Confirmed / snap.WalkSpeed.Attempted) < 0.99
+		and ((snap.WalkSpeed.AttemptedConfirmed / snap.WalkSpeed.Attempted) < 0.99
 			or (snap.WalkSpeed.Unconfirmed / snap.WalkSpeed.Attempted) >= 0.01)
 	local tw_bad = snap.Tween.Attempted >= 20
-		and ((snap.Tween.Confirmed / snap.Tween.Attempted) < 0.99
+		and ((snap.Tween.AttemptedConfirmed / snap.Tween.Attempted) < 0.99
 			or (snap.Tween.Unconfirmed / snap.Tween.Attempted) >= 0.01)
 	if ws_bad or tw_bad then
 		add("Token Pickup Telemetry", "WARN", summary)
@@ -18185,10 +18271,11 @@ return function(func, mask, ...)
 
 	local sentinel = cached
 	local snapshot = debug.getupvalues(func)
+	local replaced = {}
 
-	for index = 1, #snapshot do
-		local value = snapshot[index]
+	for index, value in snapshot do
 		if typeof(value) == "Instance" and value:IsA("LuaSourceContainer") then
+			replaced[index] = value
 			debug.setupvalue(func, index, mask)
 		end
 	end
@@ -18204,8 +18291,8 @@ return function(func, mask, ...)
 		pcall(setfenv, 0, savedThreadEnv)
 	end
 
-	for index = 1, #snapshot do
-		debug.setupvalue(func, index, snapshot[index])
+	for index, orig in replaced do
+		debug.setupvalue(func, index, orig)
 	end
 
 	if not response[1] then
@@ -20001,7 +20088,8 @@ Manager.Add("avoidvicious", function(context)
 	context.Origin = vicious.Root.Position
 	context.Range = 30
 
-	local thorn = workspace.Particles.WTs:FindFirstChild("WaitingThorn")
+	local wts = workspace.Particles:FindFirstChild("WTs")
+	local thorn = if wts then wts:FindFirstChild("WaitingThorn") else nil
 	if thorn and thorn:IsA("BasePart") then
 		context.Loot = true
 		context.Origin = thorn.Position + Vector3.new(0, 0, 5)
@@ -20025,7 +20113,7 @@ local current_aphid
 local current_data
 
 Manager.Add("avoidaphid", function(context)
-	if current_aphid and not current_aphid.Parent then
+	if current_aphid and (not current_aphid.Parent or not current_data or current_data.Field ~= State.FieldName) then
 		current_aphid = nil
 		current_data = nil
 	end
@@ -20203,7 +20291,7 @@ local PreRender = RunService.PreRender
 local Heartbeat = RunService.Heartbeat
 
 local DUPED_BUCKETS = { Items.DupedBear, Items.DupedSmiley, Items.DupedTokens }
-local MARK_BUCKETS = { Items.Mark, Items.PreciseMark }
+local MARK_BUCKETS = { Items.Mark }
 
 local MAP = {
 	inspire = "Inspire",
@@ -20215,7 +20303,7 @@ local MAP = {
 Manager.Add("dupedsmiley", function(context)
 	if not next(Bucket) then
 		Manager.EnabledTasks.dupedsmiley = nil
-		return false
+		return true
 	end
 
 	-- stylua: ignore start
@@ -20227,6 +20315,9 @@ Manager.Add("dupedsmiley", function(context)
 	if Config.State.smiley then
 		for _, condition in Smiley do
 			local value = condition.value
+			if not Config.State[`smiley_{value}`] then
+				continue
+			end
 
 			if value == "morph" then
 				for morph in BearMorphIcons do
@@ -20242,8 +20333,19 @@ Manager.Add("dupedsmiley", function(context)
 			elseif value == "love" and not GetBuffInfo("Baby Love") then
 				all_conditions_met = false
 				break
+			elseif value == "scorching" then
+				local min = Config.Values.smiley_scorching_min
+				if type(min) ~= "number" then
+					continue
+				end
+
+				local _, combo = GetBuffInfo("Scorching Star Aura")
+				if not combo or combo < min then
+					all_conditions_met = false
+					break
+				end
 			elseif value == "inspire" or value == "focus" or value == "red" or value == "blue" then
-				local min = Config.Values[`{value}_min`]
+				local min = Config.Values[`smiley_{value}_min`]
 				if type(min) ~= "number" then
 					continue
 				end
@@ -20254,28 +20356,36 @@ Manager.Add("dupedsmiley", function(context)
 					break
 				end
 			elseif value == "duped" then
-				local count = 0
+				local min = Config.Values.smiley_duped_min
+				if type(min) ~= "number" then
+					continue
+				end
 
+				local count = 0
 				for _, bucket in DUPED_BUCKETS do
 					for _ in pairs(bucket) do
 						count += 1
 					end
 				end
 
-				if count < Config.State.smiley_duped_min then
+				if count < min then
 					all_conditions_met = false
 					break
 				end
 			elseif value == "marks" then
-				local count = 0
+				local min = Config.Values.smiley_marks_min
+				if type(min) ~= "number" then
+					continue
+				end
 
+				local count = 0
 				for _, bucket in MARK_BUCKETS do
 					for _ in bucket do
 						count += 1
 					end
 				end
 
-				if count < Config.State.smiley_marks_min then
+				if count < min then
 					all_conditions_met = false
 					break
 				end
@@ -20350,7 +20460,10 @@ Manager.Add("dupedsmiley", function(context)
 		local arrived_at = nil
 
 		while true do
-			if context.Cancelled or context.Cancelled2 or id and not Bucket[id] then
+			if context.Cancelled or context.Cancelled2 then
+				return false
+			end
+			if id and not Bucket[id] then
 				return true
 			end
 
@@ -20444,7 +20557,7 @@ end
 Manager.Add("dupedbear", function(context)
 	if not next(Bucket) then
 		Manager.EnabledTasks.dupedbear = nil
-		return false
+		return true
 	end
 
 	-- stylua: ignore start
@@ -20461,7 +20574,8 @@ Manager.Add("dupedbear", function(context)
 	local nearest, nearestd
 
 	for i, data in Bucket do
-		if not data.IconId or data.End - scan_now > 6 and GetBuffInfo(id_to_buff[data.IconId]) then
+		local morph = if data.Icon then id_to_buff[data.Icon] else nil
+		if not morph or (data.End - scan_now > 6 and GetBuffInfo(morph)) then
 			continue
 		end
 
@@ -20519,7 +20633,10 @@ Manager.Add("dupedbear", function(context)
 		local arrived_at = nil
 
 		while true do
-			if context.Cancelled or context.Cancelled2 or id and not Bucket[id] then
+			if context.Cancelled or context.Cancelled2 then
+				return false
+			end
+			if id and not Bucket[id] then
 				return true
 			end
 
@@ -20701,7 +20818,10 @@ Manager.Add("dupedtokens", function(context)
 		local arrived_at = nil
 
 		while true do
-			if context.Cancelled or context.Cancelled2 or id and not Bucket[id] then
+			if context.Cancelled or context.Cancelled2 then
+				return false
+			end
+			if id and not Bucket[id] then
 				return true
 			end
 
@@ -20808,7 +20928,7 @@ local Pollen = CoreStats.Pollen
 Manager.Add("coconuts", function(context)
 	if not next(Bucket) then
 		Manager.EnabledTasks.coconuts = nil
-		return false
+		return true
 	end
 
 	-- stylua: ignore start
@@ -21010,7 +21130,7 @@ return function(
 					local cur_dist = math.sqrt(cdx * cdx + cdz * cdz)
 					local expected = math.max(1.0, ws * math.max(last_move_scale, 0.2) * 0.12) * win_dt
 					if (win_start_dist - cur_dist) < expected then
-						return true
+						return false
 					end
 					win_start_dist = cur_dist
 					win_dt = 0
@@ -21890,7 +22010,7 @@ Manager.Add("xflame", function(context)
 
 				if nearest then
 					FarmParticle(nearest, 6, bucket, id, nil, true)
-					return false
+					return if context.Cancelled or context.Cancelled2 then false else true
 				end
 			end
 		end
@@ -22027,6 +22147,7 @@ local Items = __ATLAS_REQUIRE("@s/listeners/state").Items
 local Bucket = Items.Precise
 
 local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
+local GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
 local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
 local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
@@ -22043,10 +22164,11 @@ Manager.Add("xflamelineup", function(context)
 	local xflame = Items.XFlame
 	local scorching = Items.Scorching
 
+	local scorching_active = GetBuffInfo("Scorching Star Aura") ~= nil
 	-- stylua: ignore
 	if
 		not xflame or xflame < 18
-		or not Items.ScorchingActive and (not scorching or scorching < StateConfig.xflame_tokens)
+		or not scorching_active and (not scorching or scorching < StateConfig.xflame_tokens)
 	then
 		return true
 	end
@@ -22065,7 +22187,7 @@ Manager.Add("xflamelineup", function(context)
 		Manager.EnabledTasks.preciseavoid = nil
 		Manager.EnabledTasks.precisemaintain = nil
 		Manager.EnabledTasks.precise = nil
-		return false
+		return true
 	end
 
 	-- Farm nearest target crosshair to the center for token link
@@ -22140,7 +22262,7 @@ Manager.Add("preciseavoid", function(context)
 		Manager.EnabledTasks.preciseavoid = nil
 		Manager.EnabledTasks.precisemaintain = nil
 		Manager.EnabledTasks.precise = nil
-		return false
+		return true
 	end
 
 	-- stylua: ignore start
@@ -22453,14 +22575,14 @@ Manager.Add("precise", function(context)
 					return not context.Cancelled and not context.Cancelled2 and id ~= nil and Bucket[id] ~= nil
 				end, 4)
 
-				return true
+				return if context.Cancelled or context.Cancelled2 then false else true
 			else
 				nearest = nearest2
 				id = id2
 			end
 		end
 	elseif not FarmParticle(nearest, 6, Bucket, id, nil, true) then
-		return true
+		return if context.Cancelled or context.Cancelled2 then false else true
 	end
 
 	return true
@@ -22479,7 +22601,9 @@ local GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
 local CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
 local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
-local GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
+local Remotes = __ATLAS_REQUIRE("@s/remotes")
+local GetBuffInfo = Remotes.GetBuffInfo
+local GetBuffTile = Remotes.GetBuffTile
 local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
 
 local RANGE = 15
@@ -22499,17 +22623,22 @@ Manager.Add("flames", function(context)
 		return false
 	end
 
-	local flame = if StateConfig.flames then GetBuffInfo("Flame Heat") else nil
+	local now_sec = if workspace and type(workspace.GetServerTimeNow) == "function"
+		then workspace:GetServerTimeNow()
+		else os.time()
+	local flame_tile = if StateConfig.flames then GetBuffTile("Flame Heat") else nil
+	local flame_rem = if flame_tile and type(flame_tile.TimerStart) == "number" and type(flame_tile.TimerDur) == "number"
+		then (flame_tile.TimerDur - (now_sec - flame_tile.TimerStart))
+		else 0
 	local _, scorching
 
 	if StateConfig.scorching then
 		_, scorching = GetBuffInfo("Scorching Star Aura")
 	end
 
-	if
-		(not flame or os.time() - flame <= 4)
-		and (not scorching or StateConfig.scorching_score ~= 0 and scorching >= StateConfig.scorching_score)
-	then
+	-- Only skip when Flame Heat is comfortably topped up (or flames off) AND scorching isn't hungry
+	local flame_full = not StateConfig.flames or (flame_tile ~= nil and flame_rem > 4)
+	if flame_full and (not scorching or StateConfig.scorching_score ~= 0 and scorching >= StateConfig.scorching_score) then
 		return true
 	end
 
@@ -22847,8 +22976,9 @@ Manager.Add("prioritytoken", function(context, loot)
 				end
 
 				local tile = GetBuffTile(data.Name)
-				local time_left = if tile then (tile.TimerDur - (now_sec - tile.TimerStart)) else 0
-				local time_left_p = if tile and tile.TimerDur > 0 then math.clamp(time_left / tile.TimerDur, 0, 1) else 0
+				local has_dur = tile ~= nil and type(tile.TimerDur) == "number" and type(tile.TimerStart) == "number"
+				local time_left = if has_dur then (tile.TimerDur - (now_sec - tile.TimerStart)) else 0
+				local time_left_p = if has_dur and tile.TimerDur > 0 then math.clamp(time_left / tile.TimerDur, 0, 1) else 0
 
 				if time_left > 4 then
 					continue
@@ -26039,7 +26169,7 @@ local function DoDialog()
 				option = Options.Option2
 			end
 
-			if not first or not found_cancel then
+			if not first and not found_cancel then
 				local new_option = if Options.Option3.Visible
 					then Options.Option3
 					elseif Options.Option2.Visible then Options.Option2
@@ -29282,6 +29412,7 @@ pcall(
 )
 pcall(AlertsToggle, StateConfig.duped_tokens == true or StateConfig.quest_duped_tokens == true)
 pcall(PassivesToggle, StateConfig.xflame == true or StateConfig.scorching == true)
+Manager.EnabledTasks.interrupt = if StateConfig.scorching == true or StateConfig.pop_star == true or StateConfig.gummy_star == true then true else nil
 Manager.EnabledTasks.overlap = if StateConfig.balloons == true or StateConfig.marks == true then true else nil
 
 if type(StateConfig.follow) == "string" and StateConfig.follow ~= "" and StateConfig.follow ~= "None" then
@@ -29638,9 +29769,14 @@ local function sync_marks_hooks()
 	sync_overlap_task()
 end
 
+local function sync_interrupt_task()
+	EnabledTasks.interrupt = if StateConfig.scorching == true or StateConfig.pop_star == true or StateConfig.gummy_star == true then true else nil
+end
+
 local function sync_passives_hooks()
 	local active = StateConfig.xflame == true or StateConfig.scorching == true
 	pcall(PassivesToggle, active)
+	sync_interrupt_task()
 end
 
 local function sync_badges_task()
@@ -29750,10 +29886,12 @@ do -- Tokens
 		if not StateConfig.bubbles and not StateConfig.pop_star then
 			EnabledTasks.bubbles = nil
 		end
+		sync_interrupt_task()
 	end
 
 	OnChange("bubbles", bubbles)
 	OnChange("pop_star", bubbles)
+	OnChange("gummy_star", sync_interrupt_task)
 end
 
 return true
@@ -32089,6 +32227,16 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.17.0 (Atlas Clean — Full-Codebase Audit Wave 1: Critical Dead Features & Crashes)",
+		Changes = {
+			"Fixed movement/face.luau ShiftLock() always returning false (unblocks Diamond1/2/3 path handlers); guarded getconnections(...)[1].Function in monsters, tokens, particles, blooms, duped, and marks with lazy retry inside toggle functions",
+			"Fixed rbc_mobs.luau matching Mechsquito before Mega Mechsquito; fixed secure_call.luau restoring only replaced upvalues via pairs(snapshot) (preserves mutated non-script upvalues & nil holes); fixed FarmParticle expiry clearing entry.Bucket1[id] alongside Bucket2",
+			"Fixed token_telemetry.luau AttemptedConfirmed (excludes passive/Token Link Collects from AttemptedConfirmed/Attempted ratio) and updated Diagnostics Probe #14",
+			"Fixed Red/Duped/Passives/Menus: 2.menus.luau De Morgan cancel/Present guard; enabled interrupt task for Scorching/Pop/Gummy Star + xflame/xflamelineup/precisemaintain wiring; 20.dupedbear.luau data.Icon lookup; 19.dupedsmiley.luau smiley_* keys, scorching condition & single-count marks; 30.flames.luau Flame Heat remaining duration + particles.luau LocalFlames A='N'/'D' & FID map; guarded Dark Heat nil TimerDur & WTs folder; invalidated stale current_aphid across field switch; removed dead combococonutfield CancelTask1 branch",
+			"Fixed fallback/cancel return semantics across 15.preciseavoid, 14.xflamelineup, 19.dupedsmiley, 20.dupedbear, 22.dupedtokens, 23.coconuts, 13.xflame, 18.precise, and falling/farm stuck exit",
+		},
+	},
 	{
 		Version = "v1.16.1 (Atlas Clean — Blue Hive & Balloon Convert Root-Cause Pack)",
 		Changes = {
@@ -36214,6 +36362,7 @@ __ATLAS_MODS["@s/utils/token_telemetry"] = function()
 
 
 
+
 local PICKUP_RADIUS_SQ = 25.0 -- verified BSS Collectibles/init.luau: v53:Dot(v53) < 25
 local MAX_SETTLED = 512
 local MAX_ACTIVE = 1024
@@ -36222,6 +36371,7 @@ local function new_stats()
 	return {
 		Spawned = 0,
 		Attempted = 0,
+		AttemptedConfirmed = 0,
 		SweptTouched = 0,
 		Confirmed = 0,
 		LateConfirmed = 0,
@@ -36452,6 +36602,9 @@ local function RecordCollect(id, fallback_mode)
 		b.LateConfirmed += 1
 	end
 	b.Confirmed += 1
+	if rec and rec.Attempted then
+		b.AttemptedConfirmed += 1
+	end
 	mark_settled(id, "Collected")
 	return true
 end
@@ -36535,6 +36688,7 @@ local function clone_stats(s)
 	return {
 		Spawned = s.Spawned,
 		Attempted = s.Attempted,
+		AttemptedConfirmed = s.AttemptedConfirmed,
 		SweptTouched = s.SweptTouched,
 		Confirmed = s.Confirmed,
 		LateConfirmed = s.LateConfirmed,
@@ -36556,10 +36710,10 @@ local function GetSnapshot()
 end
 
 local function format_mode(label, s)
-	local conf_pct = if s.Attempted > 0 then math.floor((s.Confirmed / s.Attempted) * 1000 + 0.5) / 10 else 0
+	local conf_pct = if s.Attempted > 0 then math.floor((s.AttemptedConfirmed / s.Attempted) * 1000 + 0.5) / 10 else 0
 	local touch_ghost = if s.SweptTouched > 0 then math.floor((s.GhostTouches / s.SweptTouched) * 1000 + 0.5) / 10 else 0
 	local unconf_pct = if s.Attempted > 0 then math.floor((s.Unconfirmed / s.Attempted) * 1000 + 0.5) / 10 else 0
-	return `{label} conf={s.Confirmed}/{s.Attempted} ({conf_pct}%) touch={s.SweptTouched} ghost={s.GhostTouches} ({touch_ghost}%) unconf={s.Unconfirmed} ({unconf_pct}%) late={s.LateConfirmed} exp={s.Expired} dest={s.Destroyed} dup={s.DupEvents}`
+	return `{label} conf={s.AttemptedConfirmed}/{s.Attempted} ({conf_pct}%) tot={s.Confirmed} touch={s.SweptTouched} ghost={s.GhostTouches} ({touch_ghost}%) unconf={s.Unconfirmed} ({unconf_pct}%) late={s.LateConfirmed} exp={s.Expired} dest={s.Destroyed} dup={s.DupEvents}`
 end
 
 local function FormatSummary(cache)

@@ -78,7 +78,7 @@ Manager.Add("xflame", function(context)
 
 				if nearest then
 					FarmParticle(nearest, 6, bucket, id, nil, true)
-					return false
+					return if context.Cancelled or context.Cancelled2 then false else true
 				end
 			end
 		end

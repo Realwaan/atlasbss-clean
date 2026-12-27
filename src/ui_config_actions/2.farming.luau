@@ -61,9 +61,14 @@ const function sync_marks_hooks()
 	sync_overlap_task()
 end
 
+const function sync_interrupt_task()
+	EnabledTasks.interrupt = if StateConfig.scorching == true or StateConfig.pop_star == true or StateConfig.gummy_star == true then true else nil
+end
+
 const function sync_passives_hooks()
 	const active = StateConfig.xflame == true or StateConfig.scorching == true
 	pcall(PassivesToggle, active)
+	sync_interrupt_task()
 end
 
 const function sync_badges_task()
@@ -173,10 +178,12 @@ do -- Tokens
 		if not StateConfig.bubbles and not StateConfig.pop_star then
 			EnabledTasks.bubbles = nil
 		end
+		sync_interrupt_task()
 	end
 
 	OnChange("bubbles", bubbles)
 	OnChange("pop_star", bubbles)
+	OnChange("gummy_star", sync_interrupt_task)
 end
 
 return true

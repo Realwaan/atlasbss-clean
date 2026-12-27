@@ -14,7 +14,7 @@ const Pollen = CoreStats.Pollen
 Manager.Add("coconuts", function(context)
 	if not next(Bucket) then
 		Manager.EnabledTasks.coconuts = nil
-		return false
+		return true
 	end
 
 	-- stylua: ignore start

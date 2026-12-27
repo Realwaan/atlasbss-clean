@@ -417,6 +417,9 @@ const function FarmParticle<K, V>(
 				(tokens_id_map :: any)[id] = nil
 				const b_any: any = bucket
 				b_any[id] = nil
+				if entry.Bucket1 then
+					entry.Bucket1[id] = nil
+				end
 				if entry.Bucket2 then
 					entry.Bucket2[id] = nil
 				end

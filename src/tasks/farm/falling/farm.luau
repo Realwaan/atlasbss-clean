@@ -94,7 +94,7 @@ return function<V>(
 					const cur_dist = math.sqrt(cdx * cdx + cdz * cdz)
 					const expected = math.max(1.0, ws * math.max(last_move_scale, 0.2) * 0.12) * win_dt
 					if (win_start_dist - cur_dist) < expected then
-						return true
+						return false
 					end
 					win_start_dist = cur_dist
 					win_dt = 0

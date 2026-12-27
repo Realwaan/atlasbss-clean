@@ -3,6 +3,7 @@ export type MoveMode = "WalkSpeed" | "Tween"
 export type ModeStats = {
 	Spawned: number,
 	Attempted: number,
+	AttemptedConfirmed: number,
 	SweptTouched: number,
 	Confirmed: number,
 	LateConfirmed: number,
@@ -32,6 +33,7 @@ const function new_stats(): ModeStats
 	return {
 		Spawned = 0,
 		Attempted = 0,
+		AttemptedConfirmed = 0,
 		SweptTouched = 0,
 		Confirmed = 0,
 		LateConfirmed = 0,
@@ -262,6 +264,9 @@ const function RecordCollect(id: any, fallback_mode: MoveMode?): boolean
 		b.LateConfirmed += 1
 	end
 	b.Confirmed += 1
+	if rec and rec.Attempted then
+		b.AttemptedConfirmed += 1
+	end
 	mark_settled(id, "Collected")
 	return true
 end
@@ -345,6 +350,7 @@ const function clone_stats(s: ModeStats): ModeStats
 	return {
 		Spawned = s.Spawned,
 		Attempted = s.Attempted,
+		AttemptedConfirmed = s.AttemptedConfirmed,
 		SweptTouched = s.SweptTouched,
 		Confirmed = s.Confirmed,
 		LateConfirmed = s.LateConfirmed,
@@ -366,10 +372,10 @@ const function GetSnapshot()
 end
 
 const function format_mode(label: string, s: ModeStats): string
-	const conf_pct = if s.Attempted > 0 then math.floor((s.Confirmed / s.Attempted) * 1000 + 0.5) / 10 else 0
+	const conf_pct = if s.Attempted > 0 then math.floor((s.AttemptedConfirmed / s.Attempted) * 1000 + 0.5) / 10 else 0
 	const touch_ghost = if s.SweptTouched > 0 then math.floor((s.GhostTouches / s.SweptTouched) * 1000 + 0.5) / 10 else 0
 	const unconf_pct = if s.Attempted > 0 then math.floor((s.Unconfirmed / s.Attempted) * 1000 + 0.5) / 10 else 0
-	return `{label} conf={s.Confirmed}/{s.Attempted} ({conf_pct}%) touch={s.SweptTouched} ghost={s.GhostTouches} ({touch_ghost}%) unconf={s.Unconfirmed} ({unconf_pct}%) late={s.LateConfirmed} exp={s.Expired} dest={s.Destroyed} dup={s.DupEvents}`
+	return `{label} conf={s.AttemptedConfirmed}/{s.Attempted} ({conf_pct}%) tot={s.Confirmed} touch={s.SweptTouched} ghost={s.GhostTouches} ({touch_ghost}%) unconf={s.Unconfirmed} ({unconf_pct}%) late={s.LateConfirmed} exp={s.Expired} dest={s.Destroyed} dup={s.DupEvents}`
 end
 
 const function FormatSummary(cache: any?): string

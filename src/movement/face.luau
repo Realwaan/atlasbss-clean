@@ -51,9 +51,12 @@ const function ShiftLock(enabled: boolean): boolean
 
 	if button then
 		firesignal(button.MouseButton1Click)
+		if is_enabled() ~= enabled then
+			Heartbeat:Wait()
+		end
 	end
 
-	return false
+	return is_enabled() == enabled
 end
 
 return {

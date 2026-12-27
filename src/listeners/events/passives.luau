@@ -5,6 +5,7 @@ const Items = require("@s/listeners/state").Items
 const Listeners = require("@s/core/listeners")
 
 const Manager = require("@s/core/manager")
+const StateConfig = require("@s/core/config").State
 const CancelTask2 = Manager.CancelTask2
 
 const function on_event(passives: { [string]: Types.PassiveData? })
@@ -15,9 +16,16 @@ const function on_event(passives: { [string]: Types.PassiveData? })
 			if action == "Use" then
 				Items.XFlame = nil
 				Items.XFlameActive = os.clock() + 12
+				if StateConfig.xflame then
+					Manager.EnabledTasks.xflame = true
+				end
 				CancelTask2("xflame")
 			elseif action == "Update" then
 				Items.XFlame = data.Values[1]
+				if StateConfig.xflame then
+					Manager.EnabledTasks.xflame = true
+					Manager.EnabledTasks.xflamelineup = true
+				end
 				CancelTask2("xflamelineup")
 			elseif action == "Remove" then
 				Items.XFlame = nil
@@ -27,6 +35,9 @@ const function on_event(passives: { [string]: Types.PassiveData? })
 
 			if action == "Update" then
 				Items.Scorching = data.Values[1]
+				if StateConfig.xflame then
+					Manager.EnabledTasks.xflamelineup = true
+				end
 				CancelTask2("xflamelineup")
 			elseif action == "Remove" or action == "Use" then
 				Items.Scorching = nil
@@ -36,9 +47,11 @@ const function on_event(passives: { [string]: Types.PassiveData? })
 end
 
 return function(enabled: boolean)
-	if enabled and not Listeners.Get("passives") then
-		const event = Events.PlayerAbilityEvent.OnClientEvent
-		Listeners.Add("passives", event:Connect(on_event))
+	if enabled then
+		if not Listeners.Get("passives") then
+			const event = Events.PlayerAbilityEvent.OnClientEvent
+			Listeners.Add("passives", event:Connect(on_event))
+		end
 	else
 		Items.XFlame = nil
 		Items.XFlameActive = nil

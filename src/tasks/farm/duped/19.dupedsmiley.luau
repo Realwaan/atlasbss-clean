@@ -21,7 +21,7 @@ const PreRender = RunService.PreRender
 const Heartbeat = RunService.Heartbeat
 
 const DUPED_BUCKETS = { Items.DupedBear, Items.DupedSmiley, Items.DupedTokens }
-const MARK_BUCKETS = { Items.Mark, Items.PreciseMark }
+const MARK_BUCKETS = { Items.Mark }
 
 const MAP = {
 	inspire = "Inspire",
@@ -33,7 +33,7 @@ const MAP = {
 Manager.Add("dupedsmiley", function(context)
 	if not next(Bucket) then
 		Manager.EnabledTasks.dupedsmiley = nil
-		return false
+		return true
 	end
 
 	-- stylua: ignore start
@@ -45,6 +45,9 @@ Manager.Add("dupedsmiley", function(context)
 	if Config.State.smiley then
 		for _, condition in Smiley do
 			const value = condition.value
+			if not Config.State[`smiley_{value}`] then
+				continue
+			end
 
 			if value == "morph" then
 				for morph in BearMorphIcons do
@@ -60,8 +63,19 @@ Manager.Add("dupedsmiley", function(context)
 			elseif value == "love" and not GetBuffInfo("Baby Love") then
 				all_conditions_met = false
 				break
+			elseif value == "scorching" then
+				const min = Config.Values.smiley_scorching_min
+				if type(min) ~= "number" then
+					continue
+				end
+
+				local _, combo = GetBuffInfo("Scorching Star Aura")
+				if not combo or combo < min then
+					all_conditions_met = false
+					break
+				end
 			elseif value == "inspire" or value == "focus" or value == "red" or value == "blue" then
-				const min = Config.Values[`{value}_min`]
+				const min = Config.Values[`smiley_{value}_min`]
 				if type(min) ~= "number" then
 					continue
 				end
@@ -72,28 +86,36 @@ Manager.Add("dupedsmiley", function(context)
 					break
 				end
 			elseif value == "duped" then
-				local count = 0
+				const min = Config.Values.smiley_duped_min
+				if type(min) ~= "number" then
+					continue
+				end
 
+				local count = 0
 				for _, bucket in DUPED_BUCKETS do
 					for _ in pairs(bucket) do
 						count += 1
 					end
 				end
 
-				if count < Config.State.smiley_duped_min then
+				if count < min then
 					all_conditions_met = false
 					break
 				end
 			elseif value == "marks" then
-				local count = 0
+				const min = Config.Values.smiley_marks_min
+				if type(min) ~= "number" then
+					continue
+				end
 
+				local count = 0
 				for _, bucket in MARK_BUCKETS do
 					for _ in bucket do
 						count += 1
 					end
 				end
 
-				if count < Config.State.smiley_marks_min then
+				if count < min then
 					all_conditions_met = false
 					break
 				end
@@ -168,7 +190,10 @@ Manager.Add("dupedsmiley", function(context)
 		local arrived_at: number? = nil
 
 		while true do
-			if context.Cancelled or context.Cancelled2 or id and not Bucket[id] then
+			if context.Cancelled or context.Cancelled2 then
+				return false
+			end
+			if id and not Bucket[id] then
 				return true
 			end
 

@@ -20,7 +20,13 @@ const function first_conn_fn(signal: any): any
 	return if ok and type(conns) == "table" and conns[1] then conns[1].Function else nil
 end
 
-const func = first_conn_fn(if Events and Events.StationEvent then Events.StationEvent.OnClientEvent else nil)
+local func: any = nil
+
+const function ensure_func()
+	if not func then
+		func = first_conn_fn(if Events and Events.StationEvent then Events.StationEvent.OnClientEvent else nil)
+	end
+end
 local original: (...unknown) -> ...unknown
 
 const function on_event(t: unknown, name: string, ...: unknown): ...unknown
@@ -83,6 +89,9 @@ const function on_event(t: unknown, name: string, ...: unknown): ...unknown
 end
 
 return function(enabled: boolean)
+	if enabled then
+		ensure_func()
+	end
 	if func then
 		const hooked = isfunctionhooked(func)
 

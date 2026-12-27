@@ -112,7 +112,10 @@ Manager.Add("dupedtokens", function(context)
 		local arrived_at: number? = nil
 
 		while true do
-			if context.Cancelled or context.Cancelled2 or id and not Bucket[id] then
+			if context.Cancelled or context.Cancelled2 then
+				return false
+			end
+			if id and not Bucket[id] then
 				return true
 			end
 

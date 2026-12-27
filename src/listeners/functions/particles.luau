@@ -37,7 +37,11 @@ const server_time = workspace.ServerTime
 const clock = os.clock
 
 const Events = require("@s/remotes").Events
-const func = getconnections(Events.LocalFX.OnClientEvent)[1].Function
+const conns = if type(getconnections) == "function" and Events and Events.LocalFX
+	then getconnections(Events.LocalFX.OnClientEvent)
+	else nil
+const func = if type(conns) == "table" and conns[1] then conns[1].Function else nil
+const flame_id_to_pos: { [any]: Vector3? } = {}
 local original: (...unknown) -> ...unknown
 
 const petal_collected_ev = (Events :: any).PetalCollected
@@ -228,12 +232,7 @@ const function on_event(name: string, t: unknown): ...unknown
 					}
 
 					EnabledTasks.combo = true
-					if StateConfig.combo_field then
-						EnabledTasks.combococonutfield = true
-						CancelTask1("combococonutfield")
-					else
-						CancelTask2("combo")
-					end
+					CancelTask2("combo")
 				elseif StateConfig.coconuts or StateConfig.convert_coconut_stand then
 					const now = clock()
 					Coconuts[data.Pos] = {
@@ -286,6 +285,7 @@ const function on_event(name: string, t: unknown): ...unknown
 
 					EnabledTasks.precise = true
 					EnabledTasks.preciseavoid = true
+					EnabledTasks.precisemaintain = true
 					CancelTask2("preciseavoid")
 				end
 			end
@@ -307,30 +307,46 @@ const function on_event(name: string, t: unknown): ...unknown
 		end
 	elseif name == "LocalFlames" then
 		const data = t :: Types.FlameEventData
+		const action = (data :: any).A
+		const fid = (data :: any).FID
 
-		if data.PID == Player.UserId and (StateConfig.flames or StateConfig.scorching or StateConfig.face_fires) then
-			const id = data.P
-			const flame = Flames[id]
-			const end_time = clock() + math.min(data.T, 12)
-
-			if not flame then
-				Flames[id] = {
-					Active = true,
-					Position = id,
-
-					Dark = data.D,
-					End = end_time,
-				}
-
-				EnabledTasks.flames = true
-				if StateConfig.scorching then
-					CancelTask2("xflame")
+		if action == "D" then
+			if fid ~= nil then
+				const old_pos = flame_id_to_pos[fid]
+				if old_pos then
+					flame_id_to_pos[fid] = nil
+					Flames[old_pos] = nil
 				end
-				CancelTask2("flames")
-			else
-				flame.Active = true
-				flame.Dark = data.D
-				flame.End = end_time
+			end
+		elseif (action == nil or action == "N") and data.PID == Player.UserId and type(data.T) == "number" and (StateConfig.flames or StateConfig.scorching or StateConfig.face_fires) then
+			const id = data.P
+			if id then
+				const flame = Flames[id]
+				const end_time = clock() + math.min(data.T, 12)
+				if fid ~= nil then
+					flame_id_to_pos[fid] = id
+				end
+
+				if not flame then
+					Flames[id] = {
+						Active = true,
+						Position = id,
+
+						Dark = data.D,
+						End = end_time,
+					}
+
+					EnabledTasks.flames = true
+					if StateConfig.scorching then
+						EnabledTasks.xflame = true
+						CancelTask2("xflame")
+					end
+					CancelTask2("flames")
+				else
+					flame.Active = true
+					flame.Dark = data.D
+					flame.End = end_time
+				end
 			end
 		end
 

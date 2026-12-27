@@ -5,6 +5,7 @@ const Items = require("@s/listeners/state").Items
 const Bucket = Items.Precise
 
 const StateConfig = require("@s/core/config").State
+const GetBuffInfo = require("@s/remotes").GetBuffInfo
 const Hit = require("@s/utils/hit")
 
 const FarmParticle = require("@s/movement").FarmParticle
@@ -21,10 +22,11 @@ Manager.Add("xflamelineup", function(context)
 	const xflame = Items.XFlame
 	const scorching = Items.Scorching
 
+	const scorching_active = GetBuffInfo("Scorching Star Aura") ~= nil
 	-- stylua: ignore
 	if
 		not xflame or xflame < 18
-		or not Items.ScorchingActive and (not scorching or scorching < StateConfig.xflame_tokens)
+		or not scorching_active and (not scorching or scorching < StateConfig.xflame_tokens)
 	then
 		return true
 	end
@@ -43,7 +45,7 @@ Manager.Add("xflamelineup", function(context)
 		Manager.EnabledTasks.preciseavoid = nil
 		Manager.EnabledTasks.precisemaintain = nil
 		Manager.EnabledTasks.precise = nil
-		return false
+		return true
 	end
 
 	-- Farm nearest target crosshair to the center for token link

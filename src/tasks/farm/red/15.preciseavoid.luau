@@ -22,7 +22,7 @@ Manager.Add("preciseavoid", function(context)
 		Manager.EnabledTasks.preciseavoid = nil
 		Manager.EnabledTasks.precisemaintain = nil
 		Manager.EnabledTasks.precise = nil
-		return false
+		return true
 	end
 
 	-- stylua: ignore start

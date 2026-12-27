@@ -16,10 +16,25 @@ const function first_conn_fn(signal: any): any
 	return if ok and type(conns) == "table" and conns[1] then conns[1].Function else nil
 end
 
-const func_create = first_conn_fn(if Events and Events.DupedTokenCreate then Events.DupedTokenCreate.OnClientEvent else nil)
-const func_destroy = first_conn_fn(if Events and Events.DupedTokenDestroy then Events.DupedTokenDestroy.OnClientEvent else nil)
-const func_charge = first_conn_fn(if Events and Events.DupedTokenCharge then Events.DupedTokenCharge.OnClientEvent else nil)
-const func_uncharge = first_conn_fn(if Events and Events.DupedTokenUncharge then Events.DupedTokenUncharge.OnClientEvent else nil)
+local func_create: any = nil
+local func_destroy: any = nil
+local func_charge: any = nil
+local func_uncharge: any = nil
+
+const function ensure_funcs()
+	if not func_create then
+		func_create = first_conn_fn(if Events and Events.DupedTokenCreate then Events.DupedTokenCreate.OnClientEvent else nil)
+	end
+	if not func_destroy then
+		func_destroy = first_conn_fn(if Events and Events.DupedTokenDestroy then Events.DupedTokenDestroy.OnClientEvent else nil)
+	end
+	if not func_charge then
+		func_charge = first_conn_fn(if Events and Events.DupedTokenCharge then Events.DupedTokenCharge.OnClientEvent else nil)
+	end
+	if not func_uncharge then
+		func_uncharge = first_conn_fn(if Events and Events.DupedTokenUncharge then Events.DupedTokenUncharge.OnClientEvent else nil)
+	end
+end
 
 local orig_create: (...unknown) -> ...unknown
 local orig_destroy: (...unknown) -> ...unknown
@@ -130,6 +145,9 @@ const function on_uncharge(id: number): ...unknown
 end
 
 return function(enabled: boolean)
+	if enabled then
+		ensure_funcs()
+	end
 	if func_create and func_destroy and func_charge and func_uncharge then
 		const hooked = isfunctionhooked(func_create)
 

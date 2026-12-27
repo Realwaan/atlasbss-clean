@@ -6,7 +6,10 @@ const Hooks = StateHooks.List
 const KillTimes = StateHooks.Items.KillTime
 
 const Events = require("@s/remotes").Events
-const func = getconnections(Events.ServerMonsterEvent.OnClientEvent)[1].Function
+const conns = if type(getconnections) == "function" and Events and Events.ServerMonsterEvent
+	then getconnections(Events.ServerMonsterEvent.OnClientEvent)
+	else nil
+const func = if type(conns) == "table" and conns[1] then conns[1].Function else nil
 local original: (Types.MonsterEventData, ...unknown) -> ...unknown
 
 const function on_event(data: Types.MonsterEventData, ...: unknown): ...unknown

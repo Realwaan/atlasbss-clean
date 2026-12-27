@@ -169,8 +169,9 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 				end
 
 				const tile = GetBuffTile(data.Name)
-				const time_left = if tile then (tile.TimerDur - (now_sec - tile.TimerStart)) else 0
-				const time_left_p = if tile and tile.TimerDur > 0 then math.clamp(time_left / tile.TimerDur, 0, 1) else 0
+				const has_dur = tile ~= nil and type(tile.TimerDur) == "number" and type(tile.TimerStart) == "number"
+				const time_left = if has_dur then (tile.TimerDur - (now_sec - tile.TimerStart)) else 0
+				const time_left_p = if has_dur and tile.TimerDur > 0 then math.clamp(time_left / tile.TimerDur, 0, 1) else 0
 
 				if time_left > 4 then
 					continue

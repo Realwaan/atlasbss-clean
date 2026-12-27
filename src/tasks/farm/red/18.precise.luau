@@ -166,14 +166,14 @@ Manager.Add("precise", function(context)
 					return not context.Cancelled and not context.Cancelled2 and id ~= nil and Bucket[id] ~= nil
 				end, 4)
 
-				return true
+				return if context.Cancelled or context.Cancelled2 then false else true
 			else
 				nearest = nearest2
 				id = id2
 			end
 		end
 	elseif not FarmParticle(nearest, 6, Bucket, id, nil, true) then
-		return true
+		return if context.Cancelled or context.Cancelled2 then false else true
 	end
 
 	return true

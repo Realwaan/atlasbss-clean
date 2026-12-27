@@ -19,10 +19,25 @@ const function first_conn_fn(ev: any): any
 	return nil
 end
 
-const func_spawn = first_conn_fn((Events :: any).PoppablePlant_Spawn)
-const func_update = first_conn_fn((Events :: any).PoppablePlant_Update)
-const func_remove = first_conn_fn((Events :: any).PoppablePlant_Remove)
-const func_init = first_conn_fn((Events :: any).PoppablePlant_InitPlants)
+local func_spawn: any = nil
+local func_update: any = nil
+local func_remove: any = nil
+local func_init: any = nil
+
+const function ensure_funcs()
+	if not func_spawn then
+		func_spawn = first_conn_fn((Events :: any).PoppablePlant_Spawn)
+	end
+	if not func_update then
+		func_update = first_conn_fn((Events :: any).PoppablePlant_Update)
+	end
+	if not func_remove then
+		func_remove = first_conn_fn((Events :: any).PoppablePlant_Remove)
+	end
+	if not func_init then
+		func_init = first_conn_fn((Events :: any).PoppablePlant_InitPlants)
+	end
+end
 
 local orig_spawn: (...unknown) -> ...unknown
 local orig_update: (...unknown) -> ...unknown
@@ -134,6 +149,9 @@ end
 
 return function(enabled: Types.ConfigValue?)
 	const needed = is_blooms_needed(enabled)
+	if needed then
+		ensure_funcs()
+	end
 
 	if func_spawn and func_update and func_remove then
 		const hooked = isfunctionhooked(func_spawn)
