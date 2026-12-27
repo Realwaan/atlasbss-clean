@@ -60,6 +60,59 @@ sync_clouds()
 sync_leaves()
 Sprouts()
 
+-- Sync all remaining saved farming/face/overlap hooks on boot/autoload
+const FaceToggle = require("@s/features/face")
+const BalloonsToggle = require("@s/listeners/events/balloons")
+const BloomsToggle = require("@s/listeners/functions/blooms")
+const DupedToggle = require("@s/listeners/functions/duped")
+const MarksToggle = require("@s/listeners/functions/marks")
+const AlertsToggle = require("@s/listeners/events/alerts")
+const PassivesToggle = require("@s/listeners/events/passives")
+
+pcall(
+	BalloonsToggle,
+	StateConfig.balloons == true
+		or StateConfig.face_balloons == true
+		or StateConfig.face_gballoons == true
+		or StateConfig.hide_balloons == true
+)
+pcall(
+	FaceToggle,
+	StateConfig.face_balloons == true
+		or StateConfig.face_gballoons == true
+		or StateConfig.face_bubbles == true
+		or StateConfig.face_gbubbles == true
+		or StateConfig.face_blooms == true
+		or StateConfig.face_center == true
+		or StateConfig.face_fires == true
+)
+pcall(
+	MarksToggle,
+	StateConfig.marks == true
+		or StateConfig.precise_mark == true
+		or StateConfig.precise_mark_stand == true
+		or StateConfig.hide_marks == true
+)
+pcall(
+	BloomsToggle,
+	StateConfig.blooms == true
+		or StateConfig.quest_near_blooms == true
+		or StateConfig.face_blooms == true
+		or StateConfig.hide_blooms == true
+)
+if StateConfig.blooms == true or StateConfig.quest_near_blooms == true then
+	Manager.EnabledTasks.blooms = true
+end
+pcall(
+	DupedToggle,
+	StateConfig.duped_tokens == true
+		or StateConfig.quest_duped_tokens == true
+		or StateConfig.hide_duped_tokens == true
+)
+pcall(AlertsToggle, StateConfig.duped_tokens == true or StateConfig.quest_duped_tokens == true)
+pcall(PassivesToggle, StateConfig.xflame == true or StateConfig.scorching == true)
+Manager.EnabledTasks.overlap = if StateConfig.balloons == true or StateConfig.marks == true then true else nil
+
 if type(StateConfig.follow) == "string" and StateConfig.follow ~= "" and StateConfig.follow ~= "None" then
 	Manager.EnabledTasks.follow = true
 end

@@ -1,5 +1,14 @@
 return {
 	{
+		Version = "v1.16.1 (Atlas Clean — Blue Hive & Balloon Convert Root-Cause Pack)",
+		Changes = {
+			"Fixed 1.convert.luau: decoupled convert_balloon from StateConfig.balloons; fixed inverted should_convert_balloon_with_bag() (now checks Bubble Bloat MaxDur=9000 via TimerStart/TimerDur w/ GUI fallback); ignored empty { Pollen = 0 } HiveBalloon stubs; preserved balloon_session loop until balloon empties; targeted Platform.Position (<=8 XZ studs for BSS nearHive); guarded whirligig/reset when already at hive & Cancelled2 on exit wait",
+			"Fixed dead Farm Under Balloons / Marks overlap: added OnChange('balloons') & sync_overlap_task() in ui_config_actions/2.farming.luau, added full startup hook sync in tasks/tabs/2.farming.luau (Balloons, Face, Marks, Blooms, Duped, Alerts, Passives, overlap), added existing FieldBalloons scan + hide_balloons toggle in balloons.luau/9.settings.luau, and guarded despawned Balloon.Body in 31.overlap.luau",
+			"Fixed face.luau inverted comparator (was facing FARTHEST bubble/balloon/bloom/flame instead of NEAREST), guarded despawned Balloon.Body, and throttled ShiftLock retries",
+			"Fixed LocalFX/Bubble handling in particles.luau (Action=nil defaults to Spawn, handles TurnGold, tracks Dur/Radius), pruned expired ghost bubbles in hooks.luau & 29.bubbles.luau (dynamic pop range 4..6.5), and switched equipment.luau to per-item backoff + array/dict ownership",
+		},
+	},
+	{
 		Version = "v1.16.0 (Atlas Clean — Boss Fights & Bee-DPS-Range Mob Avoid Overhaul)",
 		Changes = {
 			"Added shared src/features/combat_kite.luau sized directly from BSS MonsterTypes (AttackRadius, WalkSpeed, LungePower) with real zone.Size bounds, hazard dodge, lunge evade, Bee-DPS-range orbit tether, and shared smooth Tween/WalkSpeed StepMove",

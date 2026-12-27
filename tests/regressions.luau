@@ -184,7 +184,13 @@ check("Cloud, leaf and sprout listeners follow toggles and disconnect cleanly", 
 		local path = "listeners/events/" .. name
 		load_mod(path, "@s/" .. path)
 	end
+	local saved_sync_stubs = {}
+	for _, k in {"@s/features/face", "@s/listeners/events/balloons", "@s/listeners/events/alerts", "@s/listeners/events/passives", "@s/listeners/functions/blooms"} do
+		saved_sync_stubs[k] = MODS[k]
+		MODS[k] = function() end
+	end
 	load_mod("tasks/tabs/2.farming", "@s/tasks/tabs/2.farming")
+	for k, v in pairs(saved_sync_stubs) do MODS[k] = v end
 	assert(listeners.Get("clouds1") and not listeners.Get("sprouts1") and not listeners.Get("flowers1"))
 	Config.Set("clouds", false)
 	Config.Set("sprouts_enabled", true)
@@ -3305,6 +3311,314 @@ check("v1.16.0: CombatKite BSS radii, Bee-DPS-range orbit avoid, 3.2-stud mesh c
 	Config.Set("windy_degrade", saved_windy_deg, true)
 	Config.Set("tween_enabled", saved_tw, true)
 	Config.Set("tween_speed", saved_tws, true)
+	Vector3 = saved_v3
+end)
+
+check("v1.16.1: Balloon convert decoupled + bloat fix, overlap sync, nearest face, Bubble TurnGold/expiry & per-item equip backoff", function()
+	local saved_v3 = Vector3
+	local saved_cf = CFrame
+	local saved_ws_find = workspace.FindFirstChild
+	local saved_cam = workspace.CurrentCamera
+	local saved_cache = MOCK_REMOTES.Cache
+	local saved_buff_tile = MOCK_REMOTES.GetBuffTile
+	local saved_buff_info = MOCK_REMOTES.GetBuffInfo
+	local saved_btn = MOCK_REMOTES.Button
+	local saved_ev_item = MOCK_REMOTES.Event.ItemPackageEvent
+	local saved_svc = MODS["@s/services"]
+	local saved_mov = MODS["@s/movement"]
+	local saved_equip = MODS["@s/features/equipment"]
+	local saved_mats = MODS["@s/features/materials"]
+	local saved_tasks = MODS["@s/core/tasks"]
+	local saved_face_mod = MODS["@s/movement/face"]
+	local saved_gf = MODS["@s/tasks/farm/get_field"]
+	local saved_cr = MODS["@s/tasks/farm/check_range"]
+	local saved_hit = MODS["@s/utils/hit"]
+	local saved_hc = MockPlayer.Honeycomb
+	local saved_sp = MockPlayer.SpawnPos
+	local saved_cs = MockPlayer.CoreStats
+	local saved_root = MockState.Root
+	local saved_char = MockState.Character
+	local saved_hum = MockState.Humanoid
+	local saved_status = MockState.Status
+	local saved_fname = MockState.FieldName
+	local saved_fpos = MockState.FieldPosition
+	local saved_cancel = MockState.Context.Cancelled
+	local saved_cancel2 = MockState.Context.Cancelled2
+	local saved_ov_en = MockManager.EnabledTasks.overlap
+	local saved_cfg = {}
+	for _, k in ipairs({
+		"balloons", "marks", "convert_honey", "convert_honey_at", "convert_balloon", "convert_balloon_at",
+		"convert_balloon_bag", "convert_balloon_bloat", "convert_honey_mask", "convert_reset", "convert_instant",
+		"convert_enzymes", "convert_cool_breeze", "convert_festive_gift", "convert_wait", "convert_field",
+		"pop_star", "scorching", "gummy_star", "bubbles", "face_bubbles", "face_gbubbles", "face_balloons",
+		"face_gballoons", "face_blooms", "face_center", "face_fires", "face_method", "hide_balloons",
+		"tween_enabled", "tween_farm",
+	}) do
+		saved_cfg[k] = Config.Values[k]
+	end
+
+	local function mkv3(x, y, z)
+		return setmetatable({ X = x, Y = y, Z = z }, {
+			__add = function(a, b) return mkv3(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end,
+			__sub = function(a, b)
+				local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
+				return setmetatable({ X = dx, Y = dy, Z = dz, Magnitude = math.sqrt(dx * dx + dy * dy + dz * dz) }, getmetatable(a))
+			end,
+		})
+	end
+	Vector3 = { new = mkv3, zero = mkv3(0, 0, 0) }
+	CFrame = {
+		new = function(p) return { Position = p } end,
+		lookAt = function(from, to) return { Position = from, Target = to } end,
+	}
+
+	-- 1. 1.convert.luau: decoupled from StateConfig.balloons, bloat inversion fixed, {Pollen=0} ignored, Platform targeting
+	local btn_calls = 0
+	local moved_to = nil
+	local hb_count = 0
+	local fake_pad = { Position = mkv3(50, 5, 300), IsA = function(_, c) return c == "BasePart" end }
+	local fake_platform = { FindFirstChild = function(_, n) if n == "Platform" then return fake_pad end return nil end }
+	local fake_phase = { Value = "Idle" }
+	MockPlayer.Honeycomb = { Value = { Phase = fake_phase, Platform = { Value = fake_platform } } }
+	MockPlayer.SpawnPos = { Value = { Position = mkv3(62, 5, 300) } } -- 12 studs off from Platform!
+	MockPlayer.CoreStats = { Pollen = { Value = 0 }, Capacity = { Value = 1000 } }
+	MockState.Root = make_part(mkv3(50, 8, 300))
+	MockState.Character = { FindFirstChild = function() return nil end }
+	MockState.Humanoid = { Health = 100, Move = function() end }
+	MockState.Context.Cancelled = nil
+	MockState.Context.Cancelled2 = nil
+	local mock_hb = {
+		Wait = function()
+			hb_count += 1
+			if hb_count > 1 then
+				return false
+			end
+			return true
+		end,
+	}
+	local svc = {}; for k, val in pairs(saved_svc) do svc[k] = val end
+	svc.RunService = { Heartbeat = mock_hb, PreRender = mock_hb }
+	svc.WaitWhile = function() return true end
+	MODS["@s/services"] = svc
+	MODS["@s/movement"] = { Move = function(pos) moved_to = pos; MockState.Root.Position = pos; return true end, FarmParticle = function() return true end }
+	MODS["@s/features/materials"] = { Run = function() return true end }
+	MODS["@s/features/equipment"] = { Equip = function() return true end }
+	MOCK_REMOTES.Button = function(kind) if kind == "Hives" then btn_calls += 1 end return true end
+	MOCK_REMOTES.GetBuffInfo = function() return nil end
+	local bloat_rem = 0
+	MOCK_REMOTES.GetBuffTile = function(name)
+		if name == "Bubble Bloat" then
+			return { TimerStart = mock_now, TimerDur = bloat_rem }
+		end
+		return nil
+	end
+	Config.Set("balloons", false, true)
+	Config.Set("convert_honey", false, true)
+	Config.Set("convert_honey_at", 100, true)
+	Config.Set("convert_balloon", true, true)
+	Config.Set("convert_balloon_at", 30, true)
+	Config.Set("convert_balloon_bag", false, true)
+	Config.Set("convert_balloon_bloat", false, true)
+	Config.Set("convert_honey_mask", false, true)
+	Config.Set("convert_reset", false, true)
+	Config.Set("convert_instant", false, true)
+	Config.Set("convert_enzymes", false, true)
+	Config.Set("convert_cool_breeze", false, true)
+	Config.Set("convert_festive_gift", false, true)
+	Config.Set("convert_wait", false, true)
+	Config.Set("convert_field", false, true)
+	Config.Set("tween_enabled", false, true)
+	local active_hb = { Pollen = 50000 }
+	local cur_cache = { HiveBalloon = active_hb, PlayerActiveTimes = {} }
+	MOCK_REMOTES.Cache = function() return cur_cache end
+	load_mod("tasks/farm/1.convert", "@s/tasks/farm/1.convert")
+
+	-- (a) convert_balloon=true with balloons=false MUST convert active HiveBalloon AND target Platform.Position!
+	cur_cache = { HiveBalloon = active_hb, PlayerActiveTimes = {} }
+	hb_count = 0; btn_calls = 0; moved_to = nil
+	registered_tasks.convert({})
+	assert(btn_calls == 1 and moved_to and moved_to.X == 50 and moved_to.Z == 300,
+		"convert_balloon=true with balloons=false must target Platform (50,300) and press Hives button! btns=" .. tostring(btn_calls))
+
+	-- (b) empty { Pollen = 0 } stub must NOT trigger conversion
+	cur_cache = { HiveBalloon = { Pollen = 0 }, PlayerActiveTimes = {} }
+	hb_count = 0; btn_calls = 0
+	registered_tasks.convert({})
+	assert(btn_calls == 0, "Empty { Pollen = 0 } HiveBalloon stub must NOT trigger conversion")
+
+	-- (c) balloons=true with convert_balloon=false must NOT trigger balloon convert
+	cur_cache = { HiveBalloon = active_hb, PlayerActiveTimes = {} }
+	Config.Set("balloons", true, true)
+	Config.Set("convert_balloon", false, true)
+	hb_count = 0; btn_calls = 0
+	registered_tasks.convert({})
+	assert(btn_calls == 0, "balloons=true with convert_balloon=false must NOT trigger balloon convert")
+
+	-- (d) convert_balloon_bag=true + convert_balloon_bloat=true MUST reject low Bloat & accept >=80% MaxDur (9000)
+	Config.Set("convert_balloon", true, true)
+	Config.Set("convert_balloon_bag", true, true)
+	Config.Set("convert_balloon_bloat", true, true)
+	MockPlayer.CoreStats = { Pollen = { Value = 1000 }, Capacity = { Value = 1000 } }
+	MOCK_REMOTES.GetBuffInfo = function(n) if n == "Balloon Blessing" then return mock_now end return nil end
+	bloat_rem = 1000 -- ~11% < 80%
+	hb_count = 0; btn_calls = 0
+	registered_tasks.convert({})
+	assert(btn_calls == 0, "convert_balloon_bag + bloat must NOT convert balloon when Bubble Bloat < 80%!")
+	bloat_rem = 7500 -- ~83% >= 80%
+	hb_count = 0; btn_calls = 0
+	registered_tasks.convert({})
+	assert(btn_calls == 1, "convert_balloon_bag + bloat MUST convert balloon when Bubble Bloat >= 80%!")
+
+	-- 2. balloons.luau scans existing FieldBalloons on connect & clears on disconnect
+	local items = MODS["@s/listeners/state"].Items
+	items.Balloon = {}
+	local b_body = { Position = mkv3(10, 8, 10), LocalTransparencyModifier = 0, Parent = {}, IsA = function(_, c) return c == "Part" or c == "BasePart" end }
+	local b_name = { Value = MockPlayer.Name, IsA = function(_, c) return c == "StringValue" end }
+	local b_inst = { WaitForChild = function(_, n) if n == "PlayerName" then return b_name elseif n == "BalloonBody" then return b_body end return nil end }
+	local fb_folder = {
+		ChildAdded = signal(),
+		ChildRemoved = signal(),
+		GetChildren = function() return { b_inst } end,
+	}
+	workspace.FindFirstChild = function(self, name)
+		if name == "Balloons" then return { FindFirstChild = function(_, c) if c == "FieldBalloons" then return fb_folder end return nil end } end
+		return saved_ws_find(self, name)
+	end
+	Config.Set("balloons", true, true)
+	Config.Set("hide_balloons", false, true)
+	local b_toggle = load_mod("listeners/events/balloons", "@s/listeners/events/balloons_real")
+	b_toggle(true)
+	assert(items.Balloon[b_inst] ~= nil and items.Balloon[b_inst].Body == b_body, "balloons.luau must scan existing FieldBalloons on connect")
+	Config.Set("balloons", false, true)
+	Config.Set("face_balloons", false, true)
+	Config.Set("face_gballoons", false, true)
+	b_toggle(false)
+	assert(next(items.Balloon) == nil, "balloons.luau must clear Items.Balloon on disconnect")
+
+	-- 3. 31.overlap.luau safely prunes despawned Balloon.Body without throwing
+	local dead_b = { Body = { Parent = nil } }
+	items.Balloon = { [b_inst] = dead_b }
+	Config.Set("balloons", true, true)
+	Config.Set("marks", false, true)
+	MockState.FieldName = "Pine Tree Forest"
+	load_mod("tasks/farm/avoid/31.overlap", "@s/tasks/farm/avoid/31.overlap")
+	assert(registered_tasks.overlap({}) == true and items.Balloon[b_inst] == nil, "31.overlap must prune despawned Balloon.Body")
+
+	-- 4. face.luau faces NEAREST bubble (not farthest!)
+	local captured_face = nil
+	MODS["@s/core/tasks"] = { Add = function(name, fn) if name == "face" then captured_face = fn end end, Cancel = function() end, Get = function() return nil end }
+	MODS["@s/movement/face"] = { ShiftLock = function() return true end }
+	MODS["@s/tasks/farm/get_field"] = function() return "Pine Tree Forest" end
+	items.Bubble = {
+		[1] = { Position = mkv3(50, 4, 0), End = os.clock() + 10 }, -- far (50 studs)
+		[2] = { Position = mkv3(12, 4, 0), End = os.clock() + 10 }, -- near (12 studs)
+	}
+	MockState.Status = "farm"
+	MockState.FieldName = "Pine Tree Forest"
+	MockState.FieldPosition = mkv3(0, 4, 0)
+	MockState.Root = make_part(mkv3(0, 4, 0))
+	workspace.CurrentCamera = { CFrame = { Position = mkv3(0, 15, 0) } }
+	local face_step = 0
+	svc.RunService = { Heartbeat = { Wait = function() face_step += 1; return face_step == 1 end } }
+	Config.Set("face_bubbles", true, true)
+	Config.Set("face_method", "Shift Lock", true)
+	local face_toggle = load_mod("features/face", "@s/features/face_real")
+	face_toggle(true)
+	assert(captured_face ~= nil)
+	captured_face()
+	assert(workspace.CurrentCamera.CFrame.Target and workspace.CurrentCamera.CFrame.Target.X == 12,
+		"face.luau must face NEAREST bubble (X=12), not farthest (X=50)! got " .. tostring(workspace.CurrentCamera.CFrame.Target and workspace.CurrentCamera.CFrame.Target.X))
+
+	-- 5. 29.bubbles.luau prunes expired ghost bubbles & uses <= 6.5 arrival radius
+	local pop_r = nil
+	MODS["@s/movement"] = { FarmParticle = function(_, r) pop_r = r; return true end, Move = function() return true end }
+	MODS["@s/tasks/farm/check_range"] = function() return true end
+	MODS["@s/utils/hit"] = function() return false end
+	items.Bubble = {
+		[10] = { Position = mkv3(8, 4, 0), End = os.clock() - 1, Radius = 8 }, -- expired ghost
+		[11] = { Position = mkv3(14, 4, 0), End = os.clock() + 5, Radius = 7 }, -- live
+	}
+	Config.Set("bubbles", true, true)
+	load_mod("tasks/farm/particles/29.bubbles", "@s/tasks/farm/particles/29.bubbles")
+	assert(registered_tasks.bubbles({}) == true)
+	assert(items.Bubble[10] == nil and pop_r == 5, "29.bubbles must prune expired bubble & use Radius-2 pop range (5), got " .. tostring(pop_r))
+
+	-- 6. equipment.luau: per-item backoff & dict-keyed ownership
+	local saved_shops = MODS["@s/movement/shops"]
+	MODS["@s/movement/shops"] = {
+		MasterRoomShop = mkv3(-487, 70, 1),
+		DiamondMaskShop = mkv3(-337, 132, -390),
+		BlueHQ = mkv3(282, 5, 83),
+	}
+	local equip_calls = 0
+	MOCK_REMOTES.Cache = function() return { Accessories = { ["Honey Mask"] = true, ["Diamond Mask"] = true }, Collectors = {} } end
+	MOCK_REMOTES.Event.ItemPackageEvent = function(_, data)
+		equip_calls += 1
+		if data.Type == "Honey Mask" then return false end
+		return true
+	end
+	local eq = load_mod("features/equipment", "@s/features/equipment_real")
+	eq.Equip("Honey Mask", true) -- fails -> backs off ONLY Honey Mask
+	local calls_after_fail = equip_calls
+	eq.Equip("Honey Mask", true) -- skipped due to backoff
+	assert(equip_calls == calls_after_fail, "Failed Honey Mask must back off on retry")
+	eq.Equip("Diamond Mask", true) -- MUST NOT be locked out!
+	assert(equip_calls == calls_after_fail + 1, "Diamond Mask must NOT be locked out by Honey Mask backoff (and dict ownership must work)")
+	MODS["@s/movement/shops"] = saved_shops
+
+	-- 7. particles.luau: Bubble Action=nil defaults to Spawn & TurnGold flips Gold=true
+	local orig_fx = nil
+	local saved_getconn = getconnections
+	getconnections = function() return { { Function = function(n, d) orig_fx = { n, d } end } } end
+	local saved_hook = hookfunction
+	local saved_newc = newcclosure
+	local hooked_fx = nil
+	hookfunction = function(_, fn) hooked_fx = fn; return function() end end
+	newcclosure = function(fn) return fn end
+	items.Bubble = {}
+	load_mod("listeners/functions/particles", "@s/listeners/functions/particles_real")
+	assert(hooked_fx ~= nil)
+	hooked_fx("Bubble", { ID = 555, Pos = mkv3(5, 4, 5), Dur = 6, Radius = 8 }) -- Action=nil!
+	assert(items.Bubble[555] ~= nil and items.Bubble[555].End ~= nil and not items.Bubble[555].Gold, "Action=nil Bubble must spawn with End")
+	hooked_fx("Bubble", { ID = 555, Action = "TurnGold" })
+	assert(items.Bubble[555].Gold == true, "TurnGold must upgrade existing bubble to Gold=true")
+	getconnections = saved_getconn
+	hookfunction = saved_hook
+	newcclosure = saved_newc
+
+	-- Restore
+	items.Balloon = {}
+	items.Bubble = {}
+	workspace.FindFirstChild = saved_ws_find
+	workspace.CurrentCamera = saved_cam
+	MOCK_REMOTES.Cache = saved_cache
+	MOCK_REMOTES.GetBuffTile = saved_buff_tile
+	MOCK_REMOTES.GetBuffInfo = saved_buff_info
+	MOCK_REMOTES.Button = saved_btn
+	MOCK_REMOTES.Event.ItemPackageEvent = saved_ev_item
+	MODS["@s/services"] = saved_svc
+	MODS["@s/movement"] = saved_mov
+	MODS["@s/features/equipment"] = saved_equip
+	MODS["@s/features/materials"] = saved_mats
+	MODS["@s/core/tasks"] = saved_tasks
+	MODS["@s/movement/face"] = saved_face_mod
+	MODS["@s/tasks/farm/get_field"] = saved_gf
+	MODS["@s/tasks/farm/check_range"] = saved_cr
+	MODS["@s/utils/hit"] = saved_hit
+	MockPlayer.Honeycomb = saved_hc
+	MockPlayer.SpawnPos = saved_sp
+	MockPlayer.CoreStats = saved_cs
+	MockState.Root = saved_root
+	MockState.Character = saved_char
+	MockState.Humanoid = saved_hum
+	MockState.Status = saved_status
+	MockState.FieldName = saved_fname
+	MockState.FieldPosition = saved_fpos
+	MockState.Context.Cancelled = saved_cancel
+	MockState.Context.Cancelled2 = saved_cancel2
+	MockManager.EnabledTasks.overlap = saved_ov_en
+	for k, v in pairs(saved_cfg) do Config.Set(k, v, true) end
+	CFrame = saved_cf
 	Vector3 = saved_v3
 end)
 

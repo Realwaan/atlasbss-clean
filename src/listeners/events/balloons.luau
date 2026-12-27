@@ -17,6 +17,12 @@ const function added(instance: Instance)
 	if not body or not body:IsA("Part") or not State.Active then return end
 	-- stylua: ignore end
 
+	if StateConfig.hide_balloons == true then
+		pcall(function()
+			body.LocalTransparencyModifier = 1
+		end)
+	end
+
 	Balloons[instance] = {
 		Body = body,
 	}
@@ -27,15 +33,19 @@ const function removed(instance: Instance)
 end
 
 return function(enabled: Types.ConfigValue?)
-	if enabled and not Listeners.Get("balloons1") then
-		const balloons = workspace.Balloons:FindFirstChild("FieldBalloons")
+	if enabled == true and not Listeners.Get("balloons1") then
+		const bf = if workspace then workspace:FindFirstChild("Balloons") else nil
+		const balloons = if bf then bf:FindFirstChild("FieldBalloons") else nil
 
 		if balloons then
 			Listeners.Add("balloons1", balloons.ChildAdded:Connect(added))
 			Listeners.Add("balloons2", balloons.ChildRemoved:Connect(removed))
+			for _, child in balloons:GetChildren() do
+				task.spawn(added, child)
+			end
 		end
 	elseif
-		not enabled
+		enabled ~= true
 		and not StateConfig.balloons
 		and not StateConfig.face_balloons
 		and not StateConfig.face_gballoons
@@ -43,5 +53,6 @@ return function(enabled: Types.ConfigValue?)
 	then
 		Listeners.Disconnect("balloons1")
 		Listeners.Disconnect("balloons2")
+		table.clear(Balloons)
 	end
 end

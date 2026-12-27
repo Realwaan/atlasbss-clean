@@ -21,34 +21,43 @@ const ShopMap = {
 	["Petal Wand"] = Shops["Petal Shop"],
 }
 
-local failed_end_time: number?
---- Returns false if context is cancelled. Retries are already handled
-const function Equip(item: string, silent: boolean?): boolean
-	if failed_end_time then
-		if os.clock() < failed_end_time then
+const failed_until: { [string]: number? } = {}
+
+const function owns_item(tbl: any, item: string): boolean
+	if type(tbl) ~= "table" then
+		return false
+	end
+	if tbl[item] == true then
+		return true
+	end
+	for _, v in tbl do
+		if v == item then
 			return true
 		end
+	end
+	return false
+end
 
-		failed_end_time = nil
+--- Returns false if context is cancelled. Retries are already handled
+const function Equip(item: string, silent: boolean?): boolean
+	const until_ts = failed_until[item]
+	if until_ts then
+		if os.clock() < until_ts then
+			return true
+		end
+		failed_until[item] = nil
 	end
 
 	const shop = ShopMap[item]
-	local owned
-
 	if not shop then
 		return true
 	end
 
 	const cache = Remotes.Cache()
 	const mask = string.find(item, "Mask") ~= nil
-	const items = if mask then cache.Accessories else cache.Collectors
-
-	for _, v in items do
-		if v == item then
-			owned = true
-			break
-		end
-	end
+	const owned = if mask
+		then owns_item(cache.Accessories, item) or owns_item((cache :: any).OwnedAccessories, item)
+		else owns_item(cache.Collectors, item)
 
 	if not owned then
 		return true
@@ -60,7 +69,7 @@ const function Equip(item: string, silent: boolean?): boolean
 	end
 
 	for i = 1, 4 do
-		if Move(ShopMap[item], item) then
+		if Move(shop, item) then
 			task.wait(0.25)
 			break
 		end
@@ -70,7 +79,7 @@ const function Equip(item: string, silent: boolean?): boolean
 		end
 
 		if i == 4 then
-			failed_end_time = os.clock() + 60
+			failed_until[item] = os.clock() + 60
 			return true
 		end
 	end
@@ -87,7 +96,7 @@ const function Equip(item: string, silent: boolean?): boolean
 		const console = assert(State.Console)
 		console.Error("Failed to equip", item)
 
-		failed_end_time = os.clock() + 60
+		failed_until[item] = os.clock() + 60
 		return true
 	end
 end

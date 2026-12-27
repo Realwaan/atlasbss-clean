@@ -68,6 +68,10 @@ const function collect_zones(field: string): ZoneData
 
 	if StateConfig.balloons then
 		for i, data in Balloons do
+			if not data or not data.Body or not data.Body.Parent then
+				Balloons[i] = nil
+				continue
+			end
 			const pos = data.Body.Position
 			if GetField(pos, data, Balloons, i) == field then
 				add_zone(scratch_zones, pos, BALLOON_RADIUS)

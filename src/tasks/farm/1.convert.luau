@@ -100,15 +100,50 @@ const function whirligig(times: Types.CacheNumberMap): boolean
 	return true
 end
 
-const function should_convert_balloon_with_bag(): boolean
-	if StateConfig.convert_balloon_bag then
-		return true
-	elseif not StateConfig.convert_balloon_bloat then
+const function has_active_balloon(cache: any): boolean
+	const hb = if type(cache) == "table" then cache.HiveBalloon else nil
+	if type(hb) ~= "table" then
 		return false
+	end
+	return type(hb.Pollen) ~= "number" or hb.Pollen > 0
+end
+
+const function hive_target_pos(platform: any): Vector3
+	if platform then
+		const pad = if typeof(platform) == "Instance" and type(platform.FindFirstChild) == "function"
+			then platform:FindFirstChild("Platform")
+			elseif type(platform) == "table" and type(platform.FindFirstChild) == "function" then platform:FindFirstChild("Platform")
+			else nil
+		if pad and (pad.Position ~= nil) then
+			return pad.Position + UP_3
+		end
+	end
+	return Player.SpawnPos.Value.Position
+end
+
+const function should_convert_balloon_with_bag(): boolean
+	if not StateConfig.convert_balloon_bag then
+		return false
+	end
+	if not StateConfig.convert_balloon_bloat then
+		return true
 	end
 
 	const tile = Remotes.GetBuffTile("Bubble Bloat")
-	const bg = if tile then tile.Obj:FindFirstChild("BG") else nil
+	if not tile then
+		return false
+	end
+	-- Primary check: real BSS BuffDefs MaxDur = 9000 (2.5h), works even with Hide BSS UI
+	if type(tile.TimerStart) == "number" and type(tile.TimerDur) == "number" then
+		const now = if workspace and type(workspace.GetServerTimeNow) == "function"
+			then workspace:GetServerTimeNow()
+			else os.time()
+		const rem = tile.TimerDur - (now - tile.TimerStart)
+		if rem >= 9000 * 0.8 then
+			return true
+		end
+	end
+	const bg = if tile.Obj then tile.Obj:FindFirstChild("BG") else nil
 	const bar = if bg then bg:FindFirstChild("Bar") else nil
 	return bar ~= nil and bar:IsA("Frame") and bar.Size.Y.Scale > 0.8
 end
@@ -153,7 +188,12 @@ const function try_field_converter(
 	return false
 end
 
-const function prepare_balloon(instant: boolean?, character: Model, times: Types.CacheNumberMap?): "balloon" | "restart"
+const function prepare_balloon(
+	instant: boolean?,
+	character: Model,
+	times: Types.CacheNumberMap?,
+	hive_pos: Vector3?
+): "balloon" | "restart"
 	if
 		instant
 		and StateConfig.convert_honey_mask
@@ -163,10 +203,18 @@ const function prepare_balloon(instant: boolean?, character: Model, times: Types
 		return "restart"
 	end
 
-	if StateConfig.convert_reset then
-		reset()
-	elseif instant and StateConfig.convert_instant and StateConfig.convert_allowed_instants.Whirligig then
-		whirligig(times or Cache().PlayerActiveTimes)
+	const root = State.Root
+	local near_hive = false
+	if root and hive_pos then
+		const dx, dz = root.Position.X - hive_pos.X, root.Position.Z - hive_pos.Z
+		near_hive = (dx * dx + dz * dz) <= 144
+	end
+	if not near_hive then
+		if StateConfig.convert_reset then
+			reset()
+		elseif instant and StateConfig.convert_instant and StateConfig.convert_allowed_instants.Whirligig then
+			whirligig(times or Cache().PlayerActiveTimes)
+		end
 	end
 
 	return "balloon"
@@ -255,7 +303,12 @@ const function try_instant_convert(times: Types.CacheNumberMap, now: number, cha
 	return false
 end
 
-const function should_convert(instant: boolean?, converting: boolean?): ("honey" | "balloon" | "restart")?
+const function should_convert(
+	instant: boolean?,
+	converting: boolean?,
+	balloon_session: boolean?,
+	hive_pos: Vector3?
+): ("honey" | "balloon" | "restart")?
 	if Context.Cancelled or Context.Cancelled2 then
 		return nil
 	end
@@ -265,11 +318,11 @@ const function should_convert(instant: boolean?, converting: boolean?): ("honey"
 
 	local cache: any = nil
 	if not converting and bag_percentage < honey_at then
-		if not StateConfig.balloons then
+		if not StateConfig.convert_balloon then
 			return nil
 		end
 		cache = Cache()
-		if not cache.HiveBalloon then
+		if not has_active_balloon(cache) then
 			return nil
 		end
 	end
@@ -324,21 +377,23 @@ const function should_convert(instant: boolean?, converting: boolean?): ("honey"
 	end
 
 	local balloon = nil
-	if StateConfig.balloons then
+	if StateConfig.convert_balloon then
 		if not cache then
 			cache = Cache()
 		end
-		balloon = cache.HiveBalloon
+		if has_active_balloon(cache) then
+			balloon = cache.HiveBalloon
+		end
 	end
 
-	if converting and balloon and should_convert_balloon_with_bag() then
+	if converting and balloon and (balloon_session or should_convert_balloon_with_bag()) then
 		return "balloon"
 	end
 
 	if balloon then
 		const start = Remotes.GetBuffInfo("Balloon Blessing")
 		if not start or 3600 - (now - start) <= StateConfig.convert_balloon_at * 60 then
-			return prepare_balloon(instant, character, times)
+			return prepare_balloon(instant, character, times, hive_pos)
 		end
 	end
 
@@ -358,7 +413,7 @@ const function should_convert(instant: boolean?, converting: boolean?): ("honey"
 		end
 		if can_convert then
 			if balloon and should_convert_balloon_with_bag() then
-				return prepare_balloon(instant, character, times)
+				return prepare_balloon(instant, character, times, hive_pos)
 			end
 
 			if StateConfig.convert_honey and not Remotes.GetBuffInfo("Festive Blessing") then
@@ -387,7 +442,8 @@ Manager.Add("convert", function(context, rbc)
 
 	const phase = hive.Phase
 	const platform = hive.Platform.Value
-	const item = should_convert(true, phase.Value ~= "Idle")
+	const hive_pos = hive_target_pos(platform)
+	const item = should_convert(true, phase.Value ~= "Idle", false, hive_pos)
 
 	if not item and not rbc then
 		return true
@@ -397,10 +453,22 @@ Manager.Add("convert", function(context, rbc)
 
 	const console = assert(State.Console)
 	console.Status(true, "Converting", if rbc then "honey for rbc" else item)
+	const balloon_session = item == "balloon"
 
-	while should_convert(nil, true) and Heartbeat:Wait() do
-		if not Move(Player.SpawnPos.Value.Position, "Hive") then
+	while should_convert(nil, true, balloon_session, hive_pos) and Heartbeat:Wait() do
+		if not Move(hive_pos, "Hive") then
 			return false
+		end
+		-- Ensure XZ <= 8 studs from platform (BSS nearHive checks dot <= 100 / 10 studs)
+		if State.Root then
+			const dx, dz = State.Root.Position.X - hive_pos.X, State.Root.Position.Z - hive_pos.Z
+			if (dx * dx + dz * dz) > 64 then
+				if ConfigValues["tween_enabled"] == true then
+					GlideTo(hive_pos, ConfigValues["tween_speed"], nil, nil, false)
+				else
+					WalkTo(State.Humanoid, State.Root, hive_pos, 4)
+				end
+			end
 		end
 
 		--[[ if webhook.hourstart and webhook.laststatus ~= 2 and (atlas.webhook.graph or atlas.webhook.dashboard) then
@@ -408,7 +476,7 @@ Manager.Add("convert", function(context, rbc)
 			webhook.laststatus = 2
 		end ]]
 
-		if StateConfig.convert_balloon and StateConfig.convert_enzymes and Cache().HiveBalloon then
+		if StateConfig.convert_balloon and StateConfig.convert_enzymes and has_active_balloon(Cache()) then
 			Materials(context, { Skip = true, Enzymes = true })
 		end
 
@@ -484,10 +552,10 @@ Manager.Add("convert", function(context, rbc)
 	end
 
 	WaitWhile(function()
-		return not Context.Cancelled
+		return not Context.Cancelled and not Context.Cancelled2
 	end, 5)
 
-	return not Context.Cancelled
+	return not Context.Cancelled and not Context.Cancelled2
 end, true, { "ComboField", "IgnoreField", "IgnoreConvert" })
 
 Manager.EnabledTasks.convert = true

@@ -14,6 +14,7 @@ const Bubbles = Items.Bubble
 const Balloons = Items.Balloon
 const Blooms = Items.Bloom
 const Flames = Items.Flame
+local next_shiftlock_try = 0
 
 const function face()
 	while RunService.Heartbeat:Wait() do
@@ -32,8 +33,13 @@ const function face()
 			const bubbles = StateConfig.face_bubbles
 			const gbubbles = StateConfig.face_gbubbles
 
+			const now = os.clock()
 			if bubbles or gbubbles then
 				for i, data in Bubbles do
+					if (data :: any).End and (data :: any).End <= now then
+						Bubbles[i] = nil
+						continue
+					end
 					if not bubbles and not data.Gold then
 						continue
 					end
@@ -48,7 +54,7 @@ const function face()
 					const dz = pos.Z - start_pos.Z
 					const distance = dx * dx + dz * dz
 
-					if distance > 36 and not (nearestd and distance <= nearestd) then
+					if distance > 36 and (not nearestd or distance < nearestd) then
 						nearest = pos
 						nearestd = distance
 					end
@@ -60,6 +66,10 @@ const function face()
 
 			if (balloons or gballoons) and GetBuffInfo("Tidal Surge") then
 				for i, data in Balloons do
+					if not data or not data.Body or not data.Body.Parent then
+						Balloons[i] = nil
+						continue
+					end
 					if not balloons and data.Body.BrickColor.Name ~= "Gold" then
 						continue
 					end
@@ -74,7 +84,7 @@ const function face()
 					const dz = pos.Z - start_pos.Z
 					const distance = dx * dx + dz * dz
 
-					if distance > 25 and not (nearestd and distance <= nearestd) then
+					if distance > 25 and (not nearestd or distance < nearestd) then
 						nearest = pos
 						nearestd = distance
 					end
@@ -102,7 +112,7 @@ const function face()
 					const dz = pos.Z - start_pos.Z
 					const distance = dx * dx + dz * dz
 
-					if distance > 36 and not (nearestd and distance <= nearestd) then
+					if distance > 36 and (not nearestd or distance < nearestd) then
 						nearest = pos
 						nearestd = distance
 					end
@@ -160,7 +170,7 @@ const function face()
 						const dz = pos.Z - start_pos.Z
 						const distance = dx * dx + dz * dz
 
-						if distance > 25 and not (nearestd and distance <= nearestd) then
+						if distance > 25 and (not nearestd or distance < nearestd) then
 							nearest = pos
 							nearestd = distance
 						end
@@ -197,7 +207,12 @@ const function face()
 					gyro.MaxTorque = Vector3.new(0, 0, 0)
 				end
 			elseif nearest then
-				ShiftLock(true)
+				const now_sl = os.clock()
+				if now_sl >= next_shiftlock_try then
+					if not ShiftLock(true) then
+						next_shiftlock_try = now_sl + 0.5
+					end
+				end
 				const camera = workspace.CurrentCamera
 
 				camera.CFrame = CFrame.lookAt(

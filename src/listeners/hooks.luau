@@ -66,6 +66,7 @@ Tasks.Add("items", function()
 
 	const flames = Items.Flame
 	const cog_saws = Items.CogSaw
+	const bubbles = Items.Bubble
 
 	const petal_buckets = {}
 	for _, data in fields do
@@ -152,6 +153,18 @@ Tasks.Add("items", function()
 				cog_saws[data] = nil
 			else
 				nextwake = min(nextwake, remaining)
+			end
+		end
+
+		for id, bubble in bubbles do
+			const bend = (bubble :: any).End
+			if bend then
+				const remaining = bend - now
+				if remaining <= 0 then
+					bubbles[id] = nil
+				else
+					nextwake = min(nextwake, remaining)
+				end
 			end
 		end
 

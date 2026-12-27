@@ -31,11 +31,18 @@ Manager.Add("bubbles", function(context)
 
 	const root = State.Root
 	const start_pos = root.Position
+	const now = os.clock()
 
 	local id
-	local nearest, nearestd
+	local nearest, nearestd, best_radius
 
 	for i, data in Bucket do
+		const bend = (data :: any).End
+		if bend and bend <= now then
+			Bucket[i] = nil
+			continue
+		end
+
 		const pos = data.Position
 
 		if GetField(pos, data, Bucket, i) ~= field then
@@ -57,8 +64,10 @@ Manager.Add("bubbles", function(context)
 		id = i
 		nearest = pos
 		nearestd = distance
+		best_radius = (data :: any).Radius
 	end
 
-	return if nearest and id then FarmParticle(nearest, 8.5, Bucket, id, true) else true
+	const pop_range = math.clamp((best_radius or 8) - 2, 4, 6.5)
+	return if nearest and id then FarmParticle(nearest, pop_range, Bucket, id, true) else true
 end, true, { "Loot" })
 return nil

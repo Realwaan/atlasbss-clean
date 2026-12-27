@@ -22,16 +22,20 @@ export type PetalEventData = {
 }
 
 export type BubbleEventData = {
-	read Action: string,
+	read Action: string?,
 	read ID: number,
 	read Pos: Vector3,
 	read Gold: boolean?,
+	read Dur: number?,
+	read Radius: number?,
 }
 
 export type BubbleData = {
 	Field: string?,
 	read Position: Vector3,
-	read Gold: boolean?,
+	Gold: boolean?,
+	End: number?,
+	Radius: number?,
 }
 
 export type CogSawEventData = {

@@ -159,17 +159,28 @@ const function on_event(name: string, t: unknown): ...unknown
 		end
 	elseif name == "Bubble" then
 		const data = t :: Types.BubbleEventData
-		const action = data.Action
+		const action = data.Action or "Spawn"
 
 		if action == "Pop" then
 			Bubbles[data.ID] = nil
+		elseif action == "TurnGold" then
+			const existing = Bubbles[data.ID]
+			if existing then
+				existing.Gold = true
+			end
 		elseif
 			action == "Spawn"
 			and (StateConfig.bubbles or StateConfig.pop_star or StateConfig.face_bubbles or StateConfig.face_gbubbles)
 		then
+			const dur = if type((data :: any).Dur) == "number" and (data :: any).Dur > 0 then (data :: any).Dur else 4
+			const radius = if type((data :: any).Radius) == "number" and (data :: any).Radius > 0
+				then (data :: any).Radius
+				else 8
 			Bubbles[data.ID] = {
 				Position = data.Pos,
 				Gold = data.Gold,
+				End = clock() + dur,
+				Radius = radius,
 			}
 
 			EnabledTasks.bubbles = true

@@ -16,6 +16,7 @@ const ReleaseGlide = Tween.ReleaseGlide
 const DupedToggle = require("@s/listeners/functions/duped")
 const MarksToggle = require("@s/listeners/functions/marks")
 const BloomsToggle = require("@s/listeners/functions/blooms")
+const BalloonsToggle = require("@s/listeners/events/balloons")
 const RbcMobsToggle = require("@s/listeners/functions/rbc_mobs")
 
 const function sync_hide_duped()
@@ -31,6 +32,25 @@ end
 const function sync_hide_blooms()
 	const s = Config.Values
 	pcall(BloomsToggle, s["hide_blooms"] == true or s["blooms"] == true or s["quest_near_blooms"] == true or s["face_blooms"] == true)
+end
+
+const function sync_hide_balloons()
+	const s = Config.Values
+	const hide = s["hide_balloons"] == true
+	pcall(BalloonsToggle, hide or s["balloons"] == true or s["face_balloons"] == true or s["face_gballoons"] == true)
+	pcall(function()
+		const bf = if workspace then workspace:FindFirstChild("Balloons") else nil
+		const fb = if bf then bf:FindFirstChild("FieldBalloons") else nil
+		if not fb then
+			return
+		end
+		for _, child in fb:GetChildren() do
+			const body = child:FindFirstChild("BalloonBody")
+			if body and body:IsA("BasePart") then
+				body.LocalTransparencyModifier = if hide then 1 else 0
+			end
+		end
+	end)
 end
 
 const function sync_hide_bees()
@@ -331,6 +351,7 @@ OnChange("hide_textures", apply_hide_textures)
 OnChange("hide_duped_tokens", sync_hide_duped)
 OnChange("hide_marks", sync_hide_marks)
 OnChange("hide_blooms", sync_hide_blooms)
+OnChange("hide_balloons", sync_hide_balloons)
 OnChange("hide_bees", sync_hide_bees)
 
 return {

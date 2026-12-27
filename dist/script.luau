@@ -33,7 +33,7 @@ end
 if _G.dev == nil then _G.dev = false end
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.16.0"
+return "Atlas Clean v1.16.1"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -1944,34 +1944,43 @@ local ShopMap = {
 	["Petal Wand"] = Shops["Petal Shop"],
 }
 
-local failed_end_time
---- Returns false if context is cancelled. Retries are already handled
-local function Equip(item, silent)
-	if failed_end_time then
-		if os.clock() < failed_end_time then
+local failed_until = {}
+
+local function owns_item(tbl, item)
+	if type(tbl) ~= "table" then
+		return false
+	end
+	if tbl[item] == true then
+		return true
+	end
+	for _, v in tbl do
+		if v == item then
 			return true
 		end
+	end
+	return false
+end
 
-		failed_end_time = nil
+--- Returns false if context is cancelled. Retries are already handled
+local function Equip(item, silent)
+	local until_ts = failed_until[item]
+	if until_ts then
+		if os.clock() < until_ts then
+			return true
+		end
+		failed_until[item] = nil
 	end
 
 	local shop = ShopMap[item]
-	local owned
-
 	if not shop then
 		return true
 	end
 
 	local cache = Remotes.Cache()
 	local mask = string.find(item, "Mask") ~= nil
-	local items = if mask then cache.Accessories else cache.Collectors
-
-	for _, v in items do
-		if v == item then
-			owned = true
-			break
-		end
-	end
+	local owned = if mask
+		then owns_item(cache.Accessories, item) or owns_item((cache).OwnedAccessories, item)
+		else owns_item(cache.Collectors, item)
 
 	if not owned then
 		return true
@@ -1983,7 +1992,7 @@ local function Equip(item, silent)
 	end
 
 	for i = 1, 4 do
-		if Move(ShopMap[item], item) then
+		if Move(shop, item) then
 			task.wait(0.25)
 			break
 		end
@@ -1993,7 +2002,7 @@ local function Equip(item, silent)
 		end
 
 		if i == 4 then
-			failed_end_time = os.clock() + 60
+			failed_until[item] = os.clock() + 60
 			return true
 		end
 	end
@@ -2010,7 +2019,7 @@ local function Equip(item, silent)
 		local console = assert(State.Console)
 		console.Error("Failed to equip", item)
 
-		failed_end_time = os.clock() + 60
+		failed_until[item] = os.clock() + 60
 		return true
 	end
 end
@@ -2046,6 +2055,7 @@ local Bubbles = Items.Bubble
 local Balloons = Items.Balloon
 local Blooms = Items.Bloom
 local Flames = Items.Flame
+local next_shiftlock_try = 0
 
 local function face()
 	while RunService.Heartbeat:Wait() do
@@ -2064,8 +2074,13 @@ local function face()
 			local bubbles = StateConfig.face_bubbles
 			local gbubbles = StateConfig.face_gbubbles
 
+			local now = os.clock()
 			if bubbles or gbubbles then
 				for i, data in Bubbles do
+					if (data).End and (data).End <= now then
+						Bubbles[i] = nil
+						continue
+					end
 					if not bubbles and not data.Gold then
 						continue
 					end
@@ -2080,7 +2095,7 @@ local function face()
 					local dz = pos.Z - start_pos.Z
 					local distance = dx * dx + dz * dz
 
-					if distance > 36 and not (nearestd and distance <= nearestd) then
+					if distance > 36 and (not nearestd or distance < nearestd) then
 						nearest = pos
 						nearestd = distance
 					end
@@ -2092,6 +2107,10 @@ local function face()
 
 			if (balloons or gballoons) and GetBuffInfo("Tidal Surge") then
 				for i, data in Balloons do
+					if not data or not data.Body or not data.Body.Parent then
+						Balloons[i] = nil
+						continue
+					end
 					if not balloons and data.Body.BrickColor.Name ~= "Gold" then
 						continue
 					end
@@ -2106,7 +2125,7 @@ local function face()
 					local dz = pos.Z - start_pos.Z
 					local distance = dx * dx + dz * dz
 
-					if distance > 25 and not (nearestd and distance <= nearestd) then
+					if distance > 25 and (not nearestd or distance < nearestd) then
 						nearest = pos
 						nearestd = distance
 					end
@@ -2134,7 +2153,7 @@ local function face()
 					local dz = pos.Z - start_pos.Z
 					local distance = dx * dx + dz * dz
 
-					if distance > 36 and not (nearestd and distance <= nearestd) then
+					if distance > 36 and (not nearestd or distance < nearestd) then
 						nearest = pos
 						nearestd = distance
 					end
@@ -2192,7 +2211,7 @@ local function face()
 						local dz = pos.Z - start_pos.Z
 						local distance = dx * dx + dz * dz
 
-						if distance > 25 and not (nearestd and distance <= nearestd) then
+						if distance > 25 and (not nearestd or distance < nearestd) then
 							nearest = pos
 							nearestd = distance
 						end
@@ -2229,7 +2248,12 @@ local function face()
 					gyro.MaxTorque = Vector3.new(0, 0, 0)
 				end
 			elseif nearest then
-				ShiftLock(true)
+				local now_sl = os.clock()
+				if now_sl >= next_shiftlock_try then
+					if not ShiftLock(true) then
+						next_shiftlock_try = now_sl + 0.5
+					end
+				end
 				local camera = workspace.CurrentCamera
 
 				camera.CFrame = CFrame.lookAt(
@@ -10164,6 +10188,12 @@ local function added(instance)
 	if not body or not body:IsA("Part") or not State.Active then return end
 	-- stylua: ignore end
 
+	if StateConfig.hide_balloons == true then
+		pcall(function()
+			body.LocalTransparencyModifier = 1
+		end)
+	end
+
 	Balloons[instance] = {
 		Body = body,
 	}
@@ -10174,15 +10204,19 @@ local function removed(instance)
 end
 
 return function(enabled)
-	if enabled and not Listeners.Get("balloons1") then
-		local balloons = workspace.Balloons:FindFirstChild("FieldBalloons")
+	if enabled == true and not Listeners.Get("balloons1") then
+		local bf = if workspace then workspace:FindFirstChild("Balloons") else nil
+		local balloons = if bf then bf:FindFirstChild("FieldBalloons") else nil
 
 		if balloons then
 			Listeners.Add("balloons1", balloons.ChildAdded:Connect(added))
 			Listeners.Add("balloons2", balloons.ChildRemoved:Connect(removed))
+			for _, child in balloons:GetChildren() do
+				task.spawn(added, child)
+			end
 		end
 	elseif
-		not enabled
+		enabled ~= true
 		and not StateConfig.balloons
 		and not StateConfig.face_balloons
 		and not StateConfig.face_gballoons
@@ -10190,6 +10224,7 @@ return function(enabled)
 	then
 		Listeners.Disconnect("balloons1")
 		Listeners.Disconnect("balloons2")
+		table.clear(Balloons)
 	end
 end
 end
@@ -11594,17 +11629,28 @@ local function on_event(name, t)
 		end
 	elseif name == "Bubble" then
 		local data = t
-		local action = data.Action
+		local action = data.Action or "Spawn"
 
 		if action == "Pop" then
 			Bubbles[data.ID] = nil
+		elseif action == "TurnGold" then
+			local existing = Bubbles[data.ID]
+			if existing then
+				existing.Gold = true
+			end
 		elseif
 			action == "Spawn"
 			and (StateConfig.bubbles or StateConfig.pop_star or StateConfig.face_bubbles or StateConfig.face_gbubbles)
 		then
+			local dur = if type((data).Dur) == "number" and (data).Dur > 0 then (data).Dur else 4
+			local radius = if type((data).Radius) == "number" and (data).Radius > 0
+				then (data).Radius
+				else 8
 			Bubbles[data.ID] = {
 				Position = data.Pos,
 				Gold = data.Gold,
+				End = clock() + dur,
+				Radius = radius,
 			}
 
 			EnabledTasks.bubbles = true
@@ -12273,6 +12319,7 @@ Tasks.Add("items", function()
 
 	local flames = Items.Flame
 	local cog_saws = Items.CogSaw
+	local bubbles = Items.Bubble
 
 	local petal_buckets = {}
 	for _, data in fields do
@@ -12359,6 +12406,18 @@ Tasks.Add("items", function()
 				cog_saws[data] = nil
 			else
 				nextwake = min(nextwake, remaining)
+			end
+		end
+
+		for id, bubble in bubbles do
+			local bend = (bubble).End
+			if bend then
+				local remaining = bend - now
+				if remaining <= 0 then
+					bubbles[id] = nil
+				else
+					nextwake = min(nextwake, remaining)
+				end
 			end
 		end
 
@@ -12671,6 +12730,10 @@ __ATLAS_MODS["@s/listeners/state/particles"] = function()
 local Types = __ATLAS_REQUIRE("@s/types")
 
 --FX
+
+
+
+
 
 
 
@@ -18699,15 +18762,50 @@ local function whirligig(times)
 	return true
 end
 
-local function should_convert_balloon_with_bag()
-	if StateConfig.convert_balloon_bag then
-		return true
-	elseif not StateConfig.convert_balloon_bloat then
+local function has_active_balloon(cache)
+	local hb = if type(cache) == "table" then cache.HiveBalloon else nil
+	if type(hb) ~= "table" then
 		return false
+	end
+	return type(hb.Pollen) ~= "number" or hb.Pollen > 0
+end
+
+local function hive_target_pos(platform)
+	if platform then
+		local pad = if typeof(platform) == "Instance" and type(platform.FindFirstChild) == "function"
+			then platform:FindFirstChild("Platform")
+			elseif type(platform) == "table" and type(platform.FindFirstChild) == "function" then platform:FindFirstChild("Platform")
+			else nil
+		if pad and (pad.Position ~= nil) then
+			return pad.Position + UP_3
+		end
+	end
+	return Player.SpawnPos.Value.Position
+end
+
+local function should_convert_balloon_with_bag()
+	if not StateConfig.convert_balloon_bag then
+		return false
+	end
+	if not StateConfig.convert_balloon_bloat then
+		return true
 	end
 
 	local tile = Remotes.GetBuffTile("Bubble Bloat")
-	local bg = if tile then tile.Obj:FindFirstChild("BG") else nil
+	if not tile then
+		return false
+	end
+	-- Primary check: real BSS BuffDefs MaxDur = 9000 (2.5h), works even with Hide BSS UI
+	if type(tile.TimerStart) == "number" and type(tile.TimerDur) == "number" then
+		local now = if workspace and type(workspace.GetServerTimeNow) == "function"
+			then workspace:GetServerTimeNow()
+			else os.time()
+		local rem = tile.TimerDur - (now - tile.TimerStart)
+		if rem >= 9000 * 0.8 then
+			return true
+		end
+	end
+	local bg = if tile.Obj then tile.Obj:FindFirstChild("BG") else nil
 	local bar = if bg then bg:FindFirstChild("Bar") else nil
 	return bar ~= nil and bar:IsA("Frame") and bar.Size.Y.Scale > 0.8
 end
@@ -18752,7 +18850,12 @@ local function try_field_converter(
 	return false
 end
 
-local function prepare_balloon(instant, character, times)
+local function prepare_balloon(
+	instant,
+	character,
+	times,
+	hive_pos
+)
 	if
 		instant
 		and StateConfig.convert_honey_mask
@@ -18762,10 +18865,18 @@ local function prepare_balloon(instant, character, times)
 		return "restart"
 	end
 
-	if StateConfig.convert_reset then
-		reset()
-	elseif instant and StateConfig.convert_instant and StateConfig.convert_allowed_instants.Whirligig then
-		whirligig(times or Cache().PlayerActiveTimes)
+	local root = State.Root
+	local near_hive = false
+	if root and hive_pos then
+		local dx, dz = root.Position.X - hive_pos.X, root.Position.Z - hive_pos.Z
+		near_hive = (dx * dx + dz * dz) <= 144
+	end
+	if not near_hive then
+		if StateConfig.convert_reset then
+			reset()
+		elseif instant and StateConfig.convert_instant and StateConfig.convert_allowed_instants.Whirligig then
+			whirligig(times or Cache().PlayerActiveTimes)
+		end
 	end
 
 	return "balloon"
@@ -18854,7 +18965,12 @@ local function try_instant_convert(times, now, character, cache)
 	return false
 end
 
-local function should_convert(instant, converting)
+local function should_convert(
+	instant,
+	converting,
+	balloon_session,
+	hive_pos
+)
 	if Context.Cancelled or Context.Cancelled2 then
 		return nil
 	end
@@ -18864,11 +18980,11 @@ local function should_convert(instant, converting)
 
 	local cache = nil
 	if not converting and bag_percentage < honey_at then
-		if not StateConfig.balloons then
+		if not StateConfig.convert_balloon then
 			return nil
 		end
 		cache = Cache()
-		if not cache.HiveBalloon then
+		if not has_active_balloon(cache) then
 			return nil
 		end
 	end
@@ -18923,21 +19039,23 @@ local function should_convert(instant, converting)
 	end
 
 	local balloon = nil
-	if StateConfig.balloons then
+	if StateConfig.convert_balloon then
 		if not cache then
 			cache = Cache()
 		end
-		balloon = cache.HiveBalloon
+		if has_active_balloon(cache) then
+			balloon = cache.HiveBalloon
+		end
 	end
 
-	if converting and balloon and should_convert_balloon_with_bag() then
+	if converting and balloon and (balloon_session or should_convert_balloon_with_bag()) then
 		return "balloon"
 	end
 
 	if balloon then
 		local start = Remotes.GetBuffInfo("Balloon Blessing")
 		if not start or 3600 - (now - start) <= StateConfig.convert_balloon_at * 60 then
-			return prepare_balloon(instant, character, times)
+			return prepare_balloon(instant, character, times, hive_pos)
 		end
 	end
 
@@ -18957,7 +19075,7 @@ local function should_convert(instant, converting)
 		end
 		if can_convert then
 			if balloon and should_convert_balloon_with_bag() then
-				return prepare_balloon(instant, character, times)
+				return prepare_balloon(instant, character, times, hive_pos)
 			end
 
 			if StateConfig.convert_honey and not Remotes.GetBuffInfo("Festive Blessing") then
@@ -18986,7 +19104,8 @@ Manager.Add("convert", function(context, rbc)
 
 	local phase = hive.Phase
 	local platform = hive.Platform.Value
-	local item = should_convert(true, phase.Value ~= "Idle")
+	local hive_pos = hive_target_pos(platform)
+	local item = should_convert(true, phase.Value ~= "Idle", false, hive_pos)
 
 	if not item and not rbc then
 		return true
@@ -18996,10 +19115,22 @@ Manager.Add("convert", function(context, rbc)
 
 	local console = assert(State.Console)
 	console.Status(true, "Converting", if rbc then "honey for rbc" else item)
+	local balloon_session = item == "balloon"
 
-	while should_convert(nil, true) and Heartbeat:Wait() do
-		if not Move(Player.SpawnPos.Value.Position, "Hive") then
+	while should_convert(nil, true, balloon_session, hive_pos) and Heartbeat:Wait() do
+		if not Move(hive_pos, "Hive") then
 			return false
+		end
+		-- Ensure XZ <= 8 studs from platform (BSS nearHive checks dot <= 100 / 10 studs)
+		if State.Root then
+			local dx, dz = State.Root.Position.X - hive_pos.X, State.Root.Position.Z - hive_pos.Z
+			if (dx * dx + dz * dz) > 64 then
+				if ConfigValues["tween_enabled"] == true then
+					GlideTo(hive_pos, ConfigValues["tween_speed"], nil, nil, false)
+				else
+					WalkTo(State.Humanoid, State.Root, hive_pos, 4)
+				end
+			end
 		end
 
 		--[[ if webhook.hourstart and webhook.laststatus ~= 2 and (atlas.webhook.graph or atlas.webhook.dashboard) then
@@ -19007,7 +19138,7 @@ Manager.Add("convert", function(context, rbc)
 			webhook.laststatus = 2
 		end ]]
 
-		if StateConfig.convert_balloon and StateConfig.convert_enzymes and Cache().HiveBalloon then
+		if StateConfig.convert_balloon and StateConfig.convert_enzymes and has_active_balloon(Cache()) then
 			Materials(context, { Skip = true, Enzymes = true })
 		end
 
@@ -19083,10 +19214,10 @@ Manager.Add("convert", function(context, rbc)
 	end
 
 	WaitWhile(function()
-		return not Context.Cancelled
+		return not Context.Cancelled and not Context.Cancelled2
 	end, 5)
 
-	return not Context.Cancelled
+	return not Context.Cancelled and not Context.Cancelled2
 end, true, { "ComboField", "IgnoreField", "IgnoreConvert" })
 
 Manager.EnabledTasks.convert = true
@@ -19341,6 +19472,10 @@ local function collect_zones(field)
 
 	if StateConfig.balloons then
 		for i, data in Balloons do
+			if not data or not data.Body or not data.Body.Parent then
+				Balloons[i] = nil
+				continue
+			end
 			local pos = data.Body.Position
 			if GetField(pos, data, Balloons, i) == field then
 				add_zone(scratch_zones, pos, BALLOON_RADIUS)
@@ -21429,11 +21564,18 @@ Manager.Add("bubbles", function(context)
 
 	local root = State.Root
 	local start_pos = root.Position
+	local now = os.clock()
 
 	local id
-	local nearest, nearestd
+	local nearest, nearestd, best_radius
 
 	for i, data in Bucket do
+		local bend = (data).End
+		if bend and bend <= now then
+			Bucket[i] = nil
+			continue
+		end
+
 		local pos = data.Position
 
 		if GetField(pos, data, Bucket, i) ~= field then
@@ -21455,9 +21597,11 @@ Manager.Add("bubbles", function(context)
 		id = i
 		nearest = pos
 		nearestd = distance
+		best_radius = (data).Radius
 	end
 
-	return if nearest and id then FarmParticle(nearest, 8.5, Bucket, id, true) else true
+	local pop_range = math.clamp((best_radius or 8) - 2, 4, 6.5)
+	return if nearest and id then FarmParticle(nearest, pop_range, Bucket, id, true) else true
 end, true, { "Loot" })
 return nil
 end
@@ -29087,6 +29231,59 @@ sync_clouds()
 sync_leaves()
 Sprouts()
 
+-- Sync all remaining saved farming/face/overlap hooks on boot/autoload
+local FaceToggle = __ATLAS_REQUIRE("@s/features/face")
+local BalloonsToggle = __ATLAS_REQUIRE("@s/listeners/events/balloons")
+local BloomsToggle = __ATLAS_REQUIRE("@s/listeners/functions/blooms")
+local DupedToggle = __ATLAS_REQUIRE("@s/listeners/functions/duped")
+local MarksToggle = __ATLAS_REQUIRE("@s/listeners/functions/marks")
+local AlertsToggle = __ATLAS_REQUIRE("@s/listeners/events/alerts")
+local PassivesToggle = __ATLAS_REQUIRE("@s/listeners/events/passives")
+
+pcall(
+	BalloonsToggle,
+	StateConfig.balloons == true
+		or StateConfig.face_balloons == true
+		or StateConfig.face_gballoons == true
+		or StateConfig.hide_balloons == true
+)
+pcall(
+	FaceToggle,
+	StateConfig.face_balloons == true
+		or StateConfig.face_gballoons == true
+		or StateConfig.face_bubbles == true
+		or StateConfig.face_gbubbles == true
+		or StateConfig.face_blooms == true
+		or StateConfig.face_center == true
+		or StateConfig.face_fires == true
+)
+pcall(
+	MarksToggle,
+	StateConfig.marks == true
+		or StateConfig.precise_mark == true
+		or StateConfig.precise_mark_stand == true
+		or StateConfig.hide_marks == true
+)
+pcall(
+	BloomsToggle,
+	StateConfig.blooms == true
+		or StateConfig.quest_near_blooms == true
+		or StateConfig.face_blooms == true
+		or StateConfig.hide_blooms == true
+)
+if StateConfig.blooms == true or StateConfig.quest_near_blooms == true then
+	Manager.EnabledTasks.blooms = true
+end
+pcall(
+	DupedToggle,
+	StateConfig.duped_tokens == true
+		or StateConfig.quest_duped_tokens == true
+		or StateConfig.hide_duped_tokens == true
+)
+pcall(AlertsToggle, StateConfig.duped_tokens == true or StateConfig.quest_duped_tokens == true)
+pcall(PassivesToggle, StateConfig.xflame == true or StateConfig.scorching == true)
+Manager.EnabledTasks.overlap = if StateConfig.balloons == true or StateConfig.marks == true then true else nil
+
 if type(StateConfig.follow) == "string" and StateConfig.follow ~= "" and StateConfig.follow ~= "None" then
 	Manager.EnabledTasks.follow = true
 end
@@ -29419,12 +29616,26 @@ local function sync_duped_hooks()
 	pcall(AlertsToggle, StateConfig.duped_tokens == true or StateConfig.quest_duped_tokens == true)
 end
 
+local function sync_overlap_task()
+	EnabledTasks.overlap = if StateConfig.balloons == true or StateConfig.marks == true then true else nil
+end
+
+local function sync_balloons_hooks()
+	local active = StateConfig.balloons == true
+		or StateConfig.face_balloons == true
+		or StateConfig.face_gballoons == true
+		or StateConfig.hide_balloons == true
+	pcall(BalloonsToggle, active)
+	sync_overlap_task()
+end
+
 local function sync_marks_hooks()
 	local active = StateConfig.marks == true
 		or StateConfig.precise_mark == true
 		or StateConfig.precise_mark_stand == true
 		or StateConfig.hide_marks == true
 	pcall(MarksToggle, active)
+	sync_overlap_task()
 end
 
 local function sync_passives_hooks()
@@ -29484,6 +29695,7 @@ do -- Features
 	OnChange("duped_tokens", sync_duped_hooks)
 	OnChange("quest_duped_tokens", sync_duped_hooks)
 	OnChange("marks", sync_marks_hooks)
+	OnChange("balloons", sync_balloons_hooks)
 	OnChange("precise_mark", sync_marks_hooks)
 	OnChange("precise_mark_stand", sync_marks_hooks)
 	OnChange("xflame", sync_passives_hooks)
@@ -29499,7 +29711,7 @@ do -- Features
 
 	do -- Face
 		local balloons = function(value)
-			BalloonsToggle(value)
+			sync_balloons_hooks()
 			FaceToggle(value)
 		end
 
@@ -30109,6 +30321,7 @@ local ReleaseGlide = Tween.ReleaseGlide
 local DupedToggle = __ATLAS_REQUIRE("@s/listeners/functions/duped")
 local MarksToggle = __ATLAS_REQUIRE("@s/listeners/functions/marks")
 local BloomsToggle = __ATLAS_REQUIRE("@s/listeners/functions/blooms")
+local BalloonsToggle = __ATLAS_REQUIRE("@s/listeners/events/balloons")
 local RbcMobsToggle = __ATLAS_REQUIRE("@s/listeners/functions/rbc_mobs")
 
 local function sync_hide_duped()
@@ -30124,6 +30337,25 @@ end
 local function sync_hide_blooms()
 	local s = Config.Values
 	pcall(BloomsToggle, s["hide_blooms"] == true or s["blooms"] == true or s["quest_near_blooms"] == true or s["face_blooms"] == true)
+end
+
+local function sync_hide_balloons()
+	local s = Config.Values
+	local hide = s["hide_balloons"] == true
+	pcall(BalloonsToggle, hide or s["balloons"] == true or s["face_balloons"] == true or s["face_gballoons"] == true)
+	pcall(function()
+		local bf = if workspace then workspace:FindFirstChild("Balloons") else nil
+		local fb = if bf then bf:FindFirstChild("FieldBalloons") else nil
+		if not fb then
+			return
+		end
+		for _, child in fb:GetChildren() do
+			local body = child:FindFirstChild("BalloonBody")
+			if body and body:IsA("BasePart") then
+				body.LocalTransparencyModifier = if hide then 1 else 0
+			end
+		end
+	end)
 end
 
 local function sync_hide_bees()
@@ -30424,6 +30656,7 @@ OnChange("hide_textures", apply_hide_textures)
 OnChange("hide_duped_tokens", sync_hide_duped)
 OnChange("hide_marks", sync_hide_marks)
 OnChange("hide_blooms", sync_hide_blooms)
+OnChange("hide_balloons", sync_hide_balloons)
 OnChange("hide_bees", sync_hide_bees)
 
 return {
@@ -31856,6 +32089,15 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.16.1 (Atlas Clean — Blue Hive & Balloon Convert Root-Cause Pack)",
+		Changes = {
+			"Fixed 1.convert.luau: decoupled convert_balloon from StateConfig.balloons; fixed inverted should_convert_balloon_with_bag() (now checks Bubble Bloat MaxDur=9000 via TimerStart/TimerDur w/ GUI fallback); ignored empty { Pollen = 0 } HiveBalloon stubs; preserved balloon_session loop until balloon empties; targeted Platform.Position (<=8 XZ studs for BSS nearHive); guarded whirligig/reset when already at hive & Cancelled2 on exit wait",
+			"Fixed dead Farm Under Balloons / Marks overlap: added OnChange('balloons') & sync_overlap_task() in ui_config_actions/2.farming.luau, added full startup hook sync in tasks/tabs/2.farming.luau (Balloons, Face, Marks, Blooms, Duped, Alerts, Passives, overlap), added existing FieldBalloons scan + hide_balloons toggle in balloons.luau/9.settings.luau, and guarded despawned Balloon.Body in 31.overlap.luau",
+			"Fixed face.luau inverted comparator (was facing FARTHEST bubble/balloon/bloom/flame instead of NEAREST), guarded despawned Balloon.Body, and throttled ShiftLock retries",
+			"Fixed LocalFX/Bubble handling in particles.luau (Action=nil defaults to Spawn, handles TurnGold, tracks Dur/Radius), pruned expired ghost bubbles in hooks.luau & 29.bubbles.luau (dynamic pop range 4..6.5), and switched equipment.luau to per-item backoff + array/dict ownership",
+		},
+	},
 	{
 		Version = "v1.16.0 (Atlas Clean — Boss Fights & Bee-DPS-Range Mob Avoid Overhaul)",
 		Changes = {

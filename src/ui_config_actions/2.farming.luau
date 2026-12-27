@@ -39,12 +39,26 @@ const function sync_duped_hooks()
 	pcall(AlertsToggle, StateConfig.duped_tokens == true or StateConfig.quest_duped_tokens == true)
 end
 
+const function sync_overlap_task()
+	EnabledTasks.overlap = if StateConfig.balloons == true or StateConfig.marks == true then true else nil
+end
+
+const function sync_balloons_hooks()
+	const active = StateConfig.balloons == true
+		or StateConfig.face_balloons == true
+		or StateConfig.face_gballoons == true
+		or StateConfig.hide_balloons == true
+	pcall(BalloonsToggle, active)
+	sync_overlap_task()
+end
+
 const function sync_marks_hooks()
 	const active = StateConfig.marks == true
 		or StateConfig.precise_mark == true
 		or StateConfig.precise_mark_stand == true
 		or StateConfig.hide_marks == true
 	pcall(MarksToggle, active)
+	sync_overlap_task()
 end
 
 const function sync_passives_hooks()
@@ -104,6 +118,7 @@ do -- Features
 	OnChange("duped_tokens", sync_duped_hooks)
 	OnChange("quest_duped_tokens", sync_duped_hooks)
 	OnChange("marks", sync_marks_hooks)
+	OnChange("balloons", sync_balloons_hooks)
 	OnChange("precise_mark", sync_marks_hooks)
 	OnChange("precise_mark_stand", sync_marks_hooks)
 	OnChange("xflame", sync_passives_hooks)
@@ -119,7 +134,7 @@ do -- Features
 
 	do -- Face
 		const balloons = function(value: Types.ConfigValue?)
-			BalloonsToggle(value)
+			sync_balloons_hooks()
 			FaceToggle(value)
 		end
 
