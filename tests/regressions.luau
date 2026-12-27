@@ -4172,4 +4172,81 @@ check("v1.17.2: Wave 3 clocks, planters FieldDeg, movement/scheduler hardening, 
 		"clouds and fuzzbombs must guard despawned Plane.Parent")
 end)
 
+check("v1.17.3: Configurable token_hold_ms dwell (Tween HoldAt, WalkSpeed hold, duped tokens, early exit)", function()
+	local saved_v3 = Vector3
+	local saved_rp = RaycastParams
+	local saved_enum = Enum
+	local saved_mov_t = MODS["@s/movement/tween"]
+	local saved_svc = MODS["@s/services"]
+	local saved_root = MockState.Root
+	local saved_hum = MockState.Humanoid
+	local saved_fpos = MockState.FieldPosition
+	local saved_cancel = MockState.Context.Cancelled
+	local saved_cancel2 = MockState.Context.Cancelled2
+	local saved_tw = Config.Values.tween_enabled
+	local saved_tf = Config.Values.tween_farm
+	local saved_ms = Config.Values.token_hold_ms
+
+	local function mkv3(x, y, z)
+		return setmetatable({ X = x, Y = y, Z = z }, {
+			__add = function(a, b) return mkv3(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end,
+			__sub = function(a, b) return mkv3(a.X - b.X, a.Y - b.Y, a.Z - b.Z) end,
+			__index = function(s, k) if k == "Magnitude" then return math.sqrt(s.X * s.X + s.Y * s.Y + s.Z * s.Z) end end,
+		})
+	end
+	Vector3 = { new = mkv3, zero = mkv3(0, 0, 0) }
+	RaycastParams = { new = function() return {} end }
+	Enum = Enum or {}
+	Enum.RaycastFilterType = Enum.RaycastFilterType or { Include = 1 }
+	local seen_hold_dur = nil
+	MODS["@s/movement/tween"] = {
+		TweenTo = function() return true end,
+		GlideTo = function() return true end,
+		HoldAt = function(_, dur, is_done)
+			seen_hold_dur = dur
+			return is_done()
+		end,
+		ReleaseGlide = function() end,
+	}
+	local items = MODS["@s/listeners/state"].Items
+	items.TokensIdMap = items.TokensIdMap or {}
+	local tb = { [777] = mkv3(10, 4, 0) }
+	items.TokensIdMap[777] = { End = os.clock() + 10, Bucket1 = tb }
+	MockState.Root = { Position = mkv3(10, 4, 0) }
+	MockState.Humanoid = { WalkSpeed = 50, Health = 100, Move = function() end }
+	MockState.FieldPosition = mkv3(0, 1, 0)
+	MockState.Context.Cancelled = false
+	MockState.Context.Cancelled2 = false
+	Config.Set("tween_enabled", true, true)
+	Config.Set("tween_farm", true, true)
+	Config.Set("token_hold_ms", 450, true)
+
+	local mov = load_mod("movement/init", "@s/movement/init_v1173")
+	assert(mov.FarmParticle(mkv3(10, 4, 0), 4, tb, 777, true) == false)
+	assert(seen_hold_dur ~= nil and math.abs(seen_hold_dur - 0.45) < 1e-6,
+		"Tween HoldAt must honor token_hold_ms=450 (got " .. tostring(seen_hold_dur) .. ")")
+
+	-- Duped tokens also read token_hold_ms
+	for _, dk in { "tasks/farm/duped/19.dupedsmiley", "tasks/farm/duped/20.dupedbear", "tasks/farm/duped/22.dupedtokens" } do
+		assert(FILES[dk]:find('ConfigValues["token_hold_ms"]', 1, true) ~= nil, dk .. " must use token_hold_ms")
+	end
+
+	-- Cleanup
+	tb[777] = nil
+	items.TokensIdMap[777] = nil
+	MODS["@s/movement/tween"] = saved_mov_t
+	MODS["@s/services"] = saved_svc
+	MockState.Root = saved_root
+	MockState.Humanoid = saved_hum
+	MockState.FieldPosition = saved_fpos
+	MockState.Context.Cancelled = saved_cancel
+	MockState.Context.Cancelled2 = saved_cancel2
+	Config.Set("tween_enabled", saved_tw, true)
+	Config.Set("tween_farm", saved_tf, true)
+	Config.Set("token_hold_ms", saved_ms, true)
+	Vector3 = saved_v3
+	RaycastParams = saved_rp
+	Enum = saved_enum
+end)
+
 print("PASS_UNITS: original suite and regression checks passed")

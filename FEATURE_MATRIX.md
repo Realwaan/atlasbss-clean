@@ -15,9 +15,9 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Toys | 99 | 99 | 0 | 99 | 0 |
 | RBC | 52 | 52 | 0 | 52 | 0 |
 | Webhook | 22 | 22 | 0 | 22 | 0 |
-| Settings | 39 | 39 | 0 | 39 | 0 |
+| Settings | 40 | 40 | 0 | 40 | 0 |
 | Config | 15 | 15 | 0 | 15 | 0 |
-| **Production** | **562** | **561** | **1** | **561** | **1** |
+| **Production** | **563** | **562** | **1** | **562** | **1** |
 
 **99.8%** of named production controls have matching references. The table excludes 138 modal settings and 2 gear buttons listed separately below.
 
@@ -609,6 +609,7 @@ A code reference may be partial. A missing match needs review for indirect or ab
 | Run BSS Self-Test | `run_self_test` | button | Dispatch | Found |
 | Slider Text Boxes | `slider_text_boxes` | switch | Input | Found |
 | Start Minimized | `start_minimized` | switch | Input | Found |
+| Token Hold Dwell (ms) | `token_hold_ms` | slider | Input | Found |
 | Enable Tween Movement | `tween_enabled` | switch | Input | Found |
 | Tween In-Field (Tokens) | `tween_farm` | switch | Input | Found |
 | Tween Speed (studs/s) | `tween_speed` | slider | Input | Found |

@@ -321,7 +321,9 @@ const CLOUD_BOOSTS = {
 	"Cloud Boost",
 	"Cloud Boost+",
 }
-const TOKEN_CONFIRM_TIMEOUT = 0.18
+const DEFAULT_TOKEN_HOLD_MS = 300
+const MIN_TOKEN_HOLD_SEC = 0.05
+const MAX_TOKEN_HOLD_SEC = 1.0
 const TOKEN_RETRY_BACKOFF = 0.35
 const TWEEN_TOKEN_ARRIVE_XZ_SQ = 4.0 -- 2.0 studs XZ
 const TWEEN_TOKEN_ARRIVE_3D_SQ = 16.0 -- < 4.0 studs 3D (strictly inside BSS < 5.0 stud sphere)
@@ -329,7 +331,11 @@ const WALK_TOKEN_ARRIVE_XZ_SQ = 9.0 -- 3.0 studs XZ (core chord >=8 studs throug
 const WALK_TOKEN_ARRIVE_3D_SQ = 17.64 -- 4.2 studs 3D (strictly inside BSS < 5.0 stud sphere)
 const WALK_HOLD_RECENTER_XZ_SQ = 9.0 -- recenter if momentum exits 3.0-stud core pickup ring
 
-const function get_walk_confirm_timeout(): number
+const function get_token_hold_sec(): number
+	const raw = StateConfig["token_hold_ms"]
+	if type(raw) == "number" and raw == raw then
+		return math.clamp(raw / 1000, MIN_TOKEN_HOLD_SEC, MAX_TOKEN_HOLD_SEC)
+	end
 	local ping = 0
 	if Player and type((Player :: any).GetNetworkPing) == "function" then
 		const ok, val = pcall((Player :: any).GetNetworkPing, Player)
@@ -337,7 +343,7 @@ const function get_walk_confirm_timeout(): number
 			ping = val
 		end
 	end
-	return math.clamp(ping * 0.5 + 0.08, 0.10, 0.18)
+	return math.clamp(math.max(DEFAULT_TOKEN_HOLD_MS / 1000, ping * 0.5 + 0.12), MIN_TOKEN_HOLD_SEC, MAX_TOKEN_HOLD_SEC)
 end
 
 const function walk_move_scaled(humanoid: Humanoid, dx: number, dz: number, dist_sq: number, ws: number): number
@@ -476,7 +482,7 @@ const function FarmParticle<K, V>(
 				end
 
 				if HoldAt then
-					HoldAt(hold_pos, TOKEN_CONFIRM_TIMEOUT, is_collected, true)
+					HoldAt(hold_pos, get_token_hold_sec(), is_collected, true)
 				else
 					Heartbeat:Wait()
 				end
@@ -501,7 +507,7 @@ const function FarmParticle<K, V>(
 			const inside_3d = (distance + dy_tok * dy_tok) < WALK_TOKEN_ARRIVE_3D_SQ
 				or (distance <= 4.0 and math.abs(dy_tok) > 4.0)
 			if distance <= WALK_TOKEN_ARRIVE_XZ_SQ and inside_3d then
-				const hold_end = os.clock() + get_walk_confirm_timeout()
+				const hold_end = os.clock() + get_token_hold_sec()
 				local cur_p = player_pos
 				local hold_prev = prev_pos
 				while os.clock() < hold_end do

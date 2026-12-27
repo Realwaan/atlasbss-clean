@@ -207,9 +207,13 @@ Manager.Add("dupedsmiley", function(context)
 			const cd_sq = cdx * cdx + cdz * cdz
 			if cd_sq <= 9.0 then
 				humanoid:Move(Vector3.zero, false)
+				const raw_ms = ConfigValues["token_hold_ms"]
+				const hold_sec = if type(raw_ms) == "number" and raw_ms == raw_ms
+					then math.clamp(raw_ms / 1000, 0.05, 1.0)
+					else 0.30
 				if not arrived_at then
 					arrived_at = os.clock()
-				elseif (os.clock() - arrived_at) >= 0.10 then
+				elseif (os.clock() - arrived_at) >= hold_sec then
 					break
 				end
 				PreRender:Wait()

@@ -1,5 +1,13 @@
 return {
 	{
+		Version = "v1.17.3 (Atlas Clean — Configurable Token Hold Dwell)",
+		Changes = {
+			"Added Settings -> Movement slider 'Token Hold Dwell (ms)' (token_hold_ms, 50-1000 ms, default 300 ms) replacing hardcoded 180 ms Tween / 100-180 ms WalkSpeed / 100 ms duped-token hold timeouts",
+			"FarmParticle HoldAt (Tween) and WalkSpeed hold loop both wait up to token_hold_ms for server CollectibleEvent('Collect')/Destroy confirmation and exit immediately once confirmed (zero wasted wait on fast ping)",
+			"Wired token_hold_ms across duped/{19.dupedsmiley,20.dupedbear,22.dupedtokens}.luau",
+		},
+	},
+	{
 		Version = "v1.17.2 (Atlas Clean — Full-Codebase Audit Wave 3: Clocks, Planters, Movement & UI Hardening)",
 		Changes = {
 			"Normalized os.time() -> workspace:GetServerTimeNow() across movement/init.luau, 13.xflame, 15.preciseavoid, 16.precisemaintain, 9.combo, 26.clouds, and 25.prioritytoken",

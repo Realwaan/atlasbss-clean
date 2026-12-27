@@ -33,7 +33,7 @@ end
 _G.dev = true
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.17.2"
+return "Atlas Clean v1.17.3"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -13629,7 +13629,9 @@ local CLOUD_BOOSTS = {
 	"Cloud Boost",
 	"Cloud Boost+",
 }
-local TOKEN_CONFIRM_TIMEOUT = 0.18
+local DEFAULT_TOKEN_HOLD_MS = 300
+local MIN_TOKEN_HOLD_SEC = 0.05
+local MAX_TOKEN_HOLD_SEC = 1.0
 local TOKEN_RETRY_BACKOFF = 0.35
 local TWEEN_TOKEN_ARRIVE_XZ_SQ = 4.0 -- 2.0 studs XZ
 local TWEEN_TOKEN_ARRIVE_3D_SQ = 16.0 -- < 4.0 studs 3D (strictly inside BSS < 5.0 stud sphere)
@@ -13637,7 +13639,11 @@ local WALK_TOKEN_ARRIVE_XZ_SQ = 9.0 -- 3.0 studs XZ (core chord >=8 studs throug
 local WALK_TOKEN_ARRIVE_3D_SQ = 17.64 -- 4.2 studs 3D (strictly inside BSS < 5.0 stud sphere)
 local WALK_HOLD_RECENTER_XZ_SQ = 9.0 -- recenter if momentum exits 3.0-stud core pickup ring
 
-local function get_walk_confirm_timeout()
+local function get_token_hold_sec()
+	local raw = StateConfig["token_hold_ms"]
+	if type(raw) == "number" and raw == raw then
+		return math.clamp(raw / 1000, MIN_TOKEN_HOLD_SEC, MAX_TOKEN_HOLD_SEC)
+	end
 	local ping = 0
 	if Player and type((Player).GetNetworkPing) == "function" then
 		local ok, val = pcall((Player).GetNetworkPing, Player)
@@ -13645,7 +13651,7 @@ local function get_walk_confirm_timeout()
 			ping = val
 		end
 	end
-	return math.clamp(ping * 0.5 + 0.08, 0.10, 0.18)
+	return math.clamp(math.max(DEFAULT_TOKEN_HOLD_MS / 1000, ping * 0.5 + 0.12), MIN_TOKEN_HOLD_SEC, MAX_TOKEN_HOLD_SEC)
 end
 
 local function walk_move_scaled(humanoid, dx, dz, dist_sq, ws)
@@ -13784,7 +13790,7 @@ local function FarmParticle(
 				end
 
 				if HoldAt then
-					HoldAt(hold_pos, TOKEN_CONFIRM_TIMEOUT, is_collected, true)
+					HoldAt(hold_pos, get_token_hold_sec(), is_collected, true)
 				else
 					Heartbeat:Wait()
 				end
@@ -13809,7 +13815,7 @@ local function FarmParticle(
 			local inside_3d = (distance + dy_tok * dy_tok) < WALK_TOKEN_ARRIVE_3D_SQ
 				or (distance <= 4.0 and math.abs(dy_tok) > 4.0)
 			if distance <= WALK_TOKEN_ARRIVE_XZ_SQ and inside_3d then
-				local hold_end = os.clock() + get_walk_confirm_timeout()
+				local hold_end = os.clock() + get_token_hold_sec()
 				local cur_p = player_pos
 				local hold_prev = prev_pos
 				while os.clock() < hold_end do
@@ -20760,9 +20766,13 @@ Manager.Add("dupedsmiley", function(context)
 			local cd_sq = cdx * cdx + cdz * cdz
 			if cd_sq <= 9.0 then
 				humanoid:Move(Vector3.zero, false)
+				local raw_ms = ConfigValues["token_hold_ms"]
+				local hold_sec = if type(raw_ms) == "number" and raw_ms == raw_ms
+					then math.clamp(raw_ms / 1000, 0.05, 1.0)
+					else 0.30
 				if not arrived_at then
 					arrived_at = os.clock()
-				elseif (os.clock() - arrived_at) >= 0.10 then
+				elseif (os.clock() - arrived_at) >= hold_sec then
 					break
 				end
 				PreRender:Wait()
@@ -20933,9 +20943,13 @@ Manager.Add("dupedbear", function(context)
 			local cd_sq = cdx * cdx + cdz * cdz
 			if cd_sq <= 9.0 then
 				humanoid:Move(Vector3.zero, false)
+				local raw_ms = ConfigValues["token_hold_ms"]
+				local hold_sec = if type(raw_ms) == "number" and raw_ms == raw_ms
+					then math.clamp(raw_ms / 1000, 0.05, 1.0)
+					else 0.30
 				if not arrived_at then
 					arrived_at = os.clock()
-				elseif (os.clock() - arrived_at) >= 0.10 then
+				elseif (os.clock() - arrived_at) >= hold_sec then
 					break
 				end
 				PreRender:Wait()
@@ -21117,9 +21131,13 @@ Manager.Add("dupedtokens", function(context)
 			local cd_sq = cdx * cdx + cdz * cdz
 			if cd_sq <= 9.0 then
 				humanoid:Move(Vector3.zero, false)
+				local raw_ms = ConfigValues["token_hold_ms"]
+				local hold_sec = if type(raw_ms) == "number" and raw_ms == raw_ms
+					then math.clamp(raw_ms / 1000, 0.05, 1.0)
+					else 0.30
 				if not arrived_at then
 					arrived_at = os.clock()
-				elseif (os.clock() - arrived_at) >= 0.10 then
+				elseif (os.clock() - arrived_at) >= hold_sec then
 					break
 				end
 				PreRender:Wait()
@@ -32829,6 +32847,14 @@ end
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
 	{
+		Version = "v1.17.3 (Atlas Clean — Configurable Token Hold Dwell)",
+		Changes = {
+			"Added Settings -> Movement slider 'Token Hold Dwell (ms)' (token_hold_ms, 50-1000 ms, default 300 ms) replacing hardcoded 180 ms Tween / 100-180 ms WalkSpeed / 100 ms duped-token hold timeouts",
+			"FarmParticle HoldAt (Tween) and WalkSpeed hold loop both wait up to token_hold_ms for server CollectibleEvent('Collect')/Destroy confirmation and exit immediately once confirmed (zero wasted wait on fast ping)",
+			"Wired token_hold_ms across duped/{19.dupedsmiley,20.dupedbear,22.dupedtokens}.luau",
+		},
+	},
+	{
 		Version = "v1.17.2 (Atlas Clean — Full-Codebase Audit Wave 3: Clocks, Planters, Movement & UI Hardening)",
 		Changes = {
 			"Normalized os.time() -> workspace:GetServerTimeNow() across movement/init.luau, 13.xflame, 15.preciseavoid, 16.precisemaintain, 9.combo, 26.clouds, and 25.prioritytoken",
@@ -35296,6 +35322,9 @@ return UI.Tab("Settings", Utils.SettingsIcon, {
 		}),
 		UI.Slider("WalkSpeed", "walkspeed_value", 16, 120, 60, {
 			Indent = true,
+		}),
+		UI.Slider("Token Hold Dwell (ms)", "token_hold_ms", 50, 1000, 300, {
+			Tooltip = "Max wait on each token to confirm server collection (exits immediately once collected)",
 		}),
 	}, { Enabled = true }),
 
