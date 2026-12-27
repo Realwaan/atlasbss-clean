@@ -137,8 +137,8 @@ const function is_field_degraded(cache: any, field_name: string): boolean
 	if StateConfig["planters_nectar_ignore_field_degradation"] == true then
 		return false
 	end
-	if type(cache) == "table" and type(cache.PlanterDegradation) == "table" then
-		const deg = cache.PlanterDegradation[field_name]
+	if type(cache) == "table" and type(cache.FieldDeg) == "table" then
+		const deg = cache.FieldDeg[field_name]
 		if type(deg) == "number" and deg >= 2 then
 			return true
 		end
@@ -563,7 +563,7 @@ const function pick_manual_plan(cache: any, deployed: { [string]: boolean }, occ
 		end
 		for f = 1, 4 do
 			const fname = StateConfig[prefix .. "field" .. tostring(f)]
-			if type(fname) == "string" and fname ~= "None" and not occupied_fields[fname] then
+			if type(fname) == "string" and fname ~= "None" and Field.FieldNames[fname] and not occupied_fields[fname] then
 				return disp, fname
 			end
 		end
@@ -642,7 +642,7 @@ const function pick_cycle_plan(cache: any, deployed: { [string]: boolean }, occu
 	for i = 1, 3 do
 		const disp = StateConfig[prefix .. "planter" .. tostring(i)]
 		const fname = StateConfig[prefix .. "field" .. tostring(i)]
-		if type(disp) == "string" and disp ~= "None" and type(fname) == "string" and fname ~= "None" then
+		if type(disp) == "string" and disp ~= "None" and type(fname) == "string" and fname ~= "None" and Field.FieldNames[fname] then
 			const pkey = PLANTER_DISPLAY_TO_KEY[disp]
 			if pkey and not deployed[pkey] and not occupied_fields[fname] and has_planter_in_inventory(cache, pkey) then
 				return disp, fname
@@ -709,7 +709,7 @@ Manager.Add("planters", function(_context)
 	-- 2. Plant if below 3 active planters
 	const refreshed = if harvested_any then get_active_planters() else active
 	if not refreshed or Context.Cancelled or not State.Active or StateConfig["planters_enabled"] ~= true
-		or StateConfig["planters_method"] ~= method then
+		or (if type(StateConfig["planters_method"]) == "string" then StateConfig["planters_method"] else "Manual") ~= method then
 		return true
 	end
 	-- Do not refill a harvested slot or switch thresholds while a sibling is still growing.

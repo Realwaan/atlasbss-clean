@@ -85,21 +85,26 @@ Manager.Add("precise", function(context)
 	elseif StateConfig.precise_mark_stand and not GetBuffInfo("Scorching Star Aura") and next(PreciseMarks) then
 		const rpos = State.Root.Position
 		const rx, ry, rz = rpos.X, rpos.Y, rpos.Z
+		local nearest_mark_id: any = nil
 		local nearest_mark_pos: Vector3? = nil
 		local best_dist_sq = math.huge
 		for mark_id in PreciseMarks do
 			const mark = Marks[mark_id]
 			if mark and mark.Position then
 				const mpos = mark.Position
+				if context.Avoid and Hit(context.Avoid, rpos, mpos) then
+					continue
+				end
 				const dx, dy, dz = mpos.X - rx, mpos.Y - ry, mpos.Z - rz
 				const d_sq = dx * dx + dy * dy + dz * dz
 				if d_sq < best_dist_sq then
 					best_dist_sq = d_sq
+					nearest_mark_id = mark_id
 					nearest_mark_pos = mpos
 				end
 			end
 		end
-		if nearest_mark_pos and FarmParticle(nearest_mark_pos, 4, Bucket, id, nil, true) then
+		if nearest_mark_pos and FarmParticle(nearest_mark_pos, 4, Marks, nearest_mark_id, nil, true) then
 			context.Priority = Manager.Priorities.preciseavoid
 			WaitWhile(function()
 				return not context.Cancelled

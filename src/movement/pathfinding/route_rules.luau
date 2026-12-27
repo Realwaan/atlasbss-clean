@@ -18,19 +18,12 @@ export type Blocked = {
 	Nodes: BlockedNodes?,
 }
 
-local decorations_destroyed = Config.State.hide_decorations == true
-Config.Subscribe("hide_decorations", function(value)
-	if value == true then
-		decorations_destroyed = true
-	end
-end)
-
 const is_blocked_fns: { [string]: (() -> boolean)? } = {
 	Requires35Bees = function()
 		return State.Bees < 35
 	end,
 	DecorationsDestroyed = function()
-		return decorations_destroyed or Config.State.hide_decorations == true
+		return Config.State.hide_decorations == true
 	end,
 }
 

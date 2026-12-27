@@ -5,6 +5,7 @@ const StateConfig = require("@s/core/config").State
 const Bucket = require("@s/listeners/state").Items.ComboCoconut
 
 const GetField = require("@s/tasks/farm/get_field")
+const CheckRange = require("@s/tasks/farm/check_range")
 const Hit = require("@s/utils/hit")
 
 const GetBuffInfo = require("@s/remotes").GetBuffInfo
@@ -23,8 +24,11 @@ Manager.Add("combo", function(context, background: boolean?)
 
 	if StateConfig.combo_amount < 100 then
 		const started, combo = GetBuffInfo("Coconut Combo")
+		const now_srv = if workspace and type(workspace.GetServerTimeNow) == "function"
+			then workspace:GetServerTimeNow()
+			else os.time()
 
-		if started and combo and os.time() - started < 10 and combo >= StateConfig.combo_amount then
+		if started and combo and now_srv - started < 10 and combo >= StateConfig.combo_amount then
 			return true
 		end
 	end
@@ -33,7 +37,8 @@ Manager.Add("combo", function(context, background: boolean?)
 	const start_pos = State.Root.Position
 
 	const now = os.clock()
-	local nearest
+	local nearest: Vector3? = nil
+	local best_end = math.huge
 
 	for pos, data in Bucket do
 		if GetField(pos, data, Bucket, pos) ~= field then
@@ -56,12 +61,14 @@ Manager.Add("combo", function(context, background: boolean?)
 			end
 		end
 
-		if context.Avoid and Hit(context.Avoid, start_pos, pos) then
+		if not CheckRange(pos, context.Origin, context.Range) or (context.Avoid and Hit(context.Avoid, start_pos, pos)) then
 			continue
 		end
 
-		nearest = pos
-		break
+		if data.End < best_end then
+			best_end = data.End
+			nearest = pos
+		end
 	end
 
 	if not nearest then

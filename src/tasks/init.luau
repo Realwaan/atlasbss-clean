@@ -180,7 +180,9 @@ const function Start()
 						const result = run_task(data, false)
 						if result == "farm" then
 							if EXCLUSIVE_FARM_TASKS[data.Name] then
-								run_fallback()
+								if not Context.Cancelled then
+									run_fallback()
+								end
 								State.Task1 = nil
 								break
 							elseif not farm_task then

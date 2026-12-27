@@ -10,7 +10,9 @@ const FarmParticle = require("@s/movement").FarmParticle
 const GetBuffInfo = require("@s/remotes").GetBuffInfo
 
 const function has_boost(): boolean
-	const now = os.time()
+	const now = if workspace and type(workspace.GetServerTimeNow) == "function"
+		then workspace:GetServerTimeNow()
+		else os.time()
 	const started = GetBuffInfo("Cloud Boost")
 
 	if started and now - started < 3 then
@@ -39,6 +41,10 @@ Manager.Add("clouds", function(context)
 	local nearest, nearestd
 
 	for i, data in Bucket do
+		if not data.Plane or not data.Plane.Parent then
+			Bucket[i] = nil
+			continue
+		end
 		const pos = data.Plane.Position
 
 		if GetField(pos, data, Bucket, i) ~= field then

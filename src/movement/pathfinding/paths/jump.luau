@@ -46,7 +46,12 @@ const function jump_to(target: Vector3, coconut: boolean): boolean
 			Jump()
 		end
 
-		humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
+		if distance > 1e-4 then
+			const inv = 1 / math.sqrt(distance)
+			humanoid:Move(Vector3.new(dx * inv, 0, dz * inv), false)
+		else
+			humanoid:Move(Vector3.zero, false)
+		end
 		RunService.PreRender:Wait()
 	end
 

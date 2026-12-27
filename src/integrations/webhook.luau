@@ -17,7 +17,7 @@ const Format = require("@s/utils/format")
 const FormatNum = Format.FormatNum
 const FormatTime = Format.FormatTime
 
-const session_start = os.clock()
+local session_start = os.clock()
 
 const NECTAR_ENTRIES = {
 	{ Buff = "Comforting Nectar", Short = "Comforting" },
@@ -58,7 +58,12 @@ const function get_honey(): number
 	return if ok and type(value) == "number" then value else 0
 end
 
-const honey_start = get_honey()
+local honey_start = get_honey()
+
+const function ResetStats()
+	session_start = os.clock()
+	honey_start = get_honey()
+end
 
 const function safe_cache(): any
 	const ok, cache = pcall(Remotes.Cache)
@@ -320,6 +325,7 @@ end
 
 return {
 	BuildStatusFields = build_status_fields,
+	ResetStats = ResetStats,
 	SendEmbed = SendEmbed,
 	SendStatus = SendStatus,
 	SendTest = SendTest,

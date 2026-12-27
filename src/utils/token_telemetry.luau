@@ -94,6 +94,7 @@ const function prune_active(now: number)
 		if rec.End and rec.End <= now then
 			active[id] = nil
 			active_count = math.max(0, active_count - 1)
+			stats[rec.Mode].Expired += 1
 			mark_settled(id, "Expired")
 		end
 		if active_count <= MAX_ACTIVE * 0.75 then

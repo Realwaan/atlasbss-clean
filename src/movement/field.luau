@@ -67,6 +67,10 @@ const function Set(name: string, farming: boolean?, follow: boolean?)
 
 	if State.FieldName ~= name then
 		(State :: any).Sprinkler = nil
+		const ok_p, patterns = pcall(require, "@s/movement/patterns")
+		if ok_p and type(patterns) == "table" and type(patterns.Reset) == "function" then
+			patterns.Reset()
+		end
 	end
 	State.Field = field
 	State.FieldPosition = field.Position

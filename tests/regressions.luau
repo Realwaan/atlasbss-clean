@@ -2978,7 +2978,9 @@ check("v1.15.1: State.Sprinkler centroid/clear, buff-order scoring, avoid patter
 	assert(MockState.Sprinkler == nil, "Field.Set switching fields must clear State.Sprinkler")
 
 	-- 2. 25.prioritytoken: order-independent buff urgency scoring + TimerDur=0 guard
-	local now_sec = os.time()
+	local now_sec = if workspace and type(workspace.GetServerTimeNow) == "function"
+		then workspace:GetServerTimeNow()
+		else os.time()
 	local items = MODS["@s/listeners/state"].Items
 	items.Field = items.Field or {}
 	items.TokensIdMap = items.TokensIdMap or {}
@@ -4100,6 +4102,74 @@ check("v1.17.1: Wave 2 BSS remotes, schemas, stickers, RBC, badges, beequips, hi
 	MockPlayer.SpawnPos = saved_sp
 	for k, v in pairs(saved_cfg) do Config.Set(k, v, true) end
 	Vector3 = saved_v3
+end)
+
+check("v1.17.2: Wave 3 clocks, planters FieldDeg, movement/scheduler hardening, UI sync, WS gen & webhook ResetStats", function()
+	-- 1. route_rules.luau removes permanent decorations_destroyed latch
+	local rr_src = FILES["movement/pathfinding/route_rules"]
+	assert(rr_src:find("decorations_destroyed", 1, true) == nil, "route_rules must not permanently latch hide_decorations")
+	local rr = load_mod("movement/pathfinding/route_rules", "@s/movement/pathfinding/route_rules")
+	local prev_hd = Config.Values.hide_decorations
+	Config.Set("hide_decorations", true, true)
+	local b1 = rr({ DecorationsDestroyed = { { From = 1, To = 2 } } }, {})
+	assert(b1 and b1.Edges and b1.Edges[1] and b1.Edges[1][2] == true, "DecorationsDestroyed must block when hide_decorations=true")
+	Config.Set("hide_decorations", false, true)
+	local b2 = rr({ DecorationsDestroyed = { { From = 1, To = 2 } } }, {})
+	assert(not (b2 and b2.Edges and b2.Edges[1] and b2.Edges[1][2]), "DecorationsDestroyed must unblock when hide_decorations=false")
+	Config.Set("hide_decorations", prev_hd, true)
+
+	-- 2. Clock normalization across Wave 3 modules
+	for _, k in { "movement/init", "tasks/farm/red/16.precisemaintain", "tasks/farm/falling/9.combo", "tasks/farm/plane/26.clouds", "tasks/farm/tokens/25.prioritytoken" } do
+		assert(FILES[k]:find("GetServerTimeNow", 1, true) ~= nil, k .. " must use workspace:GetServerTimeNow()")
+	end
+
+	-- 3. 22.planters.luau uses FieldDeg instead of nonexistent PlanterDegradation
+	local p_src = FILES["tasks/main/22.planters"]
+	assert(p_src:find("PlanterDegradation", 1, true) == nil and p_src:find("cache.FieldDeg", 1, true) ~= nil,
+		"22.planters must use FieldDeg instead of PlanterDegradation")
+
+	-- 4. movement/walk.luau MoveTowardFor returns false on timeout & Stopped uses Health<=0
+	local w_src = FILES["movement/walk"]
+	assert(w_src:find("humanoid.Health <= 0", 1, true) ~= nil, "walk.Stopped must check Health <= 0")
+	assert(w_src:find("if duration <= 0 then\n\t\t\treturn false", 1, true) ~= nil, "MoveTowardFor must return false on timeout")
+
+	-- 5. jump.luau guards NaN .Unit on zero distance
+	assert(FILES["movement/pathfinding/paths/jump"]:find("if distance > 1e-4 then", 1, true) ~= nil,
+		"jump.luau must guard zero distance before normalizing direction")
+
+	-- 6. core/manager.luau includes badges & sprouts in TASK_INTERRUPT_CATEGORY
+	local mgr_src = FILES["core/manager"]
+	assert(mgr_src:find('badges = "Toys"', 1, true) ~= nil and mgr_src:find('sprouts = "Toys"', 1, true) ~= nil,
+		"manager.luau must categorize badges & sprouts under Toys")
+
+	-- 7. core/tasks.luau guards State.Notify & tasks/init.luau guards EXCLUSIVE_FARM_TASKS fallback with Cancelled
+	assert(FILES["core/tasks"]:find("assert(State.Notify)", 1, true) == nil, "core/tasks must not assert(State.Notify)")
+	assert(FILES["tasks/init"]:find("if not Context.Cancelled then\n\t\t\t\t\t\t\t\t\trun_fallback()", 1, true) ~= nil,
+		"tasks/init must guard EXCLUSIVE_FARM_TASKS run_fallback with not Context.Cancelled")
+
+	-- 8. websocket.luau exports SendFollowState & generation guard; webhook.luau exports ResetStats
+	local ws_src = FILES["integrations/websocket"]
+	assert(ws_src:find("SendFollowState = SendFollowState", 1, true) ~= nil and ws_src:find("generation == my_gen", 1, true) ~= nil,
+		"websocket.luau must export SendFollowState and enforce monotonic generation")
+	local wh_src = FILES["integrations/webhook"]
+	assert(wh_src:find("ResetStats = ResetStats", 1, true) ~= nil, "webhook.luau must export ResetStats")
+	assert(FILES["tasks/tabs/1.home"]:find("ResetStats", 1, true) ~= nil, "1.home reset_stats must call webhook.ResetStats()")
+
+	-- 9. 9.settings.luau syncs hide_balloons & non-destructive hide_decorations in ApplyInitial/RestoreVisuals
+	local s9 = FILES["ui_config_actions/9.settings"]
+	assert(s9:find("apply_hide_decorations", 1, true) ~= nil and s9:find("sync_hide_balloons()", 1, true) ~= nil,
+		"9.settings must wire non-destructive hide_decorations and sync_hide_balloons in ApplyInitial")
+
+	-- 10. 11.sprinklers.luau guards StateFollow.Field ~= nil & token_telemetry prune_active increments Expired
+	assert(FILES["tasks/farm/11.sprinklers"]:find("StateFollow.Field ~= nil", 1, true) ~= nil,
+		"11.sprinklers must require StateFollow.Field ~= nil")
+	assert(FILES["utils/token_telemetry"]:find("stats[rec.Mode].Expired += 1", 1, true) ~= nil,
+		"token_telemetry prune_active must increment Expired")
+	assert(FILES["listeners/functions/marks"]:find('name == "Destroy"', 1, true) ~= nil,
+		"marks.luau must handle Destroy alongside AnimDestroy")
+	assert(FILES["tasks/farm/plane/26.clouds"]:find("not data.Plane.Parent", 1, true) ~= nil
+		and FILES["tasks/farm/plane/28.fuzzbombs"]:find("not data.Plane.Parent", 1, true) ~= nil,
+		"clouds and fuzzbombs must guard despawned Plane.Parent")
 end)
 
 print("PASS_UNITS: original suite and regression checks passed")

@@ -54,12 +54,15 @@ Manager.Add("preciseavoid", function(context)
 		end
 	end
 
+	const now_srv = if workspace and type(workspace.GetServerTimeNow) == "function"
+		then workspace:GetServerTimeNow()
+		else os.time()
 	-- Collect mark if not scorching and combo 10 and <30s since precision started
 	const collectmark = started
 		and not scorching_collect_all
 		and StateConfig.precise_mark
 		and combo == 10
-		and os.time() - started < 30
+		and now_srv - started < 30
 
 	const speed = State.Humanoid.WalkSpeed
 	const start_pos = State.Root.Position

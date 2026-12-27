@@ -74,7 +74,7 @@ const function on_event(t: unknown, name: string, ...: unknown): ...unknown
 			PreciseMarks[id] = true
 		end
 	else
-		if name == "AnimDestroy" then
+		if name == "AnimDestroy" or name == "Destroy" then
 			const data = t :: Types.MarkCollectData
 			const id = data.Id
 
@@ -82,7 +82,7 @@ const function on_event(t: unknown, name: string, ...: unknown): ...unknown
 			PreciseMarks[id] = nil
 		end
 
-		if name == "AnimDestroy" or not StateConfig.hide_marks then
+		if name == "AnimDestroy" or name == "Destroy" or not StateConfig.hide_marks then
 			return original(t, name, ...)
 		end
 	end

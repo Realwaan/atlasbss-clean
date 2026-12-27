@@ -27,7 +27,7 @@ const function HorizontalDistanceSquared(from: Vector3, to: Vector3): number
 end
 
 const function Stopped(humanoid: Humanoid): boolean
-	return humanoid.Health == 0 or Context.Cancelled == true
+	return humanoid.Health <= 0 or Context.Cancelled == true
 end
 
 const function Jump()
@@ -83,8 +83,11 @@ const function MoveTowardFor(
 		end
 
 		const dist_sq = dx * dx + dz * dz
-		if dist_sq < eff_r_sq or duration <= 0 then
+		if dist_sq < eff_r_sq then
 			return true
+		end
+		if duration <= 0 then
+			return false
 		end
 
 		if dist_sq > 0 then

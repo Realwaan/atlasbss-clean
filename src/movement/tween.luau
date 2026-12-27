@@ -397,6 +397,8 @@ const function TweenTo(
 		return true
 	end
 
+	ReleaseGlide()
+
 	const raw_speed = if type(speed) == "number"
 		then speed
 		elseif type(StateConfig["tween_speed"]) == "number" then StateConfig["tween_speed"]

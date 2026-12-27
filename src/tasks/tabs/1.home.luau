@@ -40,6 +40,10 @@ end)
 OnChange("reset_stats", function()
 	start = os.clock()
 	honey_start = honey.Value
+	const ok_w, webhook = pcall(require, "@s/integrations/webhook")
+	if ok_w and type(webhook) == "table" and type(webhook.ResetStats) == "function" then
+		webhook.ResetStats()
+	end
 end)
 
 return true

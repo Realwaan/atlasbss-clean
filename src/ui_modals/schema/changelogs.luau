@@ -1,5 +1,15 @@
 return {
 	{
+		Version = "v1.17.2 (Atlas Clean — Full-Codebase Audit Wave 3: Clocks, Planters, Movement & UI Hardening)",
+		Changes = {
+			"Normalized os.time() -> workspace:GetServerTimeNow() across movement/init.luau, 13.xflame, 15.preciseavoid, 16.precisemaintain, 9.combo, 26.clouds, and 25.prioritytoken",
+			"Fixed 22.planters.luau (FieldDeg instead of nonexistent PlanterDegradation, defaulted planters_method comparison, FieldNames gate on Manual/Cycles plans); guarded materials.luau PlayerActiveTimes & pcall before timestamp update",
+			"Hardened movement & scheduler: jump.luau NaN .Unit guard; walk.luau MoveTowardFor timeout returns false & Health<=0; manager.luau badges/sprouts interrupt categories; tasks/init.luau Cancelled guard on EXCLUSIVE_FARM_TASKS fallback; core/tasks.luau Notify guard; field.luau patterns.Reset() on field switch",
+			"Hardened farm/particles/telemetry: 11.sprinklers follow_sprinkler_only guard; 18.precise Avoid filter & mark bucket on stand; 33.leaves Parent guard & 3s deadline; events/particles initial scan & 0.5s WarningDisk clear; marks Destroy event; duped math.max(0,...); 22.dupedtokens skip instead of orphan; 26.clouds/28.fuzzbombs Plane.Parent guard; 9.combo CheckRange + soonest End; token_telemetry prune_active Expired+=1",
+			"Hardened UI/settings/WS/webhook: non-destructive hide_decorations via LocalTransparencyModifier + LosFilter.Reset() (removed permanent route_rules latch); ApplyInitial/RestoreVisuals sync hide_balloons & hide_decorations; removed dup OnChange('hide_blooms') & re-enables guiding; websocket generation guard + SendFollowState(); webhook ResetStats()",
+		},
+	},
+	{
 		Version = "v1.17.1 (Atlas Clean — Full-Codebase Audit Wave 2: BSS Remotes, Schemas & Modals)",
 		Changes = {
 			"Fixed stickers.luau: StickerPrinterActivate now sends pool display name ('Basic Egg'); TryDiscardStickers snapshots Book and skips IsPlaced() hive stickers; TryNectarCondenser checks < 10 vial cap",

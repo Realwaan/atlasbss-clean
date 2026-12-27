@@ -54,7 +54,6 @@ Manager.Add("dupedtokens", function(context)
 
 	for i, data in Bucket do
 		if not is_duped_allowed(data.IconId) then
-			Bucket[i] = nil
 			continue
 		end
 

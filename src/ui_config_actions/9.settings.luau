@@ -101,6 +101,38 @@ end
 const saved_transparencies: { [BasePart]: number? } = setmetatable({}, { __mode = "k" }) :: any
 const saved_flower_transparencies: { [BasePart]: number? } = setmetatable({}, { __mode = "k" }) :: any
 const saved_decal_transparencies: { [Instance]: number? } = setmetatable({}, { __mode = "k" }) :: any
+const saved_deco_transparencies: { [BasePart]: number? } = setmetatable({}, { __mode = "k" }) :: any
+
+const function apply_hide_decorations(value: Config.ConfigValue?)
+	if type(value) ~= "boolean" then
+		return
+	end
+	pcall(function()
+		for _, folder_name in { "FieldDecos", "Decorations" } do
+			const folder = workspace:FindFirstChild(folder_name)
+			if not folder then
+				continue
+			end
+			for _, desc in folder:GetDescendants() do
+				if desc:IsA("BasePart") then
+					if value then
+						if saved_deco_transparencies[desc] == nil then
+							saved_deco_transparencies[desc] = desc.LocalTransparencyModifier
+						end
+						desc.LocalTransparencyModifier = 1
+					elseif saved_deco_transparencies[desc] ~= nil then
+						desc.LocalTransparencyModifier = saved_deco_transparencies[desc] :: number
+						saved_deco_transparencies[desc] = nil
+					end
+				end
+			end
+		end
+	end)
+	const ok_l, los = pcall(require, "@s/movement/pathfinding/los_filter")
+	if ok_l and type(los) == "table" and type(los.Reset) == "function" then
+		los.Reset()
+	end
+end
 
 const function set_character_hidden(char: Model?, hidden: boolean)
 	if not char then
@@ -347,6 +379,7 @@ OnChange("hide_3d_rendering", apply_3d_rendering)
 OnChange("hide_bssui", apply_bss_ui)
 OnChange("hide_other_players", apply_hide_other_players)
 OnChange("hide_flowers", apply_hide_flowers)
+OnChange("hide_decorations", apply_hide_decorations)
 OnChange("hide_textures", apply_hide_textures)
 OnChange("hide_duped_tokens", sync_hide_duped)
 OnChange("hide_marks", sync_hide_marks)
@@ -363,10 +396,12 @@ return {
 		apply_bss_ui(s.hide_bssui)
 		apply_hide_other_players(s.hide_other_players)
 		apply_hide_flowers(s.hide_flowers)
+		apply_hide_decorations(s.hide_decorations)
 		apply_hide_textures(s.hide_textures)
 		sync_hide_duped()
 		sync_hide_marks()
 		sync_hide_blooms()
+		sync_hide_balloons()
 		sync_hide_bees()
 		apply_walkspeed(Config.Values["walkspeed_enabled"])
 		if s.enable_websocket == true then
@@ -383,6 +418,20 @@ return {
 		apply_bss_ui(false)
 		apply_hide_other_players(false)
 		apply_hide_flowers(false)
+		apply_hide_decorations(false)
 		apply_hide_textures(false)
+		pcall(function()
+			const bf = if workspace then workspace:FindFirstChild("Balloons") else nil
+			const fb = if bf then bf:FindFirstChild("FieldBalloons") else nil
+			if not fb then
+				return
+			end
+			for _, child in fb:GetChildren() do
+				const body = child:FindFirstChild("BalloonBody")
+				if body and body:IsA("BasePart") then
+					body.LocalTransparencyModifier = 0
+				end
+			end
+		end)
 	end,
 }

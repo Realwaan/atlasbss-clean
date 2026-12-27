@@ -110,7 +110,7 @@ const function Run(
 	if not eggs then
 		return true
 	end
-	const times = data.PlayerActiveTimes
+	const times = if type(data.PlayerActiveTimes) == "table" then data.PlayerActiveTimes else nil
 
 	const use_config = StateConfig.materials and not (options and options.Skip)
 	const active_list = if use_config then materials elseif options then option_materials else gumdrop_only
@@ -125,7 +125,7 @@ const function Run(
 		end
 
 		const name = material.Name
-		const last = times[name]
+		const last = if times then times[name] else nil
 
 		const elapsed = if last then now - last else math.huge
 		local use = false
@@ -176,11 +176,15 @@ const function Run(
 		end
 
 		if use then
-			const console = assert(State.Console)
-			console.Log("Using material:", name)
+			const console = State.Console
+			if console then
+				console.Log("Using material:", name)
+			end
 
-			Remotes.Event.PlayerActivesCommand({ Name = name })
-			times[name] = now
+			const ok_use = pcall(Remotes.Event.PlayerActivesCommand, { Name = name })
+			if ok_use and times then
+				times[name] = now
+			end
 		end
 	end
 

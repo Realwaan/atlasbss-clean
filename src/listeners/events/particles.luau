@@ -64,7 +64,7 @@ const function removed(instance: Instance)
 	if name == "WarningDisk" then
 		if instance.Size.X == 10 then
 			const pos = instance.Position
-			task_delay(2, function()
+			task_delay(0.5, function()
 				avoid[pos] = nil
 			end)
 		end
@@ -76,6 +76,9 @@ const function removed(instance: Instance)
 end
 
 const particles = workspace.Particles
+for _, child in particles:GetChildren() do
+	added(child)
+end
 Listeners.Add("particles1", particles.ChildAdded:Connect(added))
 Listeners.Add("particles2", particles.ChildRemoved:Connect(removed))
 return true

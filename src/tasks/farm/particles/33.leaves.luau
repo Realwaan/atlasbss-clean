@@ -31,6 +31,10 @@ Manager.Add("leaves", function(context)
 	local nearest, nearestd
 
 	for i, data in Bucket do
+		if not i or not i.Parent then
+			Bucket[i] = nil
+			continue
+		end
 		const pos = i.Position
 
 		if GetField(pos, data, Bucket, i) ~= field then
@@ -64,7 +68,8 @@ Manager.Add("leaves", function(context)
 		return false
 	end
 
-	while not context.Cancelled and not context.Cancelled2 and id and Bucket[id] do
+	const deadline = os.clock() + 3
+	while not context.Cancelled and not context.Cancelled2 and id and Bucket[id] and os.clock() < deadline do
 		RunService.Heartbeat:Wait()
 	end
 

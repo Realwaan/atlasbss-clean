@@ -29,6 +29,10 @@ const function sync_follow_task(value: Types.ConfigValue?)
 	if t1 and (t1.Name == "setfield" or t1.Name == "follow") then
 		Context.Cancelled = true
 	end
+	const ok_ws, ws = pcall(require, "@s/integrations/websocket")
+	if ok_ws and type(ws) == "table" and type(ws.SendFollowState) == "function" then
+		ws.SendFollowState()
+	end
 end
 
 const function sync_duped_hooks()
@@ -112,6 +116,11 @@ do -- Features
 	OnChange("guiding", function(value: Types.ConfigValue?)
 		if not value then
 			EnabledTasks.guiding = nil
+		else
+			const ok_s, state_items = pcall(require, "@s/listeners/state")
+			if ok_s and type(state_items) == "table" and type(state_items.Items) == "table" and type(state_items.Items.Guiding) == "table" and next(state_items.Items.Guiding) then
+				EnabledTasks.guiding = true
+			end
 		end
 	end)
 
@@ -133,7 +142,6 @@ do -- Features
 		sync_petals_task()
 	end)
 	OnChange("quest_near_blooms", sync_blooms_hooks)
-	OnChange("hide_blooms", sync_blooms_hooks)
 	OnChange("petals", sync_petals_task)
 	OnChange("quest_petals", sync_petals_task)
 

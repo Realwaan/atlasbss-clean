@@ -33,7 +33,7 @@ end
 if _G.dev == nil then _G.dev = false end
 
 __ATLAS_MODS["@s/build_title"] = function()
-return "Atlas Clean v1.17.1"
+return "Atlas Clean v1.17.2"
 end
 
 __ATLAS_MODS["@s/checks/executor_support"] = function()
@@ -661,6 +661,8 @@ local TASK_INTERRUPT_CATEGORY = {
 	planters = "Planters",
 	quests = "Quests",
 	toys = "Toys",
+	badges = "Toys",
+	sprouts = "Toys",
 	star_amulet = "Toys",
 	hive = "Toys",
 	progression = "Toys",
@@ -852,8 +854,12 @@ local function Add(name, fn)
 		end
 
 		if not ok then
-			local notify = assert(State.Notify)
-			notify(`Task Failed`, `{name}: {err}`, { Type = "error" })
+			local notify = State.Notify
+			if notify then
+				notify(`Task Failed`, `{name}: {err}`, { Type = "error" })
+			else
+				warn(`[Atlas Clean] Task Failed ({name}): {err}`)
+			end
 		end
 	end)
 
@@ -2760,7 +2766,7 @@ local function Run(
 	if not eggs then
 		return true
 	end
-	local times = data.PlayerActiveTimes
+	local times = if type(data.PlayerActiveTimes) == "table" then data.PlayerActiveTimes else nil
 
 	local use_config = StateConfig.materials and not (options and options.Skip)
 	local active_list = if use_config then materials elseif options then option_materials else gumdrop_only
@@ -2775,7 +2781,7 @@ local function Run(
 		end
 
 		local name = material.Name
-		local last = times[name]
+		local last = if times then times[name] else nil
 
 		local elapsed = if last then now - last else math.huge
 		local use = false
@@ -2826,11 +2832,15 @@ local function Run(
 		end
 
 		if use then
-			local console = assert(State.Console)
-			console.Log("Using material:", name)
+			local console = State.Console
+			if console then
+				console.Log("Using material:", name)
+			end
 
-			Remotes.Event.PlayerActivesCommand({ Name = name })
-			times[name] = now
+			local ok_use = pcall(Remotes.Event.PlayerActivesCommand, { Name = name })
+			if ok_use and times then
+				times[name] = now
+			end
 		end
 	end
 
@@ -5150,6 +5160,11 @@ end
 
 local honey_start = get_honey()
 
+local function ResetStats()
+	session_start = os.clock()
+	honey_start = get_honey()
+end
+
 local function safe_cache()
 	local ok, cache = pcall(Remotes.Cache)
 	return if ok and type(cache) == "table" then cache else nil
@@ -5410,6 +5425,7 @@ end
 
 return {
 	BuildStatusFields = build_status_fields,
+	ResetStats = ResetStats,
 	SendEmbed = SendEmbed,
 	SendStatus = SendStatus,
 	SendTest = SendTest,
@@ -5444,6 +5460,7 @@ local MIN_BACKOFF = 5
 local MAX_BACKOFF = 60
 
 local closing = false
+local generation = 0
 local socket
 
 local function close_socket()
@@ -5474,7 +5491,7 @@ local function send_follow_state(active_socket, console)
 	end)
 end
 
-local function connect_loop()
+local function connect_loop(my_gen)
 	if not WebSocket or not WebSocket.connect then
 		local console = State.Console
 		if console then
@@ -5485,7 +5502,7 @@ local function connect_loop()
 
 	local backoff = MIN_BACKOFF
 
-	while State.Active and not closing do
+	while State.Active and not closing and generation == my_gen do
 		local url = GetUrl(tostring(Player.UserId), "websocket")
 		local console = assert(State.Console)
 
@@ -5496,7 +5513,7 @@ local function connect_loop()
 		local start = os.clock()
 		local ok, res = pcall(WebSocket.connect, url)
 
-		if not State.Active or closing then
+		if not State.Active or closing or generation ~= my_gen then
 			if ok and res then
 				pcall(function()
 					res:Close()
@@ -5626,11 +5643,11 @@ local function connect_loop()
 
 		send_follow_state(res, console)
 
-		while State.Active and not closing and not closed_flag do
+		while State.Active and not closing and generation == my_gen and not closed_flag do
 			task.wait(1)
 		end
 
-		if State.Active and not closing then
+		if State.Active and not closing and generation == my_gen then
 			task.wait(backoff)
 			backoff = math.min(backoff * 2, MAX_BACKOFF)
 		end
@@ -5638,6 +5655,7 @@ local function connect_loop()
 end
 
 local function close()
+	generation += 1
 	closing = true
 	close_socket()
 	StateFollow.Following = nil
@@ -5645,7 +5663,14 @@ local function close()
 	StateFollow.Followed = nil
 end
 
-return function(enabled)
+local function SendFollowState()
+	local active = socket
+	if active and State.Active and not closing then
+		send_follow_state(active, State.Console)
+	end
+end
+
+local toggle = function(enabled)
 	if not enabled then
 		close()
 		Tasks.Cancel("websocket")
@@ -5655,8 +5680,19 @@ return function(enabled)
 	close()
 	Tasks.Cancel("websocket")
 	closing = false
-	Tasks.Add("websocket", connect_loop)
+	local my_gen = generation
+	Tasks.Add("websocket", function()
+		connect_loop(my_gen)
+	end)
 end
+
+return setmetatable({
+	SendFollowState = SendFollowState,
+}, {
+	__call = function(_, enabled)
+		return toggle(enabled)
+	end,
+})
 end
 
 __ATLAS_MODS["@s/library"] = function()
@@ -10744,7 +10780,7 @@ local function removed(instance)
 	if name == "WarningDisk" then
 		if instance.Size.X == 10 then
 			local pos = instance.Position
-			task_delay(2, function()
+			task_delay(0.5, function()
 				avoid[pos] = nil
 			end)
 		end
@@ -10756,6 +10792,9 @@ local function removed(instance)
 end
 
 local particles = workspace.Particles
+for _, child in particles:GetChildren() do
+	added(child)
+end
 Listeners.Add("particles1", particles.ChildAdded:Connect(added))
 Listeners.Add("particles2", particles.ChildRemoved:Connect(removed))
 return true
@@ -11353,7 +11392,7 @@ local function on_create(data)
 		local id = data.ID
 
 		local now = os.clock()
-		local end_time = now + (data.EndTime - workspace.ServerTime.Value)
+		local end_time = now + math.max(0, data.EndTime - workspace.ServerTime.Value)
 		local icon_id = if route == default_bucket then string.match(data.Icon, "%d+") else nil
 
 		local token = {
@@ -11538,7 +11577,7 @@ local function on_event(t, name, ...)
 			PreciseMarks[id] = true
 		end
 	else
-		if name == "AnimDestroy" then
+		if name == "AnimDestroy" or name == "Destroy" then
 			local data = t
 			local id = data.Id
 
@@ -11546,7 +11585,7 @@ local function on_event(t, name, ...)
 			PreciseMarks[id] = nil
 		end
 
-		if name == "AnimDestroy" or not StateConfig.hide_marks then
+		if name == "AnimDestroy" or name == "Destroy" or not StateConfig.hide_marks then
 			return original(t, name, ...)
 		end
 	end
@@ -13813,7 +13852,9 @@ local function FarmParticle(
 			end
 		elseif distance < range_sq then
 			if cloud then
-				local now = os.time()
+				local now = if workspace and type(workspace.GetServerTimeNow) == "function"
+					then workspace:GetServerTimeNow()
+					else os.time()
 				for _, v in CLOUD_BOOSTS do
 					local started = Remotes.GetBuffInfo(v)
 					if started and now - started < 1 then
@@ -14095,6 +14136,10 @@ local function Set(name, farming, follow)
 
 	if State.FieldName ~= name then
 		(State).Sprinkler = nil
+		local ok_p, patterns = pcall(require, "@s/movement/patterns")
+		if ok_p and type(patterns) == "table" and type(patterns.Reset) == "function" then
+			patterns.Reset()
+		end
 	end
 	State.Field = field
 	State.FieldPosition = field.Position
@@ -16118,7 +16163,12 @@ local function jump_to(target, coconut)
 			Jump()
 		end
 
-		humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
+		if distance > 1e-4 then
+			local inv = 1 / math.sqrt(distance)
+			humanoid:Move(Vector3.new(dx * inv, 0, dz * inv), false)
+		else
+			humanoid:Move(Vector3.zero, false)
+		end
 		RunService.PreRender:Wait()
 	end
 
@@ -16233,19 +16283,12 @@ local Config = __ATLAS_REQUIRE("@s/core/config")
 
 
 
-local decorations_destroyed = Config.State.hide_decorations == true
-Config.Subscribe("hide_decorations", function(value)
-	if value == true then
-		decorations_destroyed = true
-	end
-end)
-
 local is_blocked_fns = {
 	Requires35Bees = function()
 		return State.Bees < 35
 	end,
 	DecorationsDestroyed = function()
-		return decorations_destroyed or Config.State.hide_decorations == true
+		return Config.State.hide_decorations == true
 	end,
 }
 
@@ -17278,6 +17321,8 @@ local function TweenTo(
 		return true
 	end
 
+	ReleaseGlide()
+
 	local raw_speed = if type(speed) == "number"
 		then speed
 		elseif type(StateConfig["tween_speed"]) == "number" then StateConfig["tween_speed"]
@@ -17479,7 +17524,7 @@ local function HorizontalDistanceSquared(from, to)
 end
 
 local function Stopped(humanoid)
-	return humanoid.Health == 0 or Context.Cancelled == true
+	return humanoid.Health <= 0 or Context.Cancelled == true
 end
 
 local function Jump()
@@ -17535,8 +17580,11 @@ local function MoveTowardFor(
 		end
 
 		local dist_sq = dx * dx + dz * dz
-		if dist_sq < eff_r_sq or duration <= 0 then
+		if dist_sq < eff_r_sq then
 			return true
+		end
+		if duration <= 0 then
+			return false
 		end
 
 		if dist_sq > 0 then
@@ -18828,7 +18876,9 @@ local function Start()
 						local result = run_task(data, false)
 						if result == "farm" then
 							if EXCLUSIVE_FARM_TASKS[data.Name] then
-								run_fallback()
+								if not Context.Cancelled then
+									run_fallback()
+								end
 								State.Task1 = nil
 								break
 							elseif not farm_task then
@@ -19471,7 +19521,7 @@ Manager.Add("sprinklers", function(context)
 		return true
 	end
 
-	if State.SprinklersField == field or StateFollow.Field ~= field and StateConfig.follow_sprinkler_only then
+	if State.SprinklersField == field or (StateFollow.Field ~= nil and StateFollow.Field ~= field and StateConfig.follow_sprinkler_only) then
 		return true
 	end
 
@@ -20881,7 +20931,6 @@ Manager.Add("dupedtokens", function(context)
 
 	for i, data in Bucket do
 		if not is_duped_allowed(data.IconId) then
-			Bucket[i] = nil
 			continue
 		end
 
@@ -21086,6 +21135,7 @@ local StateConfig = __ATLAS_REQUIRE("@s/core/config").State
 local Bucket = __ATLAS_REQUIRE("@s/listeners/state").Items.ComboCoconut
 
 local GetField = __ATLAS_REQUIRE("@s/tasks/farm/get_field")
+local CheckRange = __ATLAS_REQUIRE("@s/tasks/farm/check_range")
 local Hit = __ATLAS_REQUIRE("@s/utils/hit")
 
 local GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
@@ -21104,8 +21154,11 @@ Manager.Add("combo", function(context, background)
 
 	if StateConfig.combo_amount < 100 then
 		local started, combo = GetBuffInfo("Coconut Combo")
+		local now_srv = if workspace and type(workspace.GetServerTimeNow) == "function"
+			then workspace:GetServerTimeNow()
+			else os.time()
 
-		if started and combo and os.time() - started < 10 and combo >= StateConfig.combo_amount then
+		if started and combo and now_srv - started < 10 and combo >= StateConfig.combo_amount then
 			return true
 		end
 	end
@@ -21114,7 +21167,8 @@ Manager.Add("combo", function(context, background)
 	local start_pos = State.Root.Position
 
 	local now = os.clock()
-	local nearest
+	local nearest = nil
+	local best_end = math.huge
 
 	for pos, data in Bucket do
 		if GetField(pos, data, Bucket, pos) ~= field then
@@ -21137,12 +21191,14 @@ Manager.Add("combo", function(context, background)
 			end
 		end
 
-		if context.Avoid and Hit(context.Avoid, start_pos, pos) then
+		if not CheckRange(pos, context.Origin, context.Range) or (context.Avoid and Hit(context.Avoid, start_pos, pos)) then
 			continue
 		end
 
-		nearest = pos
-		break
+		if data.End < best_end then
+			best_end = data.End
+			nearest = pos
+		end
 	end
 
 	if not nearest then
@@ -21881,6 +21937,10 @@ Manager.Add("leaves", function(context)
 	local nearest, nearestd
 
 	for i, data in Bucket do
+		if not i or not i.Parent then
+			Bucket[i] = nil
+			continue
+		end
 		local pos = i.Position
 
 		if GetField(pos, data, Bucket, i) ~= field then
@@ -21914,7 +21974,8 @@ Manager.Add("leaves", function(context)
 		return false
 	end
 
-	while not context.Cancelled and not context.Cancelled2 and id and Bucket[id] do
+	local deadline = os.clock() + 3
+	while not context.Cancelled and not context.Cancelled2 and id and Bucket[id] and os.clock() < deadline do
 		RunService.Heartbeat:Wait()
 	end
 
@@ -21936,7 +21997,9 @@ local FarmParticle = __ATLAS_REQUIRE("@s/movement").FarmParticle
 local GetBuffInfo = __ATLAS_REQUIRE("@s/remotes").GetBuffInfo
 
 local function has_boost()
-	local now = os.time()
+	local now = if workspace and type(workspace.GetServerTimeNow) == "function"
+		then workspace:GetServerTimeNow()
+		else os.time()
 	local started = GetBuffInfo("Cloud Boost")
 
 	if started and now - started < 3 then
@@ -21965,6 +22028,10 @@ Manager.Add("clouds", function(context)
 	local nearest, nearestd
 
 	for i, data in Bucket do
+		if not data.Plane or not data.Plane.Parent then
+			Bucket[i] = nil
+			continue
+		end
 		local pos = data.Plane.Position
 
 		if GetField(pos, data, Bucket, i) ~= field then
@@ -22022,6 +22089,10 @@ Manager.Add("fuzzbombs", function(context)
 	local nearest, nearestd
 
 	for i, data in Bucket do
+		if not data.Plane or not data.Plane.Parent then
+			Bucket[i] = nil
+			continue
+		end
 		local pos = data.Plane.Position
 
 		if GetField(pos, data, Bucket, i) ~= field then
@@ -22084,7 +22155,10 @@ Manager.Add("xflame", function(context)
 
 	-- Maintain precision if <20s left
 	local started, combo = GetBuffInfo("Precision")
-	local maintain = started and StateConfig.precise and combo == 10 and os.time() - started > 40
+	local now_srv = if workspace and type(workspace.GetServerTimeNow) == "function"
+		then workspace:GetServerTimeNow()
+		else os.time()
+	local maintain = started and StateConfig.precise and combo == 10 and now_srv - started > 40
 
 	if maintain then
 		-- Farm Precise Targets
@@ -22415,12 +22489,15 @@ Manager.Add("preciseavoid", function(context)
 		end
 	end
 
+	local now_srv = if workspace and type(workspace.GetServerTimeNow) == "function"
+		then workspace:GetServerTimeNow()
+		else os.time()
 	-- Collect mark if not scorching and combo 10 and <30s since precision started
 	local collectmark = started
 		and not scorching_collect_all
 		and StateConfig.precise_mark
 		and combo == 10
-		and os.time() - started < 30
+		and now_srv - started < 30
 
 	local speed = State.Humanoid.WalkSpeed
 	local start_pos = State.Root.Position
@@ -22511,7 +22588,10 @@ Manager.Add("precisemaintain", function(context)
 	end
 
 	local started, combo = GetBuffInfo("Precision")
-	if started and combo and combo >= 10 and os.time() - started <= 40 then
+	local now_srv = if workspace and type(workspace.GetServerTimeNow) == "function"
+		then workspace:GetServerTimeNow()
+		else os.time()
+	if started and combo and combo >= 10 and now_srv - started <= 40 then
 		return true
 	end
 
@@ -22615,21 +22695,26 @@ Manager.Add("precise", function(context)
 	elseif StateConfig.precise_mark_stand and not GetBuffInfo("Scorching Star Aura") and next(PreciseMarks) then
 		local rpos = State.Root.Position
 		local rx, ry, rz = rpos.X, rpos.Y, rpos.Z
+		local nearest_mark_id = nil
 		local nearest_mark_pos = nil
 		local best_dist_sq = math.huge
 		for mark_id in PreciseMarks do
 			local mark = Marks[mark_id]
 			if mark and mark.Position then
 				local mpos = mark.Position
+				if context.Avoid and Hit(context.Avoid, rpos, mpos) then
+					continue
+				end
 				local dx, dy, dz = mpos.X - rx, mpos.Y - ry, mpos.Z - rz
 				local d_sq = dx * dx + dy * dy + dz * dz
 				if d_sq < best_dist_sq then
 					best_dist_sq = d_sq
+					nearest_mark_id = mark_id
 					nearest_mark_pos = mpos
 				end
 			end
 		end
-		if nearest_mark_pos and FarmParticle(nearest_mark_pos, 4, Bucket, id, nil, true) then
+		if nearest_mark_pos and FarmParticle(nearest_mark_pos, 4, Marks, nearest_mark_id, nil, true) then
 			context.Priority = Manager.Priorities.preciseavoid
 			WaitWhile(function()
 				return not context.Cancelled
@@ -23069,7 +23154,9 @@ Manager.Add("prioritytoken", function(context, loot)
 
 		local bucket_buff = bucket.BuffToken
 		if next(bucket_buff) ~= nil then
-			local now_sec = os.time()
+			local now_sec = if workspace and type(workspace.GetServerTimeNow) == "function"
+			then workspace:GetServerTimeNow()
+			else os.time()
 
 			for i, data in bucket_buff do
 				local entry = TokensIdMap and TokensIdMap[i]
@@ -27561,8 +27648,8 @@ local function is_field_degraded(cache, field_name)
 	if StateConfig["planters_nectar_ignore_field_degradation"] == true then
 		return false
 	end
-	if type(cache) == "table" and type(cache.PlanterDegradation) == "table" then
-		local deg = cache.PlanterDegradation[field_name]
+	if type(cache) == "table" and type(cache.FieldDeg) == "table" then
+		local deg = cache.FieldDeg[field_name]
 		if type(deg) == "number" and deg >= 2 then
 			return true
 		end
@@ -27987,7 +28074,7 @@ local function pick_manual_plan(cache, deployed, occupied_fields)
 		end
 		for f = 1, 4 do
 			local fname = StateConfig[prefix .. "field" .. tostring(f)]
-			if type(fname) == "string" and fname ~= "None" and not occupied_fields[fname] then
+			if type(fname) == "string" and fname ~= "None" and Field.FieldNames[fname] and not occupied_fields[fname] then
 				return disp, fname
 			end
 		end
@@ -28066,7 +28153,7 @@ local function pick_cycle_plan(cache, deployed, occupied_fields)
 	for i = 1, 3 do
 		local disp = StateConfig[prefix .. "planter" .. tostring(i)]
 		local fname = StateConfig[prefix .. "field" .. tostring(i)]
-		if type(disp) == "string" and disp ~= "None" and type(fname) == "string" and fname ~= "None" then
+		if type(disp) == "string" and disp ~= "None" and type(fname) == "string" and fname ~= "None" and Field.FieldNames[fname] then
 			local pkey = PLANTER_DISPLAY_TO_KEY[disp]
 			if pkey and not deployed[pkey] and not occupied_fields[fname] and has_planter_in_inventory(cache, pkey) then
 				return disp, fname
@@ -28133,7 +28220,7 @@ Manager.Add("planters", function(_context)
 	-- 2. Plant if below 3 active planters
 	local refreshed = if harvested_any then get_active_planters() else active
 	if not refreshed or Context.Cancelled or not State.Active or StateConfig["planters_enabled"] ~= true
-		or StateConfig["planters_method"] ~= method then
+		or (if type(StateConfig["planters_method"]) == "string" then StateConfig["planters_method"] else "Manual") ~= method then
 		return true
 	end
 	-- Do not refill a harvested slot or switch thresholds while a sibling is still growing.
@@ -29461,6 +29548,10 @@ end)
 OnChange("reset_stats", function()
 	start = os.clock()
 	honey_start = honey.Value
+	local ok_w, webhook = pcall(require, "@s/integrations/webhook")
+	if ok_w and type(webhook) == "table" and type(webhook.ResetStats) == "function" then
+		webhook.ResetStats()
+	end
 end)
 
 return true
@@ -29911,6 +30002,10 @@ local function sync_follow_task(value)
 	if t1 and (t1.Name == "setfield" or t1.Name == "follow") then
 		Context.Cancelled = true
 	end
+	local ok_ws, ws = pcall(require, "@s/integrations/websocket")
+	if ok_ws and type(ws) == "table" and type(ws.SendFollowState) == "function" then
+		ws.SendFollowState()
+	end
 end
 
 local function sync_duped_hooks()
@@ -29994,6 +30089,11 @@ do -- Features
 	OnChange("guiding", function(value)
 		if not value then
 			EnabledTasks.guiding = nil
+		else
+			local ok_s, state_items = pcall(require, "@s/listeners/state")
+			if ok_s and type(state_items) == "table" and type(state_items.Items) == "table" and type(state_items.Items.Guiding) == "table" and next(state_items.Items.Guiding) then
+				EnabledTasks.guiding = true
+			end
 		end
 	end)
 
@@ -30015,7 +30115,6 @@ do -- Features
 		sync_petals_task()
 	end)
 	OnChange("quest_near_blooms", sync_blooms_hooks)
-	OnChange("hide_blooms", sync_blooms_hooks)
 	OnChange("petals", sync_petals_task)
 	OnChange("quest_petals", sync_petals_task)
 
@@ -30725,6 +30824,38 @@ end
 local saved_transparencies = setmetatable({}, { __mode = "k" })
 local saved_flower_transparencies = setmetatable({}, { __mode = "k" })
 local saved_decal_transparencies = setmetatable({}, { __mode = "k" })
+local saved_deco_transparencies = setmetatable({}, { __mode = "k" })
+
+local function apply_hide_decorations(value)
+	if type(value) ~= "boolean" then
+		return
+	end
+	pcall(function()
+		for _, folder_name in { "FieldDecos", "Decorations" } do
+			local folder = workspace:FindFirstChild(folder_name)
+			if not folder then
+				continue
+			end
+			for _, desc in folder:GetDescendants() do
+				if desc:IsA("BasePart") then
+					if value then
+						if saved_deco_transparencies[desc] == nil then
+							saved_deco_transparencies[desc] = desc.LocalTransparencyModifier
+						end
+						desc.LocalTransparencyModifier = 1
+					elseif saved_deco_transparencies[desc] ~= nil then
+						desc.LocalTransparencyModifier = saved_deco_transparencies[desc]
+						saved_deco_transparencies[desc] = nil
+					end
+				end
+			end
+		end
+	end)
+	local ok_l, los = pcall(require, "@s/movement/pathfinding/los_filter")
+	if ok_l and type(los) == "table" and type(los.Reset) == "function" then
+		los.Reset()
+	end
+end
 
 local function set_character_hidden(char, hidden)
 	if not char then
@@ -30971,6 +31102,7 @@ OnChange("hide_3d_rendering", apply_3d_rendering)
 OnChange("hide_bssui", apply_bss_ui)
 OnChange("hide_other_players", apply_hide_other_players)
 OnChange("hide_flowers", apply_hide_flowers)
+OnChange("hide_decorations", apply_hide_decorations)
 OnChange("hide_textures", apply_hide_textures)
 OnChange("hide_duped_tokens", sync_hide_duped)
 OnChange("hide_marks", sync_hide_marks)
@@ -30987,10 +31119,12 @@ return {
 		apply_bss_ui(s.hide_bssui)
 		apply_hide_other_players(s.hide_other_players)
 		apply_hide_flowers(s.hide_flowers)
+		apply_hide_decorations(s.hide_decorations)
 		apply_hide_textures(s.hide_textures)
 		sync_hide_duped()
 		sync_hide_marks()
 		sync_hide_blooms()
+		sync_hide_balloons()
 		sync_hide_bees()
 		apply_walkspeed(Config.Values["walkspeed_enabled"])
 		if s.enable_websocket == true then
@@ -31007,7 +31141,21 @@ return {
 		apply_bss_ui(false)
 		apply_hide_other_players(false)
 		apply_hide_flowers(false)
+		apply_hide_decorations(false)
 		apply_hide_textures(false)
+		pcall(function()
+			local bf = if workspace then workspace:FindFirstChild("Balloons") else nil
+			local fb = if bf then bf:FindFirstChild("FieldBalloons") else nil
+			if not fb then
+				return
+			end
+			for _, child in fb:GetChildren() do
+				local body = child:FindFirstChild("BalloonBody")
+				if body and body:IsA("BasePart") then
+					body.LocalTransparencyModifier = 0
+				end
+			end
+		end)
 	end,
 }
 end
@@ -32413,6 +32561,16 @@ end
 
 __ATLAS_MODS["@s/ui_modals/schema/changelogs"] = function()
 return {
+	{
+		Version = "v1.17.2 (Atlas Clean — Full-Codebase Audit Wave 3: Clocks, Planters, Movement & UI Hardening)",
+		Changes = {
+			"Normalized os.time() -> workspace:GetServerTimeNow() across movement/init.luau, 13.xflame, 15.preciseavoid, 16.precisemaintain, 9.combo, 26.clouds, and 25.prioritytoken",
+			"Fixed 22.planters.luau (FieldDeg instead of nonexistent PlanterDegradation, defaulted planters_method comparison, FieldNames gate on Manual/Cycles plans); guarded materials.luau PlayerActiveTimes & pcall before timestamp update",
+			"Hardened movement & scheduler: jump.luau NaN .Unit guard; walk.luau MoveTowardFor timeout returns false & Health<=0; manager.luau badges/sprouts interrupt categories; tasks/init.luau Cancelled guard on EXCLUSIVE_FARM_TASKS fallback; core/tasks.luau Notify guard; field.luau patterns.Reset() on field switch",
+			"Hardened farm/particles/telemetry: 11.sprinklers follow_sprinkler_only guard; 18.precise Avoid filter & mark bucket on stand; 33.leaves Parent guard & 3s deadline; events/particles initial scan & 0.5s WarningDisk clear; marks Destroy event; duped math.max(0,...); 22.dupedtokens skip instead of orphan; 26.clouds/28.fuzzbombs Plane.Parent guard; 9.combo CheckRange + soonest End; token_telemetry prune_active Expired+=1",
+			"Hardened UI/settings/WS/webhook: non-destructive hide_decorations via LocalTransparencyModifier + LosFilter.Reset() (removed permanent route_rules latch); ApplyInitial/RestoreVisuals sync hide_balloons & hide_decorations; removed dup OnChange('hide_blooms') & re-enables guiding; websocket generation guard + SendFollowState(); webhook ResetStats()",
+		},
+	},
 	{
 		Version = "v1.17.1 (Atlas Clean — Full-Codebase Audit Wave 2: BSS Remotes, Schemas & Modals)",
 		Changes = {
@@ -36631,6 +36789,7 @@ local function prune_active(now)
 		if rec.End and rec.End <= now then
 			active[id] = nil
 			active_count = math.max(0, active_count - 1)
+			stats[rec.Mode].Expired += 1
 			mark_settled(id, "Expired")
 		end
 		if active_count <= MAX_ACTIVE * 0.75 then

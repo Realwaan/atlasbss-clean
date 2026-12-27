@@ -78,7 +78,7 @@ const function on_create(data: Types.DupedSpawnData): ...unknown
 		const id = data.ID
 
 		const now = os.clock()
-		const end_time = now + (data.EndTime - workspace.ServerTime.Value)
+		const end_time = now + math.max(0, data.EndTime - workspace.ServerTime.Value)
 		const icon_id = if route == default_bucket then string.match(data.Icon, "%d+") else nil
 
 		const token: Types.DupedToken = {

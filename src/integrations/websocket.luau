@@ -22,6 +22,7 @@ const MIN_BACKOFF = 5
 const MAX_BACKOFF = 60
 
 local closing = false
+local generation = 0
 local socket: typeof(WebSocket.connect(nil :: any))?
 
 const function close_socket()
@@ -52,7 +53,7 @@ const function send_follow_state(active_socket: typeof(WebSocket.connect(nil :: 
 	end)
 end
 
-const function connect_loop()
+const function connect_loop(my_gen: number)
 	if not WebSocket or not WebSocket.connect then
 		const console = State.Console
 		if console then
@@ -63,7 +64,7 @@ const function connect_loop()
 
 	local backoff = MIN_BACKOFF
 
-	while State.Active and not closing do
+	while State.Active and not closing and generation == my_gen do
 		const url = GetUrl(tostring(Player.UserId), "websocket")
 		const console = assert(State.Console)
 
@@ -74,7 +75,7 @@ const function connect_loop()
 		const start = os.clock()
 		const ok, res = pcall(WebSocket.connect, url)
 
-		if not State.Active or closing then
+		if not State.Active or closing or generation ~= my_gen then
 			if ok and res then
 				pcall(function()
 					res:Close()
@@ -204,11 +205,11 @@ const function connect_loop()
 
 		send_follow_state(res, console)
 
-		while State.Active and not closing and not closed_flag do
+		while State.Active and not closing and generation == my_gen and not closed_flag do
 			task.wait(1)
 		end
 
-		if State.Active and not closing then
+		if State.Active and not closing and generation == my_gen then
 			task.wait(backoff)
 			backoff = math.min(backoff * 2, MAX_BACKOFF)
 		end
@@ -216,6 +217,7 @@ const function connect_loop()
 end
 
 const function close()
+	generation += 1
 	closing = true
 	close_socket()
 	StateFollow.Following = nil
@@ -223,7 +225,14 @@ const function close()
 	StateFollow.Followed = nil
 end
 
-return function(enabled: boolean)
+const function SendFollowState()
+	const active = socket
+	if active and State.Active and not closing then
+		send_follow_state(active, State.Console)
+	end
+end
+
+const toggle = function(enabled: boolean)
 	if not enabled then
 		close()
 		Tasks.Cancel("websocket")
@@ -233,5 +242,16 @@ return function(enabled: boolean)
 	close()
 	Tasks.Cancel("websocket")
 	closing = false
-	Tasks.Add("websocket", connect_loop)
+	const my_gen = generation
+	Tasks.Add("websocket", function()
+		connect_loop(my_gen)
+	end)
 end
+
+return setmetatable({
+	SendFollowState = SendFollowState,
+}, {
+	__call = function(_, enabled: boolean)
+		return toggle(enabled)
+	end,
+})

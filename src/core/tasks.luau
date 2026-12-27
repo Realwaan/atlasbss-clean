@@ -23,8 +23,12 @@ const function Add<R...>(name: string, fn: () -> R...)
 		end
 
 		if not ok then
-			const notify = assert(State.Notify)
-			notify(`Task Failed`, `{name}: {err}`, { Type = "error" })
+			const notify = State.Notify
+			if notify then
+				notify(`Task Failed`, `{name}: {err}`, { Type = "error" })
+			else
+				warn(`[Atlas Clean] Task Failed ({name}): {err}`)
+			end
 		end
 	end)
 

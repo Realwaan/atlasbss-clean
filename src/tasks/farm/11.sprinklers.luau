@@ -36,7 +36,7 @@ Manager.Add("sprinklers", function(context)
 		return true
 	end
 
-	if State.SprinklersField == field or StateFollow.Field ~= field and StateConfig.follow_sprinkler_only then
+	if State.SprinklersField == field or (StateFollow.Field ~= nil and StateFollow.Field ~= field and StateConfig.follow_sprinkler_only) then
 		return true
 	end
 

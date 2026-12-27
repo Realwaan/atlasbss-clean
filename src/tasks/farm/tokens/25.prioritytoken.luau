@@ -141,7 +141,9 @@ Manager.Add("prioritytoken", function(context, loot: boolean?)
 
 		const bucket_buff = bucket.BuffToken
 		if next(bucket_buff) ~= nil then
-			const now_sec = os.time()
+			const now_sec = if workspace and type(workspace.GetServerTimeNow) == "function"
+			then workspace:GetServerTimeNow()
+			else os.time()
 
 			for i, data in bucket_buff do
 				const entry = TokensIdMap and TokensIdMap[i]

@@ -26,6 +26,10 @@ Manager.Add("fuzzbombs", function(context)
 	local nearest, nearestd
 
 	for i, data in Bucket do
+		if not data.Plane or not data.Plane.Parent then
+			Bucket[i] = nil
+			continue
+		end
 		const pos = data.Plane.Position
 
 		if GetField(pos, data, Bucket, i) ~= field then
